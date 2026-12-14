@@ -1,5 +1,5 @@
 import { useServerFn } from "@tanstack/react-start";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   Boxes,
@@ -20,8 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { redirectToLoginIfRequired, useRefetchWhenConnectorReady } from "@/lib/app-data";
-import { catchUpSheet, fetchSheet, fetchSummary, saveScriptUrl } from "@/lib/workbook.functions";
-import scriptSource from "../../apps-script/Codigo.gs?raw";
+import { catchUpSheet, fetchSheet, fetchSummary } from "@/lib/workbook.functions";
 import { EnviosBoard } from "@/components/envios-board";
 import { isOpenCaso, laneOf, stockHasDiff } from "@/lib/parse-workbook";
 import type {
@@ -157,71 +156,6 @@ function Chips({
   );
 }
 
-function ScriptConnect({ error, onSaved }: { error?: string; onSaved: () => void }) {
-  const save = useServerFn(saveScriptUrl);
-  const [url, setUrl] = useState("");
-  const [localError, setLocalError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setLocalError(null);
-    const result = await save({ data: { url } });
-    setBusy(false);
-    if (!result.ok) {
-      setLocalError(result.error);
-      return;
-    }
-    onSaved();
-  }
-
-  return (
-    <section className="mx-4 mt-4 rounded-xl border border-line bg-card p-4">
-      <h2 className="text-base font-bold">Conectar la hoja con Apps Script</h2>
-      <p className="mt-1 text-sm text-muted">
-        Se conecta una sola vez. El resto de las personas abre esta misma app: no tienen que pegar la URL. No abras esa URL en esta pantalla, porque Google tapa la vista.
-      </p>
-      <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm">
-        <li>En la hoja: Extensiones, Apps Script. Pegá el código y guardá.</li>
-        <li>Arriba a la derecha del editor, botón azul Implementar. Elegí Nueva implementación.</li>
-        <li>Al lado de Seleccionar tipo, tocá el engranaje y elegí Aplicación web.</li>
-        <li>Ejecutar como: Yo. Quién tiene acceso: Cualquier persona. Dale a Implementar y aceptá el permiso.</li>
-        <li>En esa misma ventana aparece URL de la aplicación web. Termina en /exec. Ese es el que se pega acá.</li>
-        <li>Si ya lo cerraste: Implementar, Gestionar implementaciones. La URL está debajo de la implementación.</li>
-        <li>Si ya lo habías publicado, volvé a hacer Implementar, Nueva implementación. Si no, el color no llega a la hoja.</li>
-      </ol>
-      <details className="mt-3">
-        <summary className="cursor-pointer text-sm font-bold">Ver el código</summary>
-        <button
-          type="button"
-          className="mt-2 min-h-11 rounded-xl border border-line px-3 text-sm font-bold"
-          onClick={() => {
-            void navigator.clipboard.writeText(scriptSource);
-            setCopied(true);
-          }}
-        >
-          {copied ? "Copiado" : "Copiar código"}
-        </button>
-        <pre className="mt-2 max-h-48 overflow-auto rounded-xl bg-paper p-3 text-xs">{scriptSource}</pre>
-      </details>
-      <form onSubmit={(event) => void submit(event)} className="mt-3 flex flex-col gap-2 sm:flex-row">
-        <input
-          value={url}
-          onChange={(event) => setUrl(event.target.value)}
-          placeholder="https://script.google.com/macros/s/…/exec"
-          className="min-h-11 flex-1 rounded-xl border border-line bg-paper px-3"
-        />
-        <button type="submit" disabled={busy || !url.trim()} className="min-h-11 rounded-xl bg-deposito px-4 font-bold text-paper">
-          {busy ? "Conectando…" : "Conectar"}
-        </button>
-      </form>
-      {localError || error ? <p className="mt-2 text-sm text-alert">{localError || error}</p> : null}
-    </section>
-  );
-}
-
 function Empty({ text }: { text: string }) {
   return <p className="rounded-xl border border-dashed border-line bg-card px-4 py-8 text-center text-muted">{text}</p>;
 }
@@ -242,7 +176,6 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const [facet, setFacet] = useState("todos");
   const [only, setOnly] = useState(true);
   const [limit, setLimit] = useState(40);
-  const [scriptOpen, setScriptOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const navRef = useRef(nav);
   const dayRef = useRef(day);
@@ -398,21 +331,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
               {syncing ? " · actualizando…" : meta.pending ? " · conectando…" : ""}
             </p>
           </header>
-          {!meta.live || scriptOpen ? (
-            <ScriptConnect
-              error={meta.scriptError}
-              onSaved={() => {
-                setScriptOpen(false);
-                void refresh();
-              }}
-            />
-          ) : meta.script ? (
-            <div className="px-4 pt-3">
-              <button type="button" className="text-sm font-bold text-deposito" onClick={() => setScriptOpen(true)}>
-                Cambiar la URL de Apps Script
-              </button>
-            </div>
-          ) : null}
+          {meta.scriptError ? <p className="px-4 pt-3 text-sm text-alert">{meta.scriptError}</p> : null}
           {meta.loginUrl ? (
             <div className="px-4 pt-4">
               <button
@@ -438,9 +357,9 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                 mode={mode}
                 onOpen={openNav}
               />
-            ) : loadingPage || !page || page.sheet !== nav ? (
-              <p className="text-muted">Cargando hoja…</p>
-            ) : (
+            ) : loadingPage && (!page || page.sheet !== nav) ? (
+              <p className="text-sm text-muted">Cargando este listado…</p>
+            ) : page && page.sheet === nav ? (
               <SheetBody
                 page={page}
                 query={query}
@@ -459,7 +378,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                 selectedDay={day}
                 onRefresh={() => void refresh()}
               />
-            )}
+            ) : null}
           </main>
         </div>
       </div>
