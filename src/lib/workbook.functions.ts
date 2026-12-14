@@ -1,0 +1,58 @@
+import { createServerFn } from "@tanstack/react-start";
+import type { SheetId, SheetResult, SummaryResult } from "./workbook-types.ts";
+
+export const catchUpSheet = createServerFn({ method: "POST" }).handler(async () => {
+  const { catchUp } = await import("./workbook.server.ts");
+  return { changed: await catchUp() };
+});
+
+export const fetchSummary = createServerFn({ method: "POST" })
+  .validator((input: { fresh?: boolean } | undefined) => input ?? {})
+  .handler(async ({ data }): Promise<SummaryResult> => {
+    const { loadSummary } = await import("./workbook.server.ts");
+    return loadSummary(Boolean(data.fresh));
+  });
+
+export const fetchSheet = createServerFn({ method: "POST" })
+  .validator((input: { sheet: SheetId; day?: string }) => input)
+  .handler(async ({ data }): Promise<SheetResult> => {
+    const { loadSheet } = await import("./workbook.server.ts");
+    return loadSheet(data.sheet, data.day);
+  });
+
+export const releaseEnvio = createServerFn({ method: "POST" })
+  .validator((input: { rowKey: string }) => input)
+  .handler(async ({ data }) => {
+    const { clearOverride } = await import("./overrides.server.ts");
+    const { resetScriptCache } = await import("./script-sync.server.ts");
+    await clearOverride(data.rowKey);
+    resetScriptCache();
+    return { ok: true as const };
+  });
+
+export const moveEnvio = createServerFn({ method: "POST" })
+  .validator((input: { from: number; to: number }) => input)
+  .handler(async ({ data }) => {
+    const { moveSheetRow } = await import("./script-sync.server.ts");
+    const { shiftEnvioRows } = await import("./workbook.server.ts");
+    const moved = await moveSheetRow(data.from, data.to);
+    if (moved.ok) shiftEnvioRows(data.from, data.to);
+    return moved;
+  });
+
+export const paintEnvio = createServerFn({ method: "POST" })
+  .validator((input: { cliente: string; mueble: string; trans: string; venta: string; color: string | null; tagged: boolean }) => input)
+  .handler(async ({ data }) => {
+    const { paintSheetRow } = await import("./script-sync.server.ts");
+    return paintSheetRow(data);
+  });
+
+export const saveScriptUrl = createServerFn({ method: "POST" })
+  .validator((input: { url: string }) => input)
+  .handler(async ({ data }) => {
+    const { storeScriptUrl } = await import("./script-sync.server.ts");
+    const { forgetLiveCache } = await import("./workbook.server.ts");
+    const saved = await storeScriptUrl(data.url);
+    forgetLiveCache();
+    return saved;
+  });

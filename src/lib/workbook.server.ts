@@ -1,0 +1,208 @@
+import exportText from "../data/snapshot-export.txt?raw";
+import { applyEnvioTail, parseExport } from "./parse-workbook.ts";
+import { querySheet, summarize } from "./query-workbook.ts";
+import { readScriptText, resetScriptCache, getScriptUrl, pullFastUpdate, cachedScriptText } from "./script-sync.server.ts";
+import type { SheetId, SheetResult, SummaryResult, Workbook } from "./workbook-types.ts";
+
+const FILE_ID = "1TPVXZE6Q7GqOoXARpoX5h8OhkHND1R1WeFsKp2f9i70";
+const TTL_MS = 25_000;
+
+const snapshot = parseExport(exportText);
+snapshot.note =
+  "Copia de la hoja con los envíos cargados hasta hoy. Si Google Sheets responde, se reemplaza por la planilla en vivo.";
+
+let liveCache: { at: number; book: Workbook } | null = null;
+let parsedScript: { text: string; book: Workbook } | null = null;
+
+function metaOf(
+  book: Workbook,
+  flags: { pending: boolean; live: boolean; loginUrl?: string; script?: boolean; scriptError?: string },
+) {
+  return {
+    source: book.source,
+    note: book.note,
+    updatedAt: book.updatedAt,
+    fileUrl: book.fileUrl,
+    pending: flags.pending,
+    live: flags.live,
+    script: flags.script === true,
+    ...(flags.scriptError ? { scriptError: flags.scriptError } : {}),
+    ...(flags.loginUrl ? { loginUrl: flags.loginUrl } : {}),
+  };
+}
+
+function contentOf(data: unknown): { text: string; totalLines?: number } {
+  if (typeof data === "string") return { text: data };
+  if (!data || typeof data !== "object") return { text: "" };
+  const record = data as { content?: unknown; total_lines?: unknown };
+  return {
+    text: typeof record.content === "string" ? record.content : "",
+    totalLines: typeof record.total_lines === "number" ? record.total_lines : undefined,
+  };
+}
+
+async function readLive(): Promise<
+  { ok: true; book: Workbook } | { ok: false; pending: boolean; loginUrl?: string }
+> {
+  const { callTool, ConnectorType } = await import("./app-data/client.server.ts");
+  const chunks: string[] = [];
+  let start = 1;
+  const page = 800;
+  let totalLines: number | undefined;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const result = await callTool(
+      "google_drive_read_file",
+      { file_id: FILE_ID, start_line: start, end_line: start + page - 1 },
+      { connectorType: ConnectorType.GoogleDrive },
+    );
+    if (!result.ok) {
+      if (attempt === 0) {
+        return {
+          ok: false,
+          pending: result.pending === true,
+          loginUrl: result.loginUrl,
+        };
+      }
+      break;
+    }
+    const unpacked = contentOf(result.data);
+    if (!unpacked.text.trim()) break;
+    chunks.push(unpacked.text);
+    totalLines = unpacked.totalLines ?? totalLines;
+    const got = unpacked.text.split("\n").length;
+    start += Math.max(got, 1);
+    if (totalLines && start > totalLines) break;
+    if (got < 2) break;
+  }
+  const text = chunks.join("\n");
+  if (!text.includes("--- Sheet:")) return { ok: false, pending: false };
+  const book = parseExport(text);
+  book.source = "live";
+  book.note = "Enlazada a la hoja Precios y Stock. Lo que ves sale de Google Sheets.";
+  book.updatedAt = new Date().toISOString();
+  return { ok: true, book };
+}
+
+function pickNewer(fallback: Workbook, liveBook: Workbook): Workbook {
+  if (liveBook.envioDays.length > fallback.envioDays.length) return liveBook;
+  if (liveBook.envioDays.length === fallback.envioDays.length && liveBook.envios.length >= fallback.envios.length) {
+    return liveBook;
+  }
+  return fallback;
+}
+
+async function resolveBook(fresh = false): Promise<{
+  book: Workbook;
+  pending: boolean;
+  live: boolean;
+  loginUrl?: string;
+  script: boolean;
+  scriptError?: string;
+}> {
+  const { getRequest } = await import("@tanstack/react-start/server");
+  let method = "GET";
+  try {
+    method = getRequest()?.method ?? "GET";
+  } catch {
+    method = "GET";
+  }
+  const scriptSaved = Boolean(await getScriptUrl());
+  if (method !== "POST") {
+    return { book: snapshot, pending: true, live: false, script: scriptSaved };
+  }
+  const script = await readScriptText(fresh);
+  if (script?.ok) {
+    const book = parsedScript?.text === script.text ? parsedScript.book : parseExport(script.text);
+    if (parsedScript?.text !== script.text) parsedScript = { text: script.text, book };
+    book.source = "live";
+    book.note = "Enlazada con Apps Script. Un cambio en la hoja entra solo.";
+    book.updatedAt = new Date().toISOString();
+    return { book, pending: false, live: true, script: true };
+  }
+  if (script && !script.ok) {
+    return { book: snapshot, pending: false, live: false, script: true, scriptError: script.error };
+  }
+  if (scriptSaved) {
+    return { book: snapshot, pending: true, live: false, script: true };
+  }
+
+  if (liveCache && Date.now() - liveCache.at < TTL_MS) {
+    return { book: liveCache.book, pending: false, live: liveCache.book.source === "live", script: false };
+  }
+  const live = await readLive();
+  if (live.ok) {
+    const book = pickNewer(snapshot, live.book);
+    if (book === live.book) {
+      book.source = "live";
+      book.note = "Enlazada a la hoja Precios y Stock. Lo que ves sale de Google Sheets.";
+      book.updatedAt = new Date().toISOString();
+    }
+    liveCache = { at: Date.now(), book };
+    return { book, pending: false, live: book.source === "live", script: false };
+  }
+  return {
+    book: snapshot,
+    pending: live.pending,
+    live: false,
+    script: false,
+    loginUrl: live.loginUrl,
+  };
+}
+
+export async function catchUp(): Promise<boolean> {
+  const update = await pullFastUpdate();
+  const text = cachedScriptText();
+  if (text.includes("--- Sheet:") && parsedScript?.text !== text) {
+    const book = parseExport(text);
+    book.source = "live";
+    book.updatedAt = new Date().toISOString();
+    parsedScript = { text, book };
+    return true;
+  }
+  if (update.kind !== "tail" || !parsedScript) return false;
+  if (!parsedScript.book.envios.some((envio) => envio.sheetRow > 0)) return false;
+  applyEnvioTail(parsedScript.book, update.events, false);
+  applyEnvioTail(parsedScript.book, update.rows, true);
+  parsedScript.book.updatedAt = new Date().toISOString();
+  return true;
+}
+
+export function shiftEnvioRows(from: number, to: number): void {
+  if (!parsedScript || !from || !to || from === to) return;
+  for (const row of parsedScript.book.envios) {
+    const rowNo = row.sheetRow;
+    if (!rowNo) continue;
+    if (rowNo === from) row.sheetRow = to;
+    else if (from < to && rowNo > from && rowNo <= to) row.sheetRow = rowNo - 1;
+    else if (to < from && rowNo >= to && rowNo < from) row.sheetRow = rowNo + 1;
+  }
+  parsedScript.book.envios.sort((a, b) => (a.sheetRow || 0) - (b.sheetRow || 0));
+  const moved = parsedScript.book.envios.find((row) => row.sheetRow === to);
+  if (moved) {
+    const index = parsedScript.book.envios.indexOf(moved);
+    const neighbor = parsedScript.book.envios[index + 1]?.day === moved.day
+      ? parsedScript.book.envios[index + 1]
+      : parsedScript.book.envios[index - 1];
+    if (neighbor && neighbor.day === moved.day) {
+      moved.day = neighbor.day;
+      moved.grupo = neighbor.grupo;
+      moved.vuelta = neighbor.vuelta;
+    }
+  }
+  parsedScript.book.updatedAt = new Date().toISOString();
+}
+
+export function forgetLiveCache(): void {
+  liveCache = null;
+  resetScriptCache();
+}
+
+export async function loadSummary(fresh = false): Promise<SummaryResult> {
+  const resolved = await resolveBook(fresh);
+  return { ...metaOf(resolved.book, resolved), summary: summarize(resolved.book) };
+}
+
+export async function loadSheet(sheet: SheetId, day?: string): Promise<SheetResult> {
+  const resolved = await resolveBook();
+  return { ...metaOf(resolved.book, resolved), page: querySheet(resolved.book, sheet, day) };
+}

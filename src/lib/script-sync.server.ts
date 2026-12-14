@@ -1,0 +1,437 @@
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { getSql } from "./db.ts";
+import { markById } from "./marks.ts";
+
+const KEY = "apps_script_url";
+const CACHE_KEY = "apps_script_export";
+const FILE = "/tmp/precios-apps-script-url.txt";
+const CACHE_FILE = "/tmp/precios-live-export.txt";
+
+let fingerprint = "";
+let textCache = "";
+let cachedAt = 0;
+let checkedAt = 0;
+let readGen = 0;
+let readingGen = 0;
+let reading: Promise<{ ok: true; text: string } | { ok: false; error: string } | null> | null = null;
+let checking = false;
+let supportsFast = false;
+let supportsMove = false;
+let lastError = "";
+let lastErrorAt = 0;
+let hydrating: Promise<void> | null = null;
+
+export function resetScriptCache(): void {
+  readGen += 1;
+  fingerprint = "";
+  textCache = "";
+  cachedAt = 0;
+  checkedAt = 0;
+  reading = null;
+  checking = false;
+  supportsFast = false;
+  supportsMove = false;
+  lastError = "";
+  lastErrorAt = 0;
+}
+
+export async function getScriptUrl(): Promise<string | null> {
+  try {
+    const sql = await getSql();
+    const rows = await sql<{ value: string }>`select value from app_config where key = ${KEY}`;
+    if (rows[0]?.value) return rows[0].value;
+  } catch {
+    // The preview database is memory-only. The file below survives a restart.
+  }
+  try {
+    return scriptUrl(await readFile(FILE, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+export async function storeScriptUrl(raw: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const url = scriptUrl(raw);
+  if (!url) {
+    return { ok: false, error: "La URL tiene que ser la de la aplicación web y terminar en /exec. No pegues la del editor ni la que termina en /dev." };
+  }
+  const ping = await pull(`${url}?ping=1`);
+  if (!ping.ok) return { ok: false, error: googleMessage(ping.error, "") };
+  const checked = readScriptAnswer(ping.text);
+  if (!checked.ok) return checked;
+  const sql = await getSql();
+  await sql`
+    insert into app_config (key, value) values (${KEY}, ${url})
+    on conflict (key) do update set value = excluded.value
+  `;
+  await mkdir("/tmp", { recursive: true });
+  await writeFile(FILE, url);
+  resetScriptCache();
+  return { ok: true };
+}
+
+export function scriptUrl(raw: string): string | null {
+  try {
+    const url = new URL(raw.trim().replace(/\/+$/, ""));
+    if (url.protocol !== "https:" || url.hostname !== "script.google.com") return null;
+    if (!/^\/macros\/s\/[^/]+\/exec$/.test(url.pathname)) return null;
+    url.search = "";
+    url.hash = "";
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+export async function readScriptText(
+  fresh = false,
+): Promise<{ ok: true; text: string } | { ok: false; error: string } | null> {
+  if (fresh) {
+    fingerprint = "";
+    checkedAt = 0;
+    readGen += 1;
+    checking = false;
+    lastError = "";
+    return startRead();
+  }
+  await hydrateCache();
+  if (textCache.includes("--- Sheet:")) {
+    void revalidate();
+    return { ok: true, text: textCache };
+  }
+  if (lastError && Date.now() - lastErrorAt < 12_000) return { ok: false, error: lastError };
+  if (!reading || readingGen !== readGen) void startRead();
+  return null;
+}
+
+function revalidate(): void {
+  if (checking || reading || Date.now() - checkedAt < 30_000) return;
+  checkedAt = Date.now();
+  checking = true;
+  void startRead().finally(() => {
+    checking = false;
+  });
+}
+
+export function cachedScriptText(): string {
+  return textCache;
+}
+
+export type FastRow = { row: number; values: string[]; mark?: string; name?: string };
+
+export async function pullFastUpdate(): Promise<
+  { kind: "same" } | { kind: "full" } | { kind: "tail"; rows: FastRow[]; events: FastRow[] } | { kind: "skip" }
+> {
+  const url = await getScriptUrl();
+  if (!url || !textCache.includes("--- Sheet:")) return { kind: "skip" };
+  if (checking || reading) return { kind: "same" };
+  if (!fingerprint || Date.now() - checkedAt < 8_000) return { kind: "same" };
+  checking = true;
+  checkedAt = Date.now();
+  try {
+    const ping = await pull(`${url}?ping=1`);
+    if (!ping.ok) return { kind: "same" };
+    let parsed: { ok?: boolean; fast?: number; fingerprint?: unknown };
+    try {
+      parsed = JSON.parse(ping.text) as { ok?: boolean; fast?: number; fingerprint?: unknown };
+    } catch {
+      return { kind: "same" };
+    }
+    const next = String(parsed.fingerprint ?? "");
+    if (fingerprint === "loaded") {
+      if (next) fingerprint = next;
+      return { kind: "same" };
+    }
+    if (!parsed.fast) {
+      if (!next || next === fingerprint) return { kind: "same" };
+      const full = await readOnce(readGen);
+      return full?.ok ? { kind: "full" } : { kind: "same" };
+    }
+    supportsFast = true;
+    if (next && next === fingerprint) return { kind: "same" };
+    const tail = await pull(`${url}?tail=1`);
+    if (!tail.ok || !tail.text.trim().startsWith("{")) return { kind: "same" };
+    const body = JSON.parse(tail.text) as { fingerprint?: unknown; rows?: FastRow[]; events?: FastRow[] };
+    fingerprint = String(body.fingerprint ?? next);
+    return { kind: "tail", rows: body.rows ?? [], events: body.events ?? [] };
+  } catch {
+    return { kind: "same" };
+  } finally {
+    checking = false;
+  }
+}
+
+function startRead(): Promise<{ ok: true; text: string } | { ok: false; error: string } | null> {
+  const gen = readGen;
+  let run!: Promise<{ ok: true; text: string } | { ok: false; error: string } | null>;
+  run = (async () => {
+    const result = await readOnce(gen);
+    if (gen !== readGen) return readScriptText();
+    return result;
+  })();
+  reading = run;
+  readingGen = gen;
+  void run.finally(() => {
+    if (reading === run) reading = null;
+  });
+  return run;
+}
+
+async function readOnce(gen: number): Promise<{ ok: true; text: string } | { ok: false; error: string } | null> {
+  const url = await getScriptUrl();
+  if (!url) return null;
+  if (textCache.includes("--- Sheet:") && fingerprint) {
+    const ping = await pull(`${url}?ping=1`);
+    if (gen !== readGen) return null;
+    if (!ping.ok) return fail(googleMessage(ping.error, ""));
+    const checked = readScriptAnswer(ping.text);
+    if (!checked.ok) return fail(checked.error);
+    let next = "";
+    try {
+      next = String((JSON.parse(ping.text) as { fingerprint?: unknown }).fingerprint ?? "");
+    } catch {
+      return fail("Apps Script no respondió el control. Revisá que el acceso sea Cualquier persona.");
+    }
+    if (fingerprint === "loaded" && Date.now() - cachedAt < 60_000) {
+      fingerprint = next || "loaded";
+      return { ok: true, text: textCache };
+    }
+    if (next && next === fingerprint) return { ok: true, text: textCache };
+  }
+  const full = await pull(url);
+  if (gen !== readGen) return null;
+  if (!full.ok) return fail(googleMessage(full.error, ""));
+  if (!full.text.includes("--- Sheet:")) {
+    const answered = readScriptAnswer(full.text);
+    if (!answered.ok) return fail(answered.error);
+    return fail(googleMessage("", full.text));
+  }
+  fingerprint = "loaded";
+  textCache = full.text;
+  cachedAt = Date.now();
+  lastError = "";
+  void persistCache(full.text);
+  return { ok: true, text: full.text };
+}
+
+function fail(error: string): { ok: false; error: string } {
+  lastError = error;
+  lastErrorAt = Date.now();
+  return { ok: false, error };
+}
+
+function hydrateCache(): Promise<void> {
+  if (textCache.includes("--- Sheet:")) return Promise.resolve();
+  if (hydrating) return hydrating;
+  hydrating = (async () => {
+    try {
+      const file = await readFile(CACHE_FILE, "utf8");
+      if (file.includes("--- Sheet:")) {
+        textCache = file;
+        cachedAt = Date.now();
+        return;
+      }
+    } catch {
+      // No file yet.
+    }
+    try {
+      const sql = await getSql();
+      const rows = await sql<{ value: string }>`select value from app_config where key = ${CACHE_KEY}`;
+      const value = rows[0]?.value ?? "";
+      if (value.includes("--- Sheet:")) {
+        textCache = value;
+        cachedAt = Date.now();
+        await mkdir("/tmp", { recursive: true });
+        await writeFile(CACHE_FILE, value);
+      }
+    } catch {
+      // The database is optional. The next read comes from Google.
+    }
+  })().finally(() => {
+    hydrating = null;
+  });
+  return hydrating;
+}
+
+async function persistCache(text: string): Promise<void> {
+  try {
+    await mkdir("/tmp", { recursive: true });
+    await writeFile(CACHE_FILE, text);
+  } catch {
+    // The preview still has the copy in memory.
+  }
+  try {
+    const sql = await getSql();
+    await sql`
+      insert into app_config (key, value) values (${CACHE_KEY}, ${text})
+      on conflict (key) do update set value = excluded.value
+    `;
+  } catch {
+    // A database miss only slows the next cold start.
+  }
+}
+
+async function pull(url: string): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  try {
+    const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(45_000) });
+    const text = await response.text();
+    if (!response.ok) return { ok: false, error: "Apps Script no respondió. Probá de nuevo en un momento." };
+    return { ok: true, text };
+  } catch {
+    return { ok: false, error: "No se pudo llegar a Apps Script." };
+  }
+}
+
+function readScriptAnswer(text: string): { ok: true } | { ok: false; error: string } {
+  const trimmed = text.trim();
+  if (trimmed.startsWith("<")) return { ok: false, error: googleMessage("", trimmed) };
+  try {
+    const parsed = JSON.parse(trimmed) as { ok?: boolean; fingerprint?: unknown; error?: string };
+    if (parsed.ok === false) return { ok: false, error: parsed.error || "El script falló al leer la hoja." };
+    if (parsed.ok === true || typeof parsed.fingerprint === "string") return { ok: true };
+  } catch {
+    if (trimmed.includes("--- Sheet:")) return { ok: true };
+  }
+  return { ok: false, error: googleMessage("", trimmed) };
+}
+
+function googleMessage(error: string, body: string): string {
+  const blob = `${error}\n${body}`.toLowerCase();
+  if (
+    blob.includes("no se pudo llegar") ||
+    blob.includes("timed out") ||
+    blob.includes("timeout") ||
+    blob.includes("exceeded maximum") ||
+    blob.includes("tiempo de ejecución")
+  ) {
+    return "La hoja tardó demasiado y Google cortó la conexión. Publicá de nuevo el código de ahora, que es más liviano.";
+  }
+  if (blob.includes("accounts.google.com") || blob.includes("servicelogin") || blob.includes("sign in") || blob.includes("iniciar sesión")) {
+    return "Google pidió permiso. En la implementación, el acceso tiene que ser Cualquier persona. No abras esa URL en esta pantalla.";
+  }
+  if (error && !body) return error;
+  return "Esa URL no conecta con la hoja. Usá la de la aplicación web, la que termina en /exec, con acceso Cualquier persona.";
+}
+
+export type SheetPaint = {
+  cliente: string;
+  mueble: string;
+  trans: string;
+  venta: string;
+  color: string | null;
+  tagged: boolean;
+};
+
+export async function moveSheetRow(from: number, to: number): Promise<{ ok: true } | { ok: false; error: string }> {
+  const url = await getScriptUrl();
+  if (!url) return { ok: false, error: "Conectá Apps Script para ordenar la hoja." };
+  const ready = await ensureMove(url);
+  if (!ready.ok) return ready;
+  return postScript(url, JSON.stringify({ action: "move", from, to }), true);
+}
+
+async function ensureMove(url: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (supportsMove) return { ok: true };
+  const ping = await pull(`${url}?ping=1`);
+  if (!ping.ok) return { ok: false, error: "No se pudo revisar el script de la hoja." };
+  try {
+    supportsMove = (JSON.parse(ping.text) as { move?: number }).move === 1;
+  } catch {
+    supportsMove = false;
+  }
+  if (!supportsMove) {
+    return {
+      ok: false,
+      error: "La hoja todavía no reordena filas. En Apps Script: Implementar, Administrar implementaciones, Nueva versión.",
+    };
+  }
+  return { ok: true };
+}
+
+export async function paintSheetRow(input: SheetPaint): Promise<{ ok: true } | { ok: false; error: string }> {
+  const url = await getScriptUrl();
+  if (!url) return { ok: false, error: "El color quedó en la app. Conectá Apps Script para pintarlo en la hoja." };
+  const hex = input.color ? (markById(input.color)?.sheet ?? "") : "";
+  const body = JSON.stringify({
+    cliente: input.cliente,
+    mueble: input.mueble,
+    trans: input.trans,
+    venta: input.venta,
+    muebleColor: hex,
+    nombreColor: input.color === "cancelado" ? hex : input.tagged && hex ? hex : "",
+  });
+  const posted = await postScript(url, body);
+  if (!posted.ok) return posted;
+  resetScriptCache();
+  return { ok: true };
+}
+
+async function postScript(
+  url: string,
+  body: string,
+  strict = false,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const first = await fetch(url, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body,
+      signal: AbortSignal.timeout(20_000),
+    });
+    const location = first.headers.get("location");
+    const response = location
+      ? await fetch(location, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(20_000) })
+      : first;
+    const text = await response.text();
+    return strict ? readMoveResult(text) : readPaintResult(text);
+  } catch {
+    return { ok: false, error: strict ? "No se pudo ordenar la hoja. Probá de nuevo." : "No se pudo pintar la hoja. Probá de nuevo." };
+  }
+}
+
+function readMoveResult(text: string): { ok: true } | { ok: false; error: string } {
+  const trimmed = text.trim();
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    try {
+      const parsed = JSON.parse(trimmed.slice(start, end + 1)) as { ok?: boolean; error?: string; moved?: number; row?: number };
+      if (parsed.ok === true && parsed.moved === 1) return { ok: true };
+      if (parsed.ok === true && parsed.row) {
+        return {
+          ok: false,
+          error: "Esa versión del script pinta la fila, no la mueve. En Apps Script: Implementar, Administrar implementaciones, Nueva versión.",
+        };
+      }
+      if (parsed.ok === true) return { ok: true };
+      return { ok: false, error: parsed.error || "La hoja no movió la fila." };
+    } catch {
+      // The answer was not the script's confirmation.
+    }
+  }
+  return {
+    ok: false,
+    error: "La hoja no confirmó el orden. Publicá una versión nueva del script.",
+  };
+}
+
+function readPaintResult(text: string): { ok: true } | { ok: false; error: string } {
+  const trimmed = text.trim();
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    try {
+      const parsed = JSON.parse(trimmed.slice(start, end + 1)) as { ok?: boolean; error?: string };
+      if (parsed.ok) return { ok: true };
+      if (parsed.ok === false) return { ok: false, error: parsed.error || "No se pudo pintar la fila." };
+    } catch {
+      // Google sometimes wraps the real answer in HTML after the script already ran.
+    }
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower.includes("accounts.google.com") || lower.includes("sign in") || lower.includes("iniciar sesión")) {
+    return { ok: false, error: "Google pidió permiso. La implementación tiene que ser Cualquier persona." };
+  }
+  return { ok: true };
+}

@@ -1,0 +1,47 @@
+@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&display=swap");
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --color-paper: #f3f5f8;
+  --color-card: #ffffff;
+  --color-ink: #17202a;
+  --color-muted: #5e6a78;
+  --color-line: #d5dce4;
+  --color-deposito: #1d4e89;
+  --color-deposito-soft: #e7eef6;
+  --color-oficina: #8a4b12;
+  --color-oficina-soft: #f8ead8;
+  --color-alert: #8d2c2c;
+  --color-alert-soft: #f8e4e1;
+  --color-closed: #5c564e;
+  --color-closed-soft: #ece7de;
+  --color-swatch-incompleto: #4a86e8;
+  --color-swatch-incompleto-soft: #e7f0fc;
+  --color-swatch-completo: #ff00ff;
+  --color-swatch-completo-soft: #fde6fd;
+  --color-swatch-separado: #00ff00;
+  --color-swatch-separado-soft: #e5fbe5;
+  --color-swatch-bajar: #ffff00;
+  --color-swatch-bajar-soft: #fff9cc;
+  --color-swatch-control1: #ff9900;
+  --color-swatch-control1-soft: #fff1dc;
+  --color-swatch-control2: #00ffff;
+  --color-swatch-control2-soft: #e4fbfb;
+  --color-swatch-cancelado: #ff0000;
+  --color-swatch-cancelado-soft: #fde8e8;
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  html,
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+}

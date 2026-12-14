@@ -1,0 +1,342 @@
+/**
+ * Pegar en la hoja: Extensiones → Apps Script. Reemplazá todo y guardá.
+ * Implementar → Nueva implementación → Aplicación web.
+ * Ejecutar como: Yo. Quién tiene acceso: Cualquier persona.
+ * Si ya había una implementación, hay que publicar una nueva para que entre este código.
+ * Después, en el editor, elegir la función instalar y pulsar Ejecutar una vez.
+ */
+function doGet(e) {
+  try {
+    if (e && e.parameter && e.parameter.ping === "1") {
+      return ContentService.createTextOutput(
+        JSON.stringify({ ok: true, fast: 1, move: 1, fingerprint: fastFingerprint_() }),
+      ).setMimeType(ContentService.MimeType.JSON);
+    }
+    if (e && e.parameter && e.parameter.tail === "1") {
+      return ContentService.createTextOutput(JSON.stringify(tail_())).setMimeType(ContentService.MimeType.JSON);
+    }
+    return ContentService.createTextOutput(exportBook_()).setMimeType(ContentService.MimeType.TEXT);
+  } catch (error) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(error) })).setMimeType(
+      ContentService.MimeType.JSON,
+    );
+  }
+}
+
+function doPost(e) {
+  try {
+    var data = JSON.parse((e && e.postData && e.postData.contents) || "{}");
+    var result = data.action === "move" ? moverEnvio_(data) : pintarEnvio_(data);
+    return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
+  } catch (error) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(error) })).setMimeType(
+      ContentService.MimeType.JSON,
+    );
+  }
+}
+
+function moverEnvio_(data) {
+  try {
+    var sheet = SpreadsheetApp.getActive().getSheetByName("ENVIOS INTERIOR");
+    if (!sheet) return { ok: false, error: "No está la hoja ENVIOS INTERIOR." };
+    var from = Number(data.from);
+    var want = Number(data.to);
+    var last = sheet.getLastRow();
+    if (!from || !want || from === want) return { ok: true };
+    if (from < 1 || from > last) return { ok: false, error: "No encontré esa fila en la hoja. Actualizá y probá de nuevo." };
+    var dest = from < want ? want + 1 : want;
+    if (dest < 1) dest = 1;
+    if (dest > last + 1) dest = last + 1;
+    if (dest === from || dest === from + 1) return { ok: true };
+    sheet.moveRows(sheet.getRange(from, 1), dest);
+    PropertiesService.getScriptProperties().setProperty("version", String(new Date().getTime()));
+    return { ok: true, moved: 1 };
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  }
+}
+
+function instalar() {
+  ScriptApp.getProjectTriggers().forEach(function (trigger) {
+    if (trigger.getHandlerFunction() === "marcarCambio") ScriptApp.deleteTrigger(trigger);
+  });
+  ScriptApp.newTrigger("marcarCambio").forSpreadsheet(SpreadsheetApp.getActive()).onEdit().create();
+  marcarCambio();
+}
+
+function marcarCambio(e) {
+  var props = PropertiesService.getScriptProperties();
+  props.setProperty("version", String(new Date().getTime()));
+  if (!e || !e.range) return;
+  var range = e.range;
+  var sheet = range.getSheet();
+  if (sheet.getName() !== "ENVIOS INTERIOR") return;
+  var height = Math.min(range.getNumRows(), 8);
+  var start = range.getRow();
+  var values = sheet.getRange(start, 1, height, 5).getDisplayValues();
+  var fonts = sheet.getRange(start, 1, height, 2).getFontColors();
+  var backs = sheet.getRange(start, 1, height, 2).getBackgrounds();
+  var events = readEvents_();
+  for (var i = 0; i < values.length; i++) {
+    events.push({
+      row: start + i,
+      values: values[i],
+      mark: paintHex_(fonts[i][1], backs[i][1]),
+      name: paintHex_(fonts[i][0], backs[i][0]),
+    });
+  }
+  while (events.length > 20) events.shift();
+  props.setProperty("events", JSON.stringify(events));
+}
+
+function readEvents_() {
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty("events") || "[]";
+    var parsed = JSON.parse(raw);
+    return parsed && parsed.length ? parsed : [];
+  } catch (error) {
+    return [];
+  }
+}
+
+function fastFingerprint_() {
+  var version = "";
+  try {
+    version = PropertiesService.getScriptProperties().getProperty("version") || "";
+  } catch (error) {
+    version = "";
+  }
+  var sheet = SpreadsheetApp.getActive().getSheetByName("ENVIOS INTERIOR");
+  if (!sheet) return version || "0";
+  var last = sheet.getLastRow();
+  var sample = last > 0 ? sheet.getRange(last, 1, 1, 5).getDisplayValues()[0].join("|") : "";
+  return version + "|" + last + "|" + sample;
+}
+
+function tail_() {
+  var sheet = SpreadsheetApp.getActive().getSheetByName("ENVIOS INTERIOR");
+  var rows = [];
+  if (sheet && sheet.getLastRow() > 0) {
+    var last = sheet.getLastRow();
+    var height = Math.min(200, last);
+    var start = last - height + 1;
+    var values = sheet.getRange(start, 1, height, 5).getDisplayValues();
+    var fonts = sheet.getRange(start, 1, height, 2).getFontColors();
+    var backs = sheet.getRange(start, 1, height, 2).getBackgrounds();
+    for (var i = 0; i < values.length; i++) {
+      if (!values[i].some(function (cell) { return String(cell).trim(); })) continue;
+      rows.push({
+        row: start + i,
+        values: values[i],
+        mark: paintHex_(fonts[i][1], backs[i][1]),
+        name: paintHex_(fonts[i][0], backs[i][0]),
+      });
+    }
+  }
+  return { ok: true, fingerprint: fastFingerprint_(), rows: rows, events: readEvents_() };
+}
+
+function fingerprint_() {
+  var version = "";
+  try {
+    version = PropertiesService.getScriptProperties().getProperty("version") || "";
+  } catch (error) {
+    version = "";
+  }
+  var bits = [version];
+  SpreadsheetApp.getActive()
+    .getSheets()
+    .forEach(function (sheet) {
+      var last = sheet.getLastRow();
+      var cols = Math.max(1, Math.min(sheet.getLastColumn(), 6));
+      var sample = last > 0 ? sheet.getRange(last, 1, 1, cols).getDisplayValues()[0].join("|") : "";
+      bits.push(sheet.getName() + ":" + last + ":" + sample);
+    });
+  return bits.join("\n");
+}
+
+function exportBook_() {
+  var parts = [];
+  SpreadsheetApp.getActive()
+    .getSheets()
+    .forEach(function (sheet) {
+      parts.push("--- Sheet: " + sheet.getName() + " ---");
+      if (sheet.getName() === "ENVIOS INTERIOR") {
+        exportEnvios_(sheet, parts);
+        return;
+      }
+      var rows = sheet.getDataRange().getDisplayValues();
+      rows.forEach(function (row) {
+        if (!row.some(function (cell) { return String(cell).trim(); })) return;
+        parts.push(row.map(csvCell_).join(","));
+      });
+    });
+  return parts.join("\n");
+}
+
+function exportEnvios_(sheet, parts) {
+  var height = Math.max(sheet.getLastRow(), 1);
+  var width = Math.max(5, Math.min(sheet.getLastColumn(), 8));
+  var values = sheet.getRange(1, 1, height, width).getDisplayValues();
+  var colorFrom = Math.max(1, height - 2499);
+  var colorRows = height - colorFrom + 1;
+  var fonts = [];
+  var backs = [];
+  try {
+    fonts = sheet.getRange(colorFrom, 1, colorRows, 2).getFontColors();
+    backs = sheet.getRange(colorFrom, 1, colorRows, 2).getBackgrounds();
+  } catch (error) {
+    fonts = [];
+    backs = [];
+  }
+  var richStart = Math.max(colorFrom, height - 799);
+  var richValues = [];
+  try {
+    richValues = sheet.getRange(richStart, 2, height - richStart + 1, 1).getRichTextValues();
+  } catch (error) {
+    richValues = [];
+  }
+  values.forEach(function (row, index) {
+    if (!row.some(function (cell) { return String(cell).trim(); })) return;
+    var cells = row.map(csvCell_);
+    var colorIndex = index + 1 - colorFrom;
+    var mark = colorIndex >= 0 && fonts[colorIndex] ? paintHex_(fonts[colorIndex][1], backs[colorIndex][1]) : "";
+    var name = colorIndex >= 0 && fonts[colorIndex] ? paintHex_(fonts[colorIndex][0], backs[colorIndex][0]) : "";
+    var richIndex = index + 1 - richStart;
+    var hint = richIndex >= 0 && richValues[richIndex] ? highlightSpans_(richValues[richIndex][0]) : "";
+    if (mark || name || hint) cells.push(csvCell_("@@COLOR:m=" + (mark || "") + ";n=" + (name || "") + (hint ? ";h=" + hint : "")));
+    cells.push(csvCell_("@@ROW:" + (index + 1)));
+    parts.push(cells.join(","));
+  });
+}
+
+function highlightSpans_(rich) {
+  if (!rich) return "";
+  var full = String(rich.getText() || "");
+  if (!full) return "";
+  var runs = rich.getRuns();
+  if (!runs || !runs.length) return "";
+  var styles = [];
+  var at = 0;
+  for (var i = 0; i < runs.length; i++) {
+    var run = runs[i];
+    var text = String(run.getText() || "");
+    var style = run.getTextStyle();
+    var start = typeof run.getStartIndex === "function" ? run.getStartIndex() : at;
+    var end = typeof run.getEndIndex === "function" ? run.getEndIndex() : start + text.length;
+    styles.push({
+      start: start,
+      end: end,
+      bold: Boolean(style && style.isBold && style.isBold() === true),
+      color: String((style && style.getForegroundColor && style.getForegroundColor()) || "").toLowerCase(),
+    });
+    at = end;
+  }
+  var total = full.length;
+  var boldCount = 0;
+  var score = {};
+  styles.forEach(function (item) {
+    var len = Math.max(0, item.end - item.start);
+    if (item.bold) boldCount += len;
+    var key = item.color || "#000000";
+    score[key] = (score[key] || 0) + len;
+  });
+  var base = "#000000";
+  var best = -1;
+  Object.keys(score).forEach(function (key) {
+    if (score[key] > best) {
+      best = score[key];
+      base = key;
+    }
+  });
+  var allBold = boldCount >= total && total > 0;
+  var spans = [];
+  styles.forEach(function (item) {
+    if (item.end <= item.start) return;
+    var different = item.color && item.color !== base && item.color !== "#000000" && item.color !== "#ffffff" && item.color !== "#fff";
+    if ((item.bold && !allBold) || different) spans.push(item.start + "-" + item.end);
+  });
+  var covered = spans.reduce(function (sum, span) {
+    var bits = span.split("-");
+    return sum + (Number(bits[1]) - Number(bits[0]));
+  }, 0);
+  if (!spans.length || covered >= total) return "";
+  return spans.join("|");
+}
+
+function paintHex_(font, back) {
+  var f = keptColor_(font);
+  var b = keptColor_(back);
+  if (isStatus_(f)) return f;
+  if (isStatus_(b)) return b;
+  return "";
+}
+
+function isStatus_(hex) {
+  return (
+    hex === "#4a86e8" ||
+    hex === "#ff00ff" ||
+    hex === "#00ff00" ||
+    hex === "#ffff00" ||
+    hex === "#ff9900" ||
+    hex === "#00ffff" ||
+    hex === "#ff0000"
+  );
+}
+
+function keptColor_(value) {
+  var hex = String(value || "").trim().toLowerCase();
+  if (!hex || hex === "#000000" || hex === "#ffffff" || hex === "#fff" || hex === "#000") return "";
+  return hex;
+}
+
+function csvCell_(value) {
+  var text = value == null ? "" : String(value);
+  if (/[",\n\r]/.test(text)) return '"' + text.replace(/"/g, '""') + '"';
+  return text;
+}
+
+function pintarEnvio_(data) {
+  var sheet = SpreadsheetApp.getActive().getSheetByName("ENVIOS INTERIOR");
+  if (!sheet) return { ok: false, error: "No está la hoja ENVIOS INTERIOR." };
+  var last = sheet.getLastRow();
+  if (last < 2) return { ok: false, error: "La hoja de envíos está vacía." };
+  var values = sheet.getRange(1, 1, last, 5).getDisplayValues();
+  var venta = compact_(data.venta);
+  var cliente = norm_(data.cliente);
+  var mueble = norm_(data.mueble).slice(0, 80);
+  var trans = norm_(data.trans);
+  var found = -1;
+  for (var i = values.length - 1; i >= 1; i--) {
+    var row = values[i];
+    var sameClient = norm_(row[0]) === cliente;
+    var sameMueble = norm_(row[1]).slice(0, 80) === mueble;
+    var sameTrans = norm_(row[2] || "SIN TRANSPORTE") === (trans || "SIN TRANSPORTE");
+    var sameVenta = venta && compact_(row[4]) === venta;
+    if (sameVenta && sameClient && sameMueble) {
+      found = i + 1;
+      break;
+    }
+    if (!venta && sameClient && sameMueble && sameTrans) {
+      found = i + 1;
+      break;
+    }
+  }
+  if (found < 0) return { ok: false, error: "No encontré esa fila en ENVIOS INTERIOR." };
+  sheet.getRange(found, 2).setFontColor(data.muebleColor || null);
+  sheet.getRange(found, 1).setFontColor(data.nombreColor || null);
+  return { ok: true, row: found };
+}
+
+function norm_(value) {
+  return String(value || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+function compact_(value) {
+  return norm_(value).replace(/\s/g, "");
+}
