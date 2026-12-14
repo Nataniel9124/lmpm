@@ -208,7 +208,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       setMeta((value) => ({
         ...value,
         pending: false,
-        scriptError: "No llegó la hoja. En Netlify tiene que estar APPS_SCRIPT_URL, la que termina en /exec.",
+        scriptError: "La conexión se cortó antes de recibir la hoja. Tocá Actualizar.",
       }));
       setLoadingPage(false);
     }

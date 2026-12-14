@@ -1,4 +1,5 @@
 import { applyEnvioTail, parseExport } from "./parse-workbook.ts";
+import { onNetlify } from "./env.server.ts";
 import { querySheet, summarize } from "./query-workbook.ts";
 import { readScriptText, resetScriptCache, getScriptUrl, pullFastUpdate, cachedScriptText } from "./script-sync.server.ts";
 import type { SheetId, SheetResult, SummaryResult, Workbook } from "./workbook-types.ts";
@@ -106,7 +107,7 @@ async function resolveBook(fresh = false, wait = false): Promise<{
   scriptError?: string;
 }> {
   const scriptSaved = Boolean(await getScriptUrl());
-  if (process.env.NETLIFY && !scriptSaved) {
+  if (onNetlify() && !scriptSaved) {
     return {
       book: await getSnapshot(),
       pending: false,
