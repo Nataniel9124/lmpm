@@ -75,7 +75,7 @@ export async function storeScriptUrl(raw: string): Promise<{ ok: true } | { ok: 
 
 export function scriptUrl(raw: string): string | null {
   try {
-    const url = new URL(raw.trim().replace(/\/+$/, ""));
+    const url = new URL(raw.trim().replace(/\s+/g, "").replace(/\/+$/, ""));
     if (url.protocol !== "https:" || url.hostname !== "script.google.com") return null;
     if (!/^\/macros\/s\/[^/]+\/exec$/.test(url.pathname)) return null;
     url.search = "";
@@ -311,6 +311,9 @@ function googleMessage(error: string, body: string): string {
     blob.includes("tiempo de ejecución")
   ) {
     return "La hoja tardó demasiado y Google cortó la conexión. Publicá de nuevo el código de ahora, que es más liviano.";
+  }
+  if (blob.includes("does not exist") || blob.includes("page not found") || blob.includes("no existe")) {
+    return "Esa URL de Apps Script no existe. En la hoja: Implementar, Gestionar implementaciones, copiá otra vez la que termina en /exec y reemplazala en Netlify.";
   }
   if (blob.includes("accounts.google.com") || blob.includes("servicelogin") || blob.includes("sign in") || blob.includes("iniciar sesión")) {
     return "Google pidió permiso. En la implementación, el acceso tiene que ser Cualquier persona. No abras esa URL en esta pantalla.";
