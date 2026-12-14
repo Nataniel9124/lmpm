@@ -36,6 +36,8 @@ export function resetScriptCache(): void {
 }
 
 export async function getScriptUrl(): Promise<string | null> {
+  const fromEnv = scriptUrl(process.env.APPS_SCRIPT_URL ?? "");
+  if (fromEnv) return fromEnv;
   try {
     const sql = await getSql();
     const rows = await sql<{ value: string }>`select value from app_config where key = ${KEY}`;
