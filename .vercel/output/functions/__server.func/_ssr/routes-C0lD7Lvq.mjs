@@ -1,11 +1,11 @@
 import { o as __toESM } from "../_runtime.mjs";
 import { U as isRedirect, b as require_jsx_runtime, q as require_react, y as useRouter } from "../_libs/@tanstack/react-router+[...].mjs";
 import { n as createServerFn } from "./ssr.mjs";
-import { a as fetchSummary, c as saveScriptUrl, i as fetchSheet, n as catchUpSheet, o as paintEnvio, r as createSsrRpc, t as Route, u as CONNECTOR_TOKEN_READY_EVENT } from "./router-DPplURMe.mjs";
+import { a as fetchSummary, d as CONNECTOR_TOKEN_READY_EVENT, i as fetchSheet, l as saveScriptUrl, n as catchUpSheet, o as moveEnvio, r as createSsrRpc, s as paintEnvio, t as Route } from "./router-D1DdHPD8.mjs";
 import { n as envioKey, r as markById, t as MARKS } from "./marks-BlFNLCrD.mjs";
-import { a as stockHasDiff, n as isOpenCaso, r as laneOf, s as transporteVista } from "./parse-workbook-d-wDbDtc.mjs";
-import { _ as CalendarClock, a as Tag, c as RefreshCw, d as LayoutDashboard, f as Hammer, g as ChevronLeft, h as ChevronRight, l as Package, m as ChevronUp, n as Undo2, o as Sprout, p as ExternalLink, r as Truck, s as Search, t as X, u as Menu, v as Boxes, y as Archive } from "../_libs/lucide-react.mjs";
-//#region node_modules/.nitro/vite/services/ssr/assets/routes-XAhvmY9T.js
+import { a as stockHasDiff, n as isOpenCaso, r as laneOf, s as transporteVista } from "./parse-workbook-CuRWC8Zl.mjs";
+import { _ as Check, a as Tag, b as Archive, c as RefreshCw, d as LayoutDashboard, f as Hammer, g as ChevronLeft, h as ChevronRight, l as Package, m as ChevronUp, n as Undo2, o as Sprout, p as ExternalLink, r as Truck, s as Search, t as X, u as Menu, v as CalendarClock, y as Boxes } from "../_libs/lucide-react.mjs";
+//#region node_modules/.nitro/vite/services/ssr/assets/routes-C0lD7Lvq.js
 var import_react = /* @__PURE__ */ __toESM(require_react());
 var import_jsx_runtime = require_jsx_runtime();
 function isLoginRequired(result) {
@@ -147,10 +147,12 @@ function useRefetchWhenConnectorReady(waiting, refetch) {
 	if (notEmbedded) return "not_embedded";
 	return timedOut ? "timed_out" : "waiting";
 }
-var Codigo_default = "/**\n * Pegar en la hoja: Extensiones → Apps Script. Reemplazá todo y guardá.\n * Implementar → Nueva implementación → Aplicación web.\n * Ejecutar como: Yo. Quién tiene acceso: Cualquier persona.\n * Si ya había una implementación, hay que publicar una nueva para que entre este código.\n * Después, en el editor, elegir la función instalar y pulsar Ejecutar una vez.\n */\nfunction doGet(e) {\n  try {\n    if (e && e.parameter && e.parameter.ping === \"1\") {\n      return ContentService.createTextOutput(\n        JSON.stringify({ ok: true, fast: 1, fingerprint: fastFingerprint_() }),\n      ).setMimeType(ContentService.MimeType.JSON);\n    }\n    if (e && e.parameter && e.parameter.tail === \"1\") {\n      return ContentService.createTextOutput(JSON.stringify(tail_())).setMimeType(ContentService.MimeType.JSON);\n    }\n    return ContentService.createTextOutput(exportBook_()).setMimeType(ContentService.MimeType.TEXT);\n  } catch (error) {\n    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(error) })).setMimeType(\n      ContentService.MimeType.JSON,\n    );\n  }\n}\n\nfunction doPost(e) {\n  try {\n    var data = JSON.parse((e && e.postData && e.postData.contents) || \"{}\");\n    return ContentService.createTextOutput(JSON.stringify(pintarEnvio_(data))).setMimeType(\n      ContentService.MimeType.JSON,\n    );\n  } catch (error) {\n    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(error) })).setMimeType(\n      ContentService.MimeType.JSON,\n    );\n  }\n}\n\nfunction instalar() {\n  ScriptApp.getProjectTriggers().forEach(function (trigger) {\n    if (trigger.getHandlerFunction() === \"marcarCambio\") ScriptApp.deleteTrigger(trigger);\n  });\n  ScriptApp.newTrigger(\"marcarCambio\").forSpreadsheet(SpreadsheetApp.getActive()).onEdit().create();\n  marcarCambio();\n}\n\nfunction marcarCambio(e) {\n  var props = PropertiesService.getScriptProperties();\n  props.setProperty(\"version\", String(new Date().getTime()));\n  if (!e || !e.range) return;\n  var range = e.range;\n  var sheet = range.getSheet();\n  if (sheet.getName() !== \"ENVIOS INTERIOR\") return;\n  var height = Math.min(range.getNumRows(), 8);\n  var start = range.getRow();\n  var values = sheet.getRange(start, 1, height, 5).getDisplayValues();\n  var fonts = sheet.getRange(start, 1, height, 2).getFontColors();\n  var backs = sheet.getRange(start, 1, height, 2).getBackgrounds();\n  var events = readEvents_();\n  for (var i = 0; i < values.length; i++) {\n    events.push({\n      row: start + i,\n      values: values[i],\n      mark: paintHex_(fonts[i][1], backs[i][1]),\n      name: paintHex_(fonts[i][0], backs[i][0]),\n    });\n  }\n  while (events.length > 20) events.shift();\n  props.setProperty(\"events\", JSON.stringify(events));\n}\n\nfunction readEvents_() {\n  try {\n    var raw = PropertiesService.getScriptProperties().getProperty(\"events\") || \"[]\";\n    var parsed = JSON.parse(raw);\n    return parsed && parsed.length ? parsed : [];\n  } catch (error) {\n    return [];\n  }\n}\n\nfunction fastFingerprint_() {\n  var version = \"\";\n  try {\n    version = PropertiesService.getScriptProperties().getProperty(\"version\") || \"\";\n  } catch (error) {\n    version = \"\";\n  }\n  var sheet = SpreadsheetApp.getActive().getSheetByName(\"ENVIOS INTERIOR\");\n  if (!sheet) return version || \"0\";\n  var last = sheet.getLastRow();\n  var sample = last > 0 ? sheet.getRange(last, 1, 1, 5).getDisplayValues()[0].join(\"|\") : \"\";\n  return version + \"|\" + last + \"|\" + sample;\n}\n\nfunction tail_() {\n  var sheet = SpreadsheetApp.getActive().getSheetByName(\"ENVIOS INTERIOR\");\n  var rows = [];\n  if (sheet && sheet.getLastRow() > 0) {\n    var last = sheet.getLastRow();\n    var height = Math.min(200, last);\n    var start = last - height + 1;\n    var values = sheet.getRange(start, 1, height, 5).getDisplayValues();\n    var fonts = sheet.getRange(start, 1, height, 2).getFontColors();\n    var backs = sheet.getRange(start, 1, height, 2).getBackgrounds();\n    for (var i = 0; i < values.length; i++) {\n      if (!values[i].some(function (cell) { return String(cell).trim(); })) continue;\n      rows.push({\n        row: start + i,\n        values: values[i],\n        mark: paintHex_(fonts[i][1], backs[i][1]),\n        name: paintHex_(fonts[i][0], backs[i][0]),\n      });\n    }\n  }\n  return { ok: true, fingerprint: fastFingerprint_(), rows: rows, events: readEvents_() };\n}\n\nfunction fingerprint_() {\n  var version = \"\";\n  try {\n    version = PropertiesService.getScriptProperties().getProperty(\"version\") || \"\";\n  } catch (error) {\n    version = \"\";\n  }\n  var bits = [version];\n  SpreadsheetApp.getActive()\n    .getSheets()\n    .forEach(function (sheet) {\n      var last = sheet.getLastRow();\n      var cols = Math.max(1, Math.min(sheet.getLastColumn(), 6));\n      var sample = last > 0 ? sheet.getRange(last, 1, 1, cols).getDisplayValues()[0].join(\"|\") : \"\";\n      bits.push(sheet.getName() + \":\" + last + \":\" + sample);\n    });\n  return bits.join(\"\\n\");\n}\n\nfunction exportBook_() {\n  var parts = [];\n  SpreadsheetApp.getActive()\n    .getSheets()\n    .forEach(function (sheet) {\n      parts.push(\"--- Sheet: \" + sheet.getName() + \" ---\");\n      if (sheet.getName() === \"ENVIOS INTERIOR\") {\n        exportEnvios_(sheet, parts);\n        return;\n      }\n      var rows = sheet.getDataRange().getDisplayValues();\n      rows.forEach(function (row) {\n        if (!row.some(function (cell) { return String(cell).trim(); })) return;\n        parts.push(row.map(csvCell_).join(\",\"));\n      });\n    });\n  return parts.join(\"\\n\");\n}\n\nfunction exportEnvios_(sheet, parts) {\n  var height = Math.max(sheet.getLastRow(), 1);\n  var width = Math.max(sheet.getLastColumn(), 5);\n  var values = sheet.getRange(1, 1, height, width).getDisplayValues();\n  var fonts = sheet.getRange(1, 1, height, 2).getFontColors();\n  var backs = sheet.getRange(1, 1, height, 2).getBackgrounds();\n  var richStart = Math.max(1, height - 1199);\n  var richValues = [];\n  try {\n    richValues = sheet.getRange(richStart, 2, height - richStart + 1, 1).getRichTextValues();\n  } catch (error) {\n    richValues = [];\n  }\n  values.forEach(function (row, index) {\n    if (!row.some(function (cell) { return String(cell).trim(); })) return;\n    var cells = row.map(csvCell_);\n    var mark = paintHex_(fonts[index][1], backs[index][1]);\n    var name = paintHex_(fonts[index][0], backs[index][0]);\n    var richIndex = index + 1 - richStart;\n    var hint = richIndex >= 0 && richValues[richIndex] ? highlightSpans_(richValues[richIndex][0]) : \"\";\n    if (mark || name || hint) cells.push(csvCell_(\"@@COLOR:m=\" + (mark || \"\") + \";n=\" + (name || \"\") + (hint ? \";h=\" + hint : \"\")));\n    cells.push(csvCell_(\"@@ROW:\" + (index + 1)));\n    parts.push(cells.join(\",\"));\n  });\n}\n\nfunction highlightSpans_(rich) {\n  if (!rich) return \"\";\n  var full = String(rich.getText() || \"\");\n  if (!full) return \"\";\n  var runs = rich.getRuns();\n  if (!runs || !runs.length) return \"\";\n  var styles = [];\n  var at = 0;\n  for (var i = 0; i < runs.length; i++) {\n    var run = runs[i];\n    var text = String(run.getText() || \"\");\n    var style = run.getTextStyle();\n    var start = typeof run.getStartIndex === \"function\" ? run.getStartIndex() : at;\n    var end = typeof run.getEndIndex === \"function\" ? run.getEndIndex() : start + text.length;\n    styles.push({\n      start: start,\n      end: end,\n      bold: Boolean(style && style.isBold && style.isBold() === true),\n      color: String((style && style.getForegroundColor && style.getForegroundColor()) || \"\").toLowerCase(),\n    });\n    at = end;\n  }\n  var total = full.length;\n  var boldCount = 0;\n  var score = {};\n  styles.forEach(function (item) {\n    var len = Math.max(0, item.end - item.start);\n    if (item.bold) boldCount += len;\n    var key = item.color || \"#000000\";\n    score[key] = (score[key] || 0) + len;\n  });\n  var base = \"#000000\";\n  var best = -1;\n  Object.keys(score).forEach(function (key) {\n    if (score[key] > best) {\n      best = score[key];\n      base = key;\n    }\n  });\n  var allBold = boldCount >= total && total > 0;\n  var spans = [];\n  styles.forEach(function (item) {\n    if (item.end <= item.start) return;\n    var different = item.color && item.color !== base && item.color !== \"#000000\" && item.color !== \"#ffffff\" && item.color !== \"#fff\";\n    if ((item.bold && !allBold) || different) spans.push(item.start + \"-\" + item.end);\n  });\n  var covered = spans.reduce(function (sum, span) {\n    var bits = span.split(\"-\");\n    return sum + (Number(bits[1]) - Number(bits[0]));\n  }, 0);\n  if (!spans.length || covered >= total) return \"\";\n  return spans.join(\"|\");\n}\n\nfunction paintHex_(font, back) {\n  var f = keptColor_(font);\n  var b = keptColor_(back);\n  if (isStatus_(f)) return f;\n  if (isStatus_(b)) return b;\n  return \"\";\n}\n\nfunction isStatus_(hex) {\n  return (\n    hex === \"#4a86e8\" ||\n    hex === \"#ff00ff\" ||\n    hex === \"#00ff00\" ||\n    hex === \"#ffff00\" ||\n    hex === \"#ff9900\" ||\n    hex === \"#00ffff\" ||\n    hex === \"#ff0000\"\n  );\n}\n\nfunction keptColor_(value) {\n  var hex = String(value || \"\").trim().toLowerCase();\n  if (!hex || hex === \"#000000\" || hex === \"#ffffff\" || hex === \"#fff\" || hex === \"#000\") return \"\";\n  return hex;\n}\n\nfunction csvCell_(value) {\n  var text = value == null ? \"\" : String(value);\n  if (/[\",\\n\\r]/.test(text)) return '\"' + text.replace(/\"/g, '\"\"') + '\"';\n  return text;\n}\n\nfunction pintarEnvio_(data) {\n  var sheet = SpreadsheetApp.getActive().getSheetByName(\"ENVIOS INTERIOR\");\n  if (!sheet) return { ok: false, error: \"No está la hoja ENVIOS INTERIOR.\" };\n  var last = sheet.getLastRow();\n  if (last < 2) return { ok: false, error: \"La hoja de envíos está vacía.\" };\n  var values = sheet.getRange(1, 1, last, 5).getDisplayValues();\n  var venta = compact_(data.venta);\n  var cliente = norm_(data.cliente);\n  var mueble = norm_(data.mueble).slice(0, 80);\n  var trans = norm_(data.trans);\n  var found = -1;\n  for (var i = values.length - 1; i >= 1; i--) {\n    var row = values[i];\n    var sameClient = norm_(row[0]) === cliente;\n    var sameMueble = norm_(row[1]).slice(0, 80) === mueble;\n    var sameTrans = norm_(row[2] || \"SIN TRANSPORTE\") === (trans || \"SIN TRANSPORTE\");\n    var sameVenta = venta && compact_(row[4]) === venta;\n    if (sameVenta && sameClient && sameMueble) {\n      found = i + 1;\n      break;\n    }\n    if (!venta && sameClient && sameMueble && sameTrans) {\n      found = i + 1;\n      break;\n    }\n  }\n  if (found < 0) return { ok: false, error: \"No encontré esa fila en ENVIOS INTERIOR.\" };\n  sheet.getRange(found, 2).setFontColor(data.muebleColor || null);\n  sheet.getRange(found, 1).setFontColor(data.nombreColor || null);\n  return { ok: true, row: found };\n}\n\nfunction norm_(value) {\n  return String(value || \"\")\n    .replace(/\\s+/g, \" \")\n    .trim()\n    .toUpperCase()\n    .normalize(\"NFD\")\n    .replace(/[\\u0300-\\u036f]/g, \"\");\n}\n\nfunction compact_(value) {\n  return norm_(value).replace(/\\s/g, \"\");\n}\n";
+var Codigo_default = "/**\n * Pegar en la hoja: Extensiones → Apps Script. Reemplazá todo y guardá.\n * Implementar → Nueva implementación → Aplicación web.\n * Ejecutar como: Yo. Quién tiene acceso: Cualquier persona.\n * Si ya había una implementación, hay que publicar una nueva para que entre este código.\n * Después, en el editor, elegir la función instalar y pulsar Ejecutar una vez.\n */\nfunction doGet(e) {\n  try {\n    if (e && e.parameter && e.parameter.ping === \"1\") {\n      return ContentService.createTextOutput(\n        JSON.stringify({ ok: true, fast: 1, move: 1, fingerprint: fastFingerprint_() }),\n      ).setMimeType(ContentService.MimeType.JSON);\n    }\n    if (e && e.parameter && e.parameter.tail === \"1\") {\n      return ContentService.createTextOutput(JSON.stringify(tail_())).setMimeType(ContentService.MimeType.JSON);\n    }\n    return ContentService.createTextOutput(exportBook_()).setMimeType(ContentService.MimeType.TEXT);\n  } catch (error) {\n    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(error) })).setMimeType(\n      ContentService.MimeType.JSON,\n    );\n  }\n}\n\nfunction doPost(e) {\n  try {\n    var data = JSON.parse((e && e.postData && e.postData.contents) || \"{}\");\n    var result = data.action === \"move\" ? moverEnvio_(data) : pintarEnvio_(data);\n    return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);\n  } catch (error) {\n    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(error) })).setMimeType(\n      ContentService.MimeType.JSON,\n    );\n  }\n}\n\nfunction moverEnvio_(data) {\n  try {\n    var sheet = SpreadsheetApp.getActive().getSheetByName(\"ENVIOS INTERIOR\");\n    if (!sheet) return { ok: false, error: \"No está la hoja ENVIOS INTERIOR.\" };\n    var from = Number(data.from);\n    var want = Number(data.to);\n    var last = sheet.getLastRow();\n    if (!from || !want || from === want) return { ok: true };\n    if (from < 1 || from > last) return { ok: false, error: \"No encontré esa fila en la hoja. Actualizá y probá de nuevo.\" };\n    var dest = from < want ? want + 1 : want;\n    if (dest < 1) dest = 1;\n    if (dest > last + 1) dest = last + 1;\n    if (dest === from || dest === from + 1) return { ok: true };\n    sheet.moveRows(sheet.getRange(from, 1), dest);\n    PropertiesService.getScriptProperties().setProperty(\"version\", String(new Date().getTime()));\n    return { ok: true, moved: 1 };\n  } catch (error) {\n    return { ok: false, error: String(error) };\n  }\n}\n\nfunction instalar() {\n  ScriptApp.getProjectTriggers().forEach(function (trigger) {\n    if (trigger.getHandlerFunction() === \"marcarCambio\") ScriptApp.deleteTrigger(trigger);\n  });\n  ScriptApp.newTrigger(\"marcarCambio\").forSpreadsheet(SpreadsheetApp.getActive()).onEdit().create();\n  marcarCambio();\n}\n\nfunction marcarCambio(e) {\n  var props = PropertiesService.getScriptProperties();\n  props.setProperty(\"version\", String(new Date().getTime()));\n  if (!e || !e.range) return;\n  var range = e.range;\n  var sheet = range.getSheet();\n  if (sheet.getName() !== \"ENVIOS INTERIOR\") return;\n  var height = Math.min(range.getNumRows(), 8);\n  var start = range.getRow();\n  var values = sheet.getRange(start, 1, height, 5).getDisplayValues();\n  var fonts = sheet.getRange(start, 1, height, 2).getFontColors();\n  var backs = sheet.getRange(start, 1, height, 2).getBackgrounds();\n  var events = readEvents_();\n  for (var i = 0; i < values.length; i++) {\n    events.push({\n      row: start + i,\n      values: values[i],\n      mark: paintHex_(fonts[i][1], backs[i][1]),\n      name: paintHex_(fonts[i][0], backs[i][0]),\n    });\n  }\n  while (events.length > 20) events.shift();\n  props.setProperty(\"events\", JSON.stringify(events));\n}\n\nfunction readEvents_() {\n  try {\n    var raw = PropertiesService.getScriptProperties().getProperty(\"events\") || \"[]\";\n    var parsed = JSON.parse(raw);\n    return parsed && parsed.length ? parsed : [];\n  } catch (error) {\n    return [];\n  }\n}\n\nfunction fastFingerprint_() {\n  var version = \"\";\n  try {\n    version = PropertiesService.getScriptProperties().getProperty(\"version\") || \"\";\n  } catch (error) {\n    version = \"\";\n  }\n  var sheet = SpreadsheetApp.getActive().getSheetByName(\"ENVIOS INTERIOR\");\n  if (!sheet) return version || \"0\";\n  var last = sheet.getLastRow();\n  var sample = last > 0 ? sheet.getRange(last, 1, 1, 5).getDisplayValues()[0].join(\"|\") : \"\";\n  return version + \"|\" + last + \"|\" + sample;\n}\n\nfunction tail_() {\n  var sheet = SpreadsheetApp.getActive().getSheetByName(\"ENVIOS INTERIOR\");\n  var rows = [];\n  if (sheet && sheet.getLastRow() > 0) {\n    var last = sheet.getLastRow();\n    var height = Math.min(200, last);\n    var start = last - height + 1;\n    var values = sheet.getRange(start, 1, height, 5).getDisplayValues();\n    var fonts = sheet.getRange(start, 1, height, 2).getFontColors();\n    var backs = sheet.getRange(start, 1, height, 2).getBackgrounds();\n    for (var i = 0; i < values.length; i++) {\n      if (!values[i].some(function (cell) { return String(cell).trim(); })) continue;\n      rows.push({\n        row: start + i,\n        values: values[i],\n        mark: paintHex_(fonts[i][1], backs[i][1]),\n        name: paintHex_(fonts[i][0], backs[i][0]),\n      });\n    }\n  }\n  return { ok: true, fingerprint: fastFingerprint_(), rows: rows, events: readEvents_() };\n}\n\nfunction fingerprint_() {\n  var version = \"\";\n  try {\n    version = PropertiesService.getScriptProperties().getProperty(\"version\") || \"\";\n  } catch (error) {\n    version = \"\";\n  }\n  var bits = [version];\n  SpreadsheetApp.getActive()\n    .getSheets()\n    .forEach(function (sheet) {\n      var last = sheet.getLastRow();\n      var cols = Math.max(1, Math.min(sheet.getLastColumn(), 6));\n      var sample = last > 0 ? sheet.getRange(last, 1, 1, cols).getDisplayValues()[0].join(\"|\") : \"\";\n      bits.push(sheet.getName() + \":\" + last + \":\" + sample);\n    });\n  return bits.join(\"\\n\");\n}\n\nfunction exportBook_() {\n  var parts = [];\n  SpreadsheetApp.getActive()\n    .getSheets()\n    .forEach(function (sheet) {\n      parts.push(\"--- Sheet: \" + sheet.getName() + \" ---\");\n      if (sheet.getName() === \"ENVIOS INTERIOR\") {\n        exportEnvios_(sheet, parts);\n        return;\n      }\n      var rows = sheet.getDataRange().getDisplayValues();\n      rows.forEach(function (row) {\n        if (!row.some(function (cell) { return String(cell).trim(); })) return;\n        parts.push(row.map(csvCell_).join(\",\"));\n      });\n    });\n  return parts.join(\"\\n\");\n}\n\nfunction exportEnvios_(sheet, parts) {\n  var height = Math.max(sheet.getLastRow(), 1);\n  var width = Math.max(5, Math.min(sheet.getLastColumn(), 8));\n  var values = sheet.getRange(1, 1, height, width).getDisplayValues();\n  var colorFrom = Math.max(1, height - 2499);\n  var colorRows = height - colorFrom + 1;\n  var fonts = [];\n  var backs = [];\n  try {\n    fonts = sheet.getRange(colorFrom, 1, colorRows, 2).getFontColors();\n    backs = sheet.getRange(colorFrom, 1, colorRows, 2).getBackgrounds();\n  } catch (error) {\n    fonts = [];\n    backs = [];\n  }\n  var richStart = Math.max(colorFrom, height - 799);\n  var richValues = [];\n  try {\n    richValues = sheet.getRange(richStart, 2, height - richStart + 1, 1).getRichTextValues();\n  } catch (error) {\n    richValues = [];\n  }\n  values.forEach(function (row, index) {\n    if (!row.some(function (cell) { return String(cell).trim(); })) return;\n    var cells = row.map(csvCell_);\n    var colorIndex = index + 1 - colorFrom;\n    var mark = colorIndex >= 0 && fonts[colorIndex] ? paintHex_(fonts[colorIndex][1], backs[colorIndex][1]) : \"\";\n    var name = colorIndex >= 0 && fonts[colorIndex] ? paintHex_(fonts[colorIndex][0], backs[colorIndex][0]) : \"\";\n    var richIndex = index + 1 - richStart;\n    var hint = richIndex >= 0 && richValues[richIndex] ? highlightSpans_(richValues[richIndex][0]) : \"\";\n    if (mark || name || hint) cells.push(csvCell_(\"@@COLOR:m=\" + (mark || \"\") + \";n=\" + (name || \"\") + (hint ? \";h=\" + hint : \"\")));\n    cells.push(csvCell_(\"@@ROW:\" + (index + 1)));\n    parts.push(cells.join(\",\"));\n  });\n}\n\nfunction highlightSpans_(rich) {\n  if (!rich) return \"\";\n  var full = String(rich.getText() || \"\");\n  if (!full) return \"\";\n  var runs = rich.getRuns();\n  if (!runs || !runs.length) return \"\";\n  var styles = [];\n  var at = 0;\n  for (var i = 0; i < runs.length; i++) {\n    var run = runs[i];\n    var text = String(run.getText() || \"\");\n    var style = run.getTextStyle();\n    var start = typeof run.getStartIndex === \"function\" ? run.getStartIndex() : at;\n    var end = typeof run.getEndIndex === \"function\" ? run.getEndIndex() : start + text.length;\n    styles.push({\n      start: start,\n      end: end,\n      bold: Boolean(style && style.isBold && style.isBold() === true),\n      color: String((style && style.getForegroundColor && style.getForegroundColor()) || \"\").toLowerCase(),\n    });\n    at = end;\n  }\n  var total = full.length;\n  var boldCount = 0;\n  var score = {};\n  styles.forEach(function (item) {\n    var len = Math.max(0, item.end - item.start);\n    if (item.bold) boldCount += len;\n    var key = item.color || \"#000000\";\n    score[key] = (score[key] || 0) + len;\n  });\n  var base = \"#000000\";\n  var best = -1;\n  Object.keys(score).forEach(function (key) {\n    if (score[key] > best) {\n      best = score[key];\n      base = key;\n    }\n  });\n  var allBold = boldCount >= total && total > 0;\n  var spans = [];\n  styles.forEach(function (item) {\n    if (item.end <= item.start) return;\n    var different = item.color && item.color !== base && item.color !== \"#000000\" && item.color !== \"#ffffff\" && item.color !== \"#fff\";\n    if ((item.bold && !allBold) || different) spans.push(item.start + \"-\" + item.end);\n  });\n  var covered = spans.reduce(function (sum, span) {\n    var bits = span.split(\"-\");\n    return sum + (Number(bits[1]) - Number(bits[0]));\n  }, 0);\n  if (!spans.length || covered >= total) return \"\";\n  return spans.join(\"|\");\n}\n\nfunction paintHex_(font, back) {\n  var f = keptColor_(font);\n  var b = keptColor_(back);\n  if (isStatus_(f)) return f;\n  if (isStatus_(b)) return b;\n  return \"\";\n}\n\nfunction isStatus_(hex) {\n  return (\n    hex === \"#4a86e8\" ||\n    hex === \"#ff00ff\" ||\n    hex === \"#00ff00\" ||\n    hex === \"#ffff00\" ||\n    hex === \"#ff9900\" ||\n    hex === \"#00ffff\" ||\n    hex === \"#ff0000\"\n  );\n}\n\nfunction keptColor_(value) {\n  var hex = String(value || \"\").trim().toLowerCase();\n  if (!hex || hex === \"#000000\" || hex === \"#ffffff\" || hex === \"#fff\" || hex === \"#000\") return \"\";\n  return hex;\n}\n\nfunction csvCell_(value) {\n  var text = value == null ? \"\" : String(value);\n  if (/[\",\\n\\r]/.test(text)) return '\"' + text.replace(/\"/g, '\"\"') + '\"';\n  return text;\n}\n\nfunction pintarEnvio_(data) {\n  var sheet = SpreadsheetApp.getActive().getSheetByName(\"ENVIOS INTERIOR\");\n  if (!sheet) return { ok: false, error: \"No está la hoja ENVIOS INTERIOR.\" };\n  var last = sheet.getLastRow();\n  if (last < 2) return { ok: false, error: \"La hoja de envíos está vacía.\" };\n  var values = sheet.getRange(1, 1, last, 5).getDisplayValues();\n  var venta = compact_(data.venta);\n  var cliente = norm_(data.cliente);\n  var mueble = norm_(data.mueble).slice(0, 80);\n  var trans = norm_(data.trans);\n  var found = -1;\n  for (var i = values.length - 1; i >= 1; i--) {\n    var row = values[i];\n    var sameClient = norm_(row[0]) === cliente;\n    var sameMueble = norm_(row[1]).slice(0, 80) === mueble;\n    var sameTrans = norm_(row[2] || \"SIN TRANSPORTE\") === (trans || \"SIN TRANSPORTE\");\n    var sameVenta = venta && compact_(row[4]) === venta;\n    if (sameVenta && sameClient && sameMueble) {\n      found = i + 1;\n      break;\n    }\n    if (!venta && sameClient && sameMueble && sameTrans) {\n      found = i + 1;\n      break;\n    }\n  }\n  if (found < 0) return { ok: false, error: \"No encontré esa fila en ENVIOS INTERIOR.\" };\n  sheet.getRange(found, 2).setFontColor(data.muebleColor || null);\n  sheet.getRange(found, 1).setFontColor(data.nombreColor || null);\n  return { ok: true, row: found };\n}\n\nfunction norm_(value) {\n  return String(value || \"\")\n    .replace(/\\s+/g, \" \")\n    .trim()\n    .toUpperCase()\n    .normalize(\"NFD\")\n    .replace(/[\\u0300-\\u036f]/g, \"\");\n}\n\nfunction compact_(value) {\n  return norm_(value).replace(/\\s/g, \"\");\n}\n";
 createServerFn({ method: "POST" }).handler(createSsrRpc("1ef2fd9afe1d3d1232305c20cb862859b66bb62b878bbb06d7fa0e3ffdea9cc0"));
 var saveOverride = createServerFn({ method: "POST" }).validator((input) => input).handler(createSsrRpc("407f9cb1469da7541e5d7e1d7ae85f9f3c4f0a4f4a3321352e5ee467b7c1283b"));
 var clearOverride = createServerFn({ method: "POST" }).validator((input) => input).handler(createSsrRpc("8f7f34557759b23848f6fe4bed9dd98147bcda50d67834f60a6ea7f6f8792e70"));
+var ROTULO_KEY = "pys-rotulado";
+var DESPACHO_KEY = "pys-despacho";
 function blankOverride(rowKey, color) {
 	return {
 		rowKey,
@@ -168,10 +170,18 @@ function EnviosBoard({ page, query, facet, limit, onQuery, onFacet, onMore, onDa
 	const save = useServerFn(saveOverride);
 	const clear = useServerFn(clearOverride);
 	const paintSheet = useServerFn(paintEnvio);
+	const moveSheet = useServerFn(moveEnvio);
 	const [pending, setPending] = (0, import_react.useState)({});
-	const [sort, setSort] = (0, import_react.useState)("hoja");
 	const [markFilter, setMarkFilter] = (0, import_react.useState)("todos");
-	const [onlyTagged, setOnlyTagged] = (0, import_react.useState)(false);
+	const [onlyUntagged, setOnlyUntagged] = (0, import_react.useState)(false);
+	const [rotulos, setRotulos] = (0, import_react.useState)(/* @__PURE__ */ new Set());
+	const [despachos, setDespachos] = (0, import_react.useState)(/* @__PURE__ */ new Set());
+	const [manualKeys, setManualKeys] = (0, import_react.useState)(null);
+	const [ordering, setOrdering] = (0, import_react.useState)(false);
+	const [pressed, setPressed] = (0, import_react.useState)(null);
+	const [dragging, setDragging] = (0, import_react.useState)(null);
+	const [ghost, setGhost] = (0, import_react.useState)(null);
+	const [sectionOf, setSectionOf] = (0, import_react.useState)({});
 	const [selected, setSelected] = (0, import_react.useState)(null);
 	const [notice, setNotice] = (0, import_react.useState)(null);
 	const [place, setPlace] = (0, import_react.useState)(0);
@@ -180,10 +190,18 @@ function EnviosBoard({ page, query, facet, limit, onQuery, onFacet, onMore, onDa
 	const railRef = (0, import_react.useRef)(null);
 	const filtersRef = (0, import_react.useRef)(null);
 	const [compact, setCompact] = (0, import_react.useState)(false);
+	const manualRef = (0, import_react.useRef)(null);
+	const sheetRows = (0, import_react.useRef)(/* @__PURE__ */ new Map());
+	const movesLeft = (0, import_react.useRef)(0);
+	const moveQueue = (0, import_react.useRef)(Promise.resolve());
 	const rail = page.days ?? [];
 	const chosen = selectedDay || page.day || "";
 	const ready = !selectedDay || selectedDay === page.day;
 	const railIndex = Math.max(0, rail.findIndex((item) => item.id === chosen));
+	(0, import_react.useEffect)(() => {
+		setRotulos(readFlags(ROTULO_KEY));
+		setDespachos(readFlags(DESPACHO_KEY));
+	}, []);
 	(0, import_react.useEffect)(() => {
 		const node = filtersRef.current;
 		if (!node) return;
@@ -243,31 +261,188 @@ function EnviosBoard({ page, query, facet, limit, onQuery, onFacet, onMore, onDa
 				etiquetadoHoja: row.etiquetadoHoja,
 				resalte: row.resalte,
 				color: local ? local.color : sheetColor,
-				tagged: local ? local.tagged : row.etiquetadoHoja
+				tagged: local ? local.tagged : row.etiquetadoHoja,
+				sheetRow: row.sheetRow
 			};
 		});
 	}, [page.rows, pending]);
-	const sorted = [...viewed.filter((row) => {
-		if (facet !== "todos" && transporteVista(row) !== facet) return false;
-		if (onlyTagged && !row.tagged) return false;
+	const filtered = viewed.filter((row) => {
+		if (facet !== "todos") {
+			if (ordering) {
+				if (row.trans !== facet.split(" · ")[0]) return false;
+			} else if (transporteVista(row) !== facet) return false;
+		}
+		if (onlyUntagged && row.tagged) return false;
 		if (markFilter === "sin" && row.color) return false;
 		if (markFilter !== "todos" && markFilter !== "sin" && row.color !== markFilter) return false;
-		const needle = query.trim().toLocaleLowerCase("es");
-		if (!needle) return true;
-		return [
+		return matchesLoose(query, [
 			row.cliente,
 			row.mueble,
 			row.venta,
 			row.trans,
+			row.vuelta,
 			row.estado,
-			markById(row.color)?.label
-		].join(" ").toLocaleLowerCase("es").includes(needle);
-	})];
-	if (sort === "cliente") sorted.sort((a, b) => a.cliente.localeCompare(b.cliente, "es"));
-	if (sort === "trans") sorted.sort((a, b) => a.trans.localeCompare(b.trans, "es"));
-	if (sort === "venta") sorted.sort((a, b) => a.venta.localeCompare(b.venta, "es"));
-	if (sort === "marca") sorted.sort((a, b) => (a.color ?? "zzz").localeCompare(b.color ?? "zzz"));
+			markById(row.color)?.label ?? ""
+		]);
+	});
+	const truck = facet === "todos" ? "" : facet.split(" · ")[0];
+	const transportRows = !truck ? [] : viewed.filter((row) => ordering ? row.trans === truck : transporteVista(row) === facet);
+	const sequence = manualKeys ? [...manualKeys.map((key) => transportRows.find((row) => row.key === key)).filter((row) => Boolean(row)), ...transportRows.filter((row) => !manualKeys.includes(row.key))] : transportRows;
+	const rank = new Map(sequence.map((row, index) => [row.key, index]));
+	const sorted = [...filtered].sort((a, b) => (rank.get(a.key) ?? 0) - (rank.get(b.key) ?? 0));
 	const shown = sorted.slice(0, limit);
+	const packNumbers = new Map(sequence.map((row, index) => [row.key, index + 1]));
+	const packing = facet !== "todos";
+	const sequenceRef = (0, import_react.useRef)(sequence);
+	sequenceRef.current = sequence;
+	(0, import_react.useEffect)(() => {
+		if (movesLeft.current > 0) return;
+		const map = /* @__PURE__ */ new Map();
+		for (const row of viewed) if (row.sheetRow) map.set(row.key, row.sheetRow);
+		sheetRows.current = map;
+	}, [viewed]);
+	function toggleFlag(key, current, set, storage) {
+		const next = new Set(current);
+		if (next.has(key)) next.delete(key);
+		else next.add(key);
+		set(next);
+		writeFlags(storage, next);
+	}
+	function setManual(keys) {
+		manualRef.current = keys;
+		setManualKeys(keys);
+	}
+	(0, import_react.useEffect)(() => {
+		setOrdering(false);
+		setSectionOf({});
+		setManual(null);
+	}, [facet, chosen]);
+	(0, import_react.useEffect)(() => {
+		const manual = manualRef.current;
+		if (!manual || facet === "todos") return;
+		const current = viewed.filter((row) => facet !== "todos" && row.trans === facet.split(" · ")[0]).map((row) => row.key);
+		const pending = manual.filter((key) => current.includes(key));
+		if (current.join("|") === pending.join("|")) setManual(null);
+	}, [viewed, facet]);
+	function rememberSheet(from, want) {
+		const next = new Map(sheetRows.current);
+		for (const [id, rowNo] of next) if (rowNo === from) next.set(id, want);
+		else if (from < want && rowNo > from && rowNo <= want) next.set(id, rowNo - 1);
+		else if (want < from && rowNo >= want && rowNo < from) next.set(id, rowNo + 1);
+		sheetRows.current = next;
+	}
+	async function relocate(key, neighbor, place) {
+		const from = sheetRows.current.get(key) ?? 0;
+		const other = sheetRows.current.get(neighbor) ?? 0;
+		if (!from || !other || from === other) {
+			if (!from) setNotice("Para guardar el orden en la hoja hay que publicar el script nuevo.");
+			return;
+		}
+		const want = place === "before" ? from < other ? other - 1 : other : from < other ? other : other + 1;
+		if (!want || want === from) return;
+		const moved = await moveSheet({ data: {
+			from,
+			to: want
+		} });
+		if (!moved.ok) {
+			setNotice(moved.error);
+			return;
+		}
+		rememberSheet(from, want);
+	}
+	function queueMove(key, neighbor, place) {
+		movesLeft.current += 1;
+		moveQueue.current = moveQueue.current.then(async () => {
+			try {
+				await relocate(key, neighbor, place);
+			} finally {
+				movesLeft.current -= 1;
+				if (movesLeft.current === 0) onRefresh();
+			}
+		});
+	}
+	function insertKey(key, neighbor, place) {
+		const keys = (manualRef.current ?? sequenceRef.current.map((item) => item.key)).filter((item) => item !== key);
+		const at = keys.indexOf(neighbor);
+		if (at < 0) return false;
+		keys.splice(place === "before" ? at : at + 1, 0, key);
+		if (manualRef.current?.join("|") === keys.join("|")) return false;
+		setManual(keys);
+		const neighborRow = sequenceRef.current.find((item) => item.key === neighbor);
+		if (neighborRow) setSectionOf((current) => ({
+			...current,
+			[key]: current[neighbor] ?? neighborRow.vuelta
+		}));
+		return true;
+	}
+	function startDrag(row, event) {
+		if (!ordering || event.button !== 0) return;
+		event.preventDefault();
+		event.stopPropagation();
+		const pointerId = event.pointerId;
+		const startY = event.clientY;
+		const width = (event.currentTarget.closest("[data-envio]") ?? event.currentTarget.parentElement?.querySelector("[data-envio]"))?.getBoundingClientRect().width ?? 280;
+		const before = (manualRef.current ?? sequenceRef.current.map((item) => item.key)).join("|");
+		let active = false;
+		let last = null;
+		setPressed(row.key);
+		const finish = (ev) => {
+			if (ev.pointerId !== pointerId) return;
+			window.removeEventListener("pointermove", move);
+			window.removeEventListener("pointerup", finish);
+			window.removeEventListener("pointercancel", finish);
+			document.body.style.removeProperty("user-select");
+			document.body.style.touchAction = "";
+			setPressed(null);
+			setDragging(null);
+			setGhost(null);
+			if (!active || !last) return;
+			const after = (manualRef.current ?? []).join("|");
+			if (!after || after === before) return;
+			queueMove(row.key, last.neighbor, last.place);
+		};
+		const move = (ev) => {
+			if (ev.pointerId !== pointerId) return;
+			if (!active) {
+				if (Math.abs(ev.clientY - startY) < 8) return;
+				active = true;
+				if (!manualRef.current) setManual(sequenceRef.current.map((item) => item.key));
+				document.body.style.setProperty("user-select", "none");
+				document.body.style.touchAction = "none";
+				setDragging(row.key);
+				setGhost({
+					x: ev.clientX,
+					y: ev.clientY,
+					width: Math.min(width, 440),
+					cliente: row.cliente,
+					mueble: row.mueble
+				});
+			}
+			ev.preventDefault();
+			if (ev.clientY < 72) window.scrollBy(0, -12);
+			else if (ev.clientY > window.innerHeight - 72) window.scrollBy(0, 12);
+			setGhost((current) => current ? {
+				...current,
+				x: ev.clientX,
+				y: ev.clientY
+			} : current);
+			const hit = document.elementFromPoint(ev.clientX, ev.clientY)?.closest("[data-envio]");
+			const target = hit?.getAttribute("data-envio");
+			if (!target || target === row.key) return;
+			const rect = hit?.getBoundingClientRect();
+			const place = rect && ev.clientY > rect.top + rect.height / 2 ? "after" : "before";
+			if (insertKey(row.key, target, place)) last = {
+				neighbor: target,
+				place
+			};
+		};
+		window.addEventListener("pointermove", move, { passive: false });
+		window.addEventListener("pointerup", finish);
+		window.addEventListener("pointercancel", finish);
+	}
+	function bandOf(row) {
+		return sectionOf[row.key] ?? row.vuelta;
+	}
 	const active = viewed.find((row) => row.key === selected) ?? null;
 	function remember(row, color, tagged) {
 		setPending((current) => ({
@@ -338,15 +513,6 @@ function EnviosBoard({ page, query, facet, limit, onQuery, onFacet, onMore, onDa
 	const following = rail[railIndex + 1];
 	const dateLabel = shortDay(rail.find((day) => day.id === chosen)?.label || chosen || "Sin día");
 	const transportLabel = facet === "todos" ? "Todos" : (page.facets ?? []).find((item) => item.id === facet)?.label ?? "Todos";
-	function openFilters() {
-		const node = filtersRef.current;
-		if (!node) return;
-		const top = node.getBoundingClientRect().top + window.scrollY - 8;
-		window.scrollTo({
-			top: Math.max(0, top),
-			behavior: "smooth"
-		});
-	}
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 		className: "flex flex-col gap-3",
 		children: [
@@ -411,15 +577,21 @@ function EnviosBoard({ page, query, facet, limit, onQuery, onFacet, onMore, onDa
 							on: facet === "todos",
 							onClick: () => onFacet("todos"),
 							children: "Todos"
-						}), (page.facets ?? []).map((item) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Chip, {
-							on: facet === item.id,
-							onClick: () => onFacet(item.id),
-							children: [
-								item.label,
-								" ",
-								item.count
-							]
-						}, item.id))]
+						}), (page.facets ?? []).map((item) => {
+							const sent = despachos.has(`${chosen}|${item.id}`);
+							return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Chip, {
+								on: facet === item.id,
+								done: sent,
+								onClick: () => onFacet(item.id),
+								onDone: () => toggleFlag(`${chosen}|${item.id}`, despachos, setDespachos, DESPACHO_KEY),
+								children: [
+									item.label,
+									" (",
+									item.count,
+									")"
+								]
+							}, item.id);
+						})]
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "flex flex-wrap items-center gap-2",
@@ -427,35 +599,8 @@ function EnviosBoard({ page, query, facet, limit, onQuery, onFacet, onMore, onDa
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
 								value: query,
 								onChange: (event) => onQuery(event.target.value),
-								placeholder: "Buscar cliente, mueble o venta",
+								placeholder: "Buscar palabras sueltas: mueble, color o número",
 								className: "min-h-11 min-w-48 flex-1 rounded-xl border border-line bg-card px-3"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
-								value: sort,
-								onChange: (event) => setSort(event.target.value),
-								className: "min-h-11 rounded-xl border border-line bg-card px-3",
-								children: [
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-										value: "hoja",
-										children: "Orden de la hoja"
-									}),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-										value: "cliente",
-										children: "Cliente"
-									}),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-										value: "trans",
-										children: "Transporte"
-									}),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-										value: "venta",
-										children: "Venta"
-									}),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
-										value: "marca",
-										children: "Estado"
-									})
-								]
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
 								value: markFilter,
@@ -478,11 +623,21 @@ function EnviosBoard({ page, query, facet, limit, onQuery, onFacet, onMore, onDa
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 								type: "button",
-								onClick: () => setOnlyTagged((value) => !value),
-								className: `min-h-11 rounded-xl px-3 font-bold ${onlyTagged ? "bg-deposito text-paper" : "border border-line bg-card"}`,
-								children: "Etiquetados"
-							})
+								onClick: () => setOnlyUntagged((value) => !value),
+								className: `min-h-11 rounded-xl px-3 font-bold ${onlyUntagged ? "bg-deposito text-paper" : "border border-line bg-card"}`,
+								children: "No etiquetados"
+							}),
+							packing ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => setOrdering((value) => !value),
+								className: `min-h-11 rounded-xl px-3 font-bold ${ordering ? "bg-deposito text-paper" : "border border-line bg-card"}`,
+								children: ordering ? "Listo" : "Ordenar"
+							}) : null
 						]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+						className: "text-sm text-muted",
+						children: ["El listado sigue el orden de la hoja. Entre paréntesis, la cantidad de ventas de ese viaje.", ordering ? " Ahora ves todos los viajes de este transporte, separados, para mover una venta de uno a otro." : packing ? " Ordenar abre el listado completo de este transporte." : ""]
 					})
 				]
 			}),
@@ -495,117 +650,157 @@ function EnviosBoard({ page, query, facet, limit, onQuery, onFacet, onMore, onDa
 				children: notice
 			}) : null,
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				className: "hidden overflow-hidden rounded-xl border border-line bg-card md:block",
-				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", {
-					className: "w-full text-left text-sm",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", {
-						className: "bg-paper text-xs tracking-wide text-muted uppercase",
-						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
-								className: "px-3 py-2 font-bold",
-								children: "Marca"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
-								className: "px-3 py-2 font-bold",
-								children: "Cliente"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
-								className: "px-3 py-2 font-bold",
-								children: "Mueble"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
-								className: "px-3 py-2 font-bold",
-								children: "Transporte"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
-								className: "px-3 py-2 font-bold",
-								children: "Venta"
-							})
-						] })
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: shown.map((row, index) => {
-						const split = sort === "hoja" && row.vuelta && (shown[index - 1]?.vuelta !== row.vuelta || shown[index - 1]?.trans !== row.trans);
-						return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_react.Fragment, { children: [split ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", {
-							className: "bg-deposito-soft",
-							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("td", {
-								colSpan: 5,
-								className: "px-3 py-2 text-sm font-bold",
-								children: ["2da vuelta · ", row.trans]
-							})
-						}) : null, /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", {
-							onClick: (event) => open(row, event.currentTarget),
-							className: `cursor-pointer border-t border-line ${row.color ? markById(row.color)?.soft : ""} ${selected === row.key ? "outline outline-deposito" : ""}`,
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
-									className: "px-3 py-2",
-									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Swatch, { id: row.color })
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+				className: `hidden md:block ${ordering ? "pl-4" : ""}`,
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: `rounded-xl border border-line bg-card ${ordering ? "overflow-visible" : "overflow-hidden"}`,
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", {
+						className: "w-full text-left text-sm",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", {
+							className: "bg-paper text-xs tracking-wide text-muted uppercase",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
+								packing ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
 									className: "px-3 py-2 font-bold",
-									children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-										className: "inline-flex flex-wrap items-center gap-2",
-										children: [row.cliente || "Sin cliente", row.color === "cancelado" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CancelBadge, {}) : row.tagged ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TagBadge, {}) : null]
-									})
+									children: "Nº"
+								}) : null,
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+									className: "px-3 py-2 font-bold",
+									children: "Marca"
 								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
-									className: "max-w-xs px-3 py-2",
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+									className: "px-3 py-2 font-bold",
+									children: "Cliente"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+									className: "px-3 py-2 font-bold",
+									children: "Mueble"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+									className: "px-3 py-2 font-bold",
+									children: "Transporte"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+									className: "px-3 py-2 font-bold",
+									children: "Venta"
+								})
+							] })
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", { children: shown.map((row, index) => {
+							const band = bandOf(row);
+							const previous = shown[index - 1];
+							const split = Boolean(band || previous && bandOf(previous)) && (!previous || bandOf(previous) !== band || previous.trans !== row.trans);
+							const number = packNumbers.get(row.key);
+							const lifted = dragging === row.key;
+							const held = pressed === row.key || lifted;
+							return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_react.Fragment, { children: [split ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tr", {
+								className: "bg-deposito-soft",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+									colSpan: packing ? 6 : 5,
+									className: "px-3 py-2 text-sm font-bold",
+									children: band ? `${band} · ${row.trans}` : `Sin separar · ${row.trans}`
+								})
+							}) : null, /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", {
+								"data-envio": row.key,
+								onClick: (event) => open(row, event.currentTarget),
+								className: `border-t border-line transition-colors ${held ? "bg-deposito-soft outline outline-2 outline-deposito" : "cursor-pointer"} ${lifted ? "border-dashed opacity-60" : ""} ${!held && row.color ? markById(row.color)?.soft : ""} ${selected === row.key && !held ? "outline outline-deposito" : ""}`,
+								children: [
+									packing ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("td", {
+										className: "relative px-3 py-2",
+										children: [ordering ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(DragGrip, { onPointerDown: (event) => startDrag(row, event) }) : null, /* @__PURE__ */ (0, import_jsx_runtime.jsx)(PackMark, {
+											number: number ?? 0,
+											done: rotulos.has(row.key),
+											onToggle: () => toggleFlag(row.key, rotulos, setRotulos, ROTULO_KEY)
+										})]
+									}) : null,
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+										className: "px-3 py-2",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Swatch, { id: row.color })
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+										className: "px-3 py-2 font-bold",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "inline-flex flex-wrap items-center gap-2",
+											children: [lifted ? "Soltar aquí" : row.cliente || "Sin cliente", !lifted && row.color === "cancelado" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CancelBadge, {}) : !lifted && row.tagged ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TagBadge, {}) : null]
+										})
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+										className: "max-w-xs px-3 py-2",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MuebleText, {
+											text: row.mueble,
+											marks: row.resalte
+										})
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+										className: "px-3 py-2",
+										children: transporteVista(row)
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+										className: "px-3 py-2",
+										children: row.venta
+									})
+								]
+							})] }, row.key);
+						}) })]
+					})
+				})
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: `flex flex-col gap-2 md:hidden ${ordering ? "pl-4" : ""}`,
+				children: shown.map((row, index) => {
+					const mark = markById(row.color);
+					const band = bandOf(row);
+					const previous = shown[index - 1];
+					const split = Boolean(band || previous && bandOf(previous)) && (!previous || bandOf(previous) !== band || previous.trans !== row.trans);
+					const number = packNumbers.get(row.key);
+					const lifted = dragging === row.key;
+					const held = pressed === row.key || lifted;
+					return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_react.Fragment, { children: [split ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						className: "rounded-xl bg-deposito-soft px-3 py-2 text-sm font-bold",
+						children: band ? `${band} · ${row.trans}` : `Sin separar · ${row.trans}`
+					}) : null, /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "relative",
+						children: [ordering ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(DragGrip, { onPointerDown: (event) => startDrag(row, event) }) : null, /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							"data-envio": row.key,
+							onClick: (event) => open(row, event.currentTarget),
+							className: `rounded-xl border p-3 text-left transition-colors ${held ? "border-deposito bg-deposito-soft" : "cursor-pointer border-line bg-card"} ${lifted ? "border-dashed opacity-60" : ""} ${!held ? mark?.soft ?? "" : ""}`,
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `mb-2 block h-2 w-16 rounded-sm ${mark?.swatch ?? "bg-line"}` }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-start justify-between gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+										className: "font-bold",
+										children: [
+											packing && number ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "mr-2 inline-flex align-middle",
+												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(PackMark, {
+													number,
+													done: rotulos.has(row.key),
+													onToggle: () => toggleFlag(row.key, rotulos, setRotulos, ROTULO_KEY)
+												})
+											}) : null,
+											lifted ? "Soltar aquí" : row.cliente || "Sin cliente",
+											!lifted && row.color === "cancelado" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "ml-2",
+												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CancelBadge, {})
+											}) : !lifted && row.tagged ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "ml-2",
+												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TagBadge, {})
+											}) : null
+										]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Swatch, { id: row.color })]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "mt-1 text-sm",
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MuebleText, {
 										text: row.mueble,
 										marks: row.resalte
 									})
 								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
-									className: "px-3 py-2",
-									children: transporteVista(row)
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
-									className: "px-3 py-2",
-									children: row.venta
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+									className: "mt-1 text-sm text-muted",
+									children: [transporteVista(row), row.venta ? ` · ${row.venta}` : ""]
 								})
 							]
-						})] }, `${row.key}-${index}`);
-					}) })]
-				})
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				className: "flex flex-col gap-2 md:hidden",
-				children: shown.map((row, index) => {
-					const mark = markById(row.color);
-					const split = sort === "hoja" && row.vuelta && (shown[index - 1]?.vuelta !== row.vuelta || shown[index - 1]?.trans !== row.trans);
-					return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_react.Fragment, { children: [split ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-						className: "rounded-xl bg-deposito-soft px-3 py-2 text-sm font-bold",
-						children: ["2da vuelta · ", row.trans]
-					}) : null, /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-						type: "button",
-						onClick: (event) => open(row, event.currentTarget),
-						className: `rounded-xl border border-line bg-card p-3 text-left ${mark?.soft ?? ""}`,
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `mb-2 block h-2 w-16 rounded-sm ${mark?.swatch ?? "bg-line"}` }),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "flex items-start justify-between gap-2",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-									className: "font-bold",
-									children: [row.cliente || "Sin cliente", row.color === "cancelado" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "ml-2",
-										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CancelBadge, {})
-									}) : row.tagged ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "ml-2",
-										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TagBadge, {})
-									}) : null]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Swatch, { id: row.color })]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-								className: "mt-1 text-sm",
-								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MuebleText, {
-									text: row.mueble,
-									marks: row.resalte
-								})
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-								className: "mt-1 text-sm text-muted",
-								children: [transporteVista(row), row.venta ? ` · ${row.venta}` : ""]
-							})
-						]
-					})] }, `${row.key}-${index}`);
+						})]
+					})] }, row.key);
 				})
 			}),
 			shown.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
@@ -646,15 +841,55 @@ function EnviosBoard({ page, query, facet, limit, onQuery, onFacet, onMore, onDa
 				},
 				onClose: () => setSelected(null)
 			}) : null,
+			ghost ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "pointer-events-none fixed z-50 rounded-2xl border-2 border-deposito bg-card p-3 shadow-2xl",
+				style: {
+					top: Math.max(12, ghost.y - 28),
+					left: `clamp(12px, ${ghost.x - 28}px, calc(100vw - ${ghost.width + 12}px))`,
+					width: ghost.width
+				},
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: "font-bold",
+					children: ghost.cliente || "Sin cliente"
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: "mt-1 line-clamp-2 text-sm text-muted",
+					children: ghost.mueble || "Sin mueble"
+				})]
+			}) : null,
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-				type: "button",
-				onClick: openFilters,
 				className: `fixed right-5 bottom-5 z-30 grid h-12 w-12 place-items-center rounded-full bg-deposito text-paper shadow-lg transition duration-300 ${compact ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-4 opacity-0"}`,
 				"aria-label": "Volver a los filtros",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronUp, { className: "h-6 w-6" })
 			})
 		]
 	});
+}
+function DragGrip({ onPointerDown }) {
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+		type: "button",
+		"aria-label": "Arrastrar para ordenar",
+		"data-grip": "",
+		onPointerDown,
+		onClick: (event) => event.stopPropagation(),
+		className: "absolute top-1/2 -left-4 z-10 h-8 w-1.5 -translate-y-1/2 touch-none cursor-grab rounded-full bg-muted active:bg-deposito"
+	});
+}
+function matchesLoose(query, fields) {
+	const words = query.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("es").split(/[^a-z0-9]+/i).filter(Boolean);
+	if (!words.length) return true;
+	const hay = fields.join(" ").normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("es");
+	return words.every((word) => hay.includes(word));
+}
+function readFlags(key) {
+	try {
+		const raw = JSON.parse(window.localStorage.getItem(key) || "[]");
+		return new Set(Array.isArray(raw) ? raw.filter((item) => typeof item === "string") : []);
+	} catch {
+		return /* @__PURE__ */ new Set();
+	}
+}
+function writeFlags(key, values) {
+	window.localStorage.setItem(key, JSON.stringify([...values]));
 }
 function shortDay(value) {
 	const parts = value.split(/\s+/).filter(Boolean);
@@ -665,12 +900,45 @@ function shortDay(value) {
 	].filter(Boolean).join(" ");
 	return text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
 }
-function Chip({ on, onClick, children }) {
-	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-		type: "button",
-		onClick,
-		className: `min-h-10 rounded-full px-3 text-sm font-bold ${on ? "bg-deposito text-paper" : "border border-line bg-card"}`,
-		children
+function Chip({ on, done = false, onClick, onDone, children }) {
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+		className: `inline-flex min-h-10 items-center rounded-full ${on ? "bg-deposito text-paper" : done ? "border border-swatch-separado bg-swatch-separado-soft text-ink" : "border border-line bg-card"}`,
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+			type: "button",
+			onClick,
+			className: "px-3 py-2 text-sm font-bold",
+			children
+		}), onDone ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+			type: "button",
+			onClick: (event) => {
+				event.stopPropagation();
+				onDone();
+			},
+			"aria-label": done ? "Transporte despachado" : "Marcar transporte despachado",
+			"aria-pressed": done,
+			className: `mr-1 grid size-8 place-items-center rounded-full ${done ? on ? "bg-paper text-deposito" : "bg-swatch-separado text-ink" : on ? "border border-paper/70" : "border border-line"}`,
+			children: done ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, { className: "size-4" }) : null
+		}) : null]
+	});
+}
+function PackMark({ number, done, onToggle }) {
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+		className: "inline-flex items-center gap-1.5",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+			className: "grid h-7 min-w-7 place-items-center rounded-full bg-ink px-1.5 text-xs font-bold text-paper",
+			children: number
+		}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+			type: "button",
+			onClick: (event) => {
+				event.stopPropagation();
+				onToggle();
+			},
+			"aria-label": done ? "Bulto rotulado" : "Marcar bulto rotulado",
+			"aria-pressed": done,
+			"data-rotulo": "true",
+			className: `grid size-7 place-items-center rounded-md border ${done ? "border-swatch-separado bg-swatch-separado text-ink" : "border-line bg-card text-transparent"}`,
+			children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, { className: "size-4" })
+		})]
 	});
 }
 function Swatch({ id }) {
@@ -1061,6 +1329,8 @@ function DepotApp({ initial }) {
 	(0, import_react.useEffect)(() => {
 		refresh();
 	}, [refresh]);
+	const pendingRef = (0, import_react.useRef)(meta.pending);
+	pendingRef.current = meta.pending;
 	(0, import_react.useEffect)(() => {
 		let stop = false;
 		const loop = async () => {
@@ -1068,10 +1338,10 @@ function DepotApp({ initial }) {
 				const result = await catchFn();
 				if (stop) return;
 				if (result.changed) await refresh(false);
-				await new Promise((resolve) => window.setTimeout(resolve, 1e3));
+				await new Promise((resolve) => window.setTimeout(resolve, pendingRef.current ? 2e3 : 8e3));
 			}
 		};
-		const start = window.setTimeout(() => void loop(), 1200);
+		const start = window.setTimeout(() => void loop(), 1500);
 		return () => {
 			stop = true;
 			window.clearTimeout(start);

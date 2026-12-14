@@ -1,25 +1,34 @@
 import { r as markById } from "./marks-BlFNLCrD.mjs";
 import { t as getSql } from "./db-CVwpwzO_.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-//#region node_modules/.nitro/vite/services/ssr/assets/script-sync.server-DMFbU0vf.js
+//#region node_modules/.nitro/vite/services/ssr/assets/script-sync.server-D26j4rrx.js
 var KEY = "apps_script_url";
+var CACHE_KEY = "apps_script_export";
 var FILE = "/tmp/precios-apps-script-url.txt";
+var CACHE_FILE = "/tmp/precios-live-export.txt";
 var fingerprint = "";
 var textCache = "";
+var cachedAt = 0;
 var checkedAt = 0;
 var readGen = 0;
 var readingGen = 0;
 var reading = null;
 var checking = false;
-var supportsFast = false;
+var supportsMove = false;
+var lastError = "";
+var lastErrorAt = 0;
+var hydrating = null;
 function resetScriptCache() {
 	readGen += 1;
 	fingerprint = "";
 	textCache = "";
+	cachedAt = 0;
 	checkedAt = 0;
 	reading = null;
 	checking = false;
-	supportsFast = false;
+	supportsMove = false;
+	lastError = "";
+	lastErrorAt = 0;
 }
 async function getScriptUrl() {
 	try {
@@ -72,8 +81,10 @@ async function readScriptText(fresh = false) {
 		checkedAt = 0;
 		readGen += 1;
 		checking = false;
+		lastError = "";
 		return startRead();
 	}
+	await hydrateCache();
 	if (textCache.includes("--- Sheet:")) {
 		revalidate();
 		return {
@@ -81,8 +92,12 @@ async function readScriptText(fresh = false) {
 			text: textCache
 		};
 	}
-	if (reading && readingGen === readGen) return reading;
-	return startRead();
+	if (lastError && Date.now() - lastErrorAt < 12e3) return {
+		ok: false,
+		error: lastError
+	};
+	if (!reading || readingGen !== readGen) startRead();
+	return null;
 }
 function revalidate() {
 	if (checking || reading || Date.now() - checkedAt < 3e4) return;
@@ -99,31 +114,32 @@ async function pullFastUpdate() {
 	const url = await getScriptUrl();
 	if (!url || !textCache.includes("--- Sheet:")) return { kind: "skip" };
 	if (checking || reading) return { kind: "same" };
+	if (!fingerprint || Date.now() - checkedAt < 8e3) return { kind: "same" };
 	checking = true;
 	checkedAt = Date.now();
 	try {
-		if (!supportsFast) {
-			const ping = await pull(`${url}?ping=1`);
-			if (!ping.ok) return { kind: "same" };
-			let parsed;
-			try {
-				parsed = JSON.parse(ping.text);
-			} catch {
-				return { kind: "same" };
-			}
-			if (!parsed.fast) {
-				const next = String(parsed.fingerprint ?? "");
-				if (next && next === fingerprint) return { kind: "same" };
-				return (await readOnce(readGen))?.ok ? { kind: "full" } : { kind: "same" };
-			}
-			supportsFast = true;
+		const ping = await pull(`${url}?ping=1`);
+		if (!ping.ok) return { kind: "same" };
+		let parsed;
+		try {
+			parsed = JSON.parse(ping.text);
+		} catch {
+			return { kind: "same" };
 		}
+		const next = String(parsed.fingerprint ?? "");
+		if (fingerprint === "loaded") {
+			if (next) fingerprint = next;
+			return { kind: "same" };
+		}
+		if (!parsed.fast) {
+			if (!next || next === fingerprint) return { kind: "same" };
+			return (await readOnce(readGen))?.ok ? { kind: "full" } : { kind: "same" };
+		}
+		if (next && next === fingerprint) return { kind: "same" };
 		const tail = await pull(`${url}?tail=1`);
 		if (!tail.ok || !tail.text.trim().startsWith("{")) return { kind: "same" };
 		const body = JSON.parse(tail.text);
-		const next = String(body.fingerprint ?? "");
-		if (next && next === fingerprint) return { kind: "same" };
-		fingerprint = next;
+		fingerprint = String(body.fingerprint ?? next);
 		return {
 			kind: "tail",
 			rows: body.rows ?? [],
@@ -153,47 +169,93 @@ function startRead() {
 async function readOnce(gen) {
 	const url = await getScriptUrl();
 	if (!url) return null;
-	const ping = await pull(`${url}?ping=1`);
-	if (gen !== readGen) return null;
-	if (!ping.ok) return {
-		ok: false,
-		error: googleMessage(ping.error, "")
-	};
-	const checked = readScriptAnswer(ping.text);
-	if (!checked.ok) return checked;
-	let next = "";
-	try {
-		next = String(JSON.parse(ping.text).fingerprint ?? "");
-	} catch {
-		return {
-			ok: false,
-			error: "Apps Script no respondió el control. Revisá que el acceso sea Cualquier persona."
+	if (textCache.includes("--- Sheet:") && fingerprint) {
+		const ping = await pull(`${url}?ping=1`);
+		if (gen !== readGen) return null;
+		if (!ping.ok) return fail(googleMessage(ping.error, ""));
+		const checked = readScriptAnswer(ping.text);
+		if (!checked.ok) return fail(checked.error);
+		let next = "";
+		try {
+			next = String(JSON.parse(ping.text).fingerprint ?? "");
+		} catch {
+			return fail("Apps Script no respondió el control. Revisá que el acceso sea Cualquier persona.");
+		}
+		if (fingerprint === "loaded" && Date.now() - cachedAt < 6e4) {
+			fingerprint = next || "loaded";
+			return {
+				ok: true,
+				text: textCache
+			};
+		}
+		if (next && next === fingerprint) return {
+			ok: true,
+			text: textCache
 		};
 	}
-	if (next && next === fingerprint && textCache.includes("--- Sheet:")) return {
-		ok: true,
-		text: textCache
-	};
 	const full = await pull(url);
 	if (gen !== readGen) return null;
-	if (!full.ok) return {
-		ok: false,
-		error: googleMessage(full.error, "")
-	};
+	if (!full.ok) return fail(googleMessage(full.error, ""));
 	if (!full.text.includes("--- Sheet:")) {
 		const answered = readScriptAnswer(full.text);
-		if (!answered.ok) return answered;
-		return {
-			ok: false,
-			error: googleMessage("", full.text)
-		};
+		if (!answered.ok) return fail(answered.error);
+		return fail(googleMessage("", full.text));
 	}
-	fingerprint = next;
+	fingerprint = "loaded";
 	textCache = full.text;
+	cachedAt = Date.now();
+	lastError = "";
+	persistCache(full.text);
 	return {
 		ok: true,
 		text: full.text
 	};
+}
+function fail(error) {
+	lastError = error;
+	lastErrorAt = Date.now();
+	return {
+		ok: false,
+		error
+	};
+}
+function hydrateCache() {
+	if (textCache.includes("--- Sheet:")) return Promise.resolve();
+	if (hydrating) return hydrating;
+	hydrating = (async () => {
+		try {
+			const file = await readFile(CACHE_FILE, "utf8");
+			if (file.includes("--- Sheet:")) {
+				textCache = file;
+				cachedAt = Date.now();
+				return;
+			}
+		} catch {}
+		try {
+			const value = (await (await getSql())`select value from app_config where key = ${CACHE_KEY}`)[0]?.value ?? "";
+			if (value.includes("--- Sheet:")) {
+				textCache = value;
+				cachedAt = Date.now();
+				await mkdir("/tmp", { recursive: true });
+				await writeFile(CACHE_FILE, value);
+			}
+		} catch {}
+	})().finally(() => {
+		hydrating = null;
+	});
+	return hydrating;
+}
+async function persistCache(text) {
+	try {
+		await mkdir("/tmp", { recursive: true });
+		await writeFile(CACHE_FILE, text);
+	} catch {}
+	try {
+		await (await getSql())`
+      insert into app_config (key, value) values (${CACHE_KEY}, ${text})
+      on conflict (key) do update set value = excluded.value
+    `;
+	} catch {}
 }
 async function pull(url) {
 	try {
@@ -245,6 +307,38 @@ function googleMessage(error, body) {
 	if (error && !body) return error;
 	return "Esa URL no conecta con la hoja. Usá la de la aplicación web, la que termina en /exec, con acceso Cualquier persona.";
 }
+async function moveSheetRow(from, to) {
+	const url = await getScriptUrl();
+	if (!url) return {
+		ok: false,
+		error: "Conectá Apps Script para ordenar la hoja."
+	};
+	const ready = await ensureMove(url);
+	if (!ready.ok) return ready;
+	return postScript(url, JSON.stringify({
+		action: "move",
+		from,
+		to
+	}), true);
+}
+async function ensureMove(url) {
+	if (supportsMove) return { ok: true };
+	const ping = await pull(`${url}?ping=1`);
+	if (!ping.ok) return {
+		ok: false,
+		error: "No se pudo revisar el script de la hoja."
+	};
+	try {
+		supportsMove = JSON.parse(ping.text).move === 1;
+	} catch {
+		supportsMove = false;
+	}
+	if (!supportsMove) return {
+		ok: false,
+		error: "La hoja todavía no reordena filas. En Apps Script: Implementar, Administrar implementaciones, Nueva versión."
+	};
+	return { ok: true };
+}
 async function paintSheetRow(input) {
 	const url = await getScriptUrl();
 	if (!url) return {
@@ -264,7 +358,7 @@ async function paintSheetRow(input) {
 	resetScriptCache();
 	return { ok: true };
 }
-async function postScript(url, body) {
+async function postScript(url, body, strict = false) {
 	try {
 		const first = await fetch(url, {
 			method: "POST",
@@ -274,18 +368,40 @@ async function postScript(url, body) {
 			signal: AbortSignal.timeout(2e4)
 		});
 		const location = first.headers.get("location");
-		return readPaintResult(await (location ? await fetch(location, {
-			method: "POST",
-			headers: { "Content-Type": "text/plain;charset=utf-8" },
-			body,
+		const text = await (location ? await fetch(location, {
+			method: "GET",
+			redirect: "follow",
 			signal: AbortSignal.timeout(2e4)
-		}) : first).text());
+		}) : first).text();
+		return strict ? readMoveResult(text) : readPaintResult(text);
 	} catch {
 		return {
 			ok: false,
-			error: "No se pudo pintar la hoja. Probá de nuevo."
+			error: strict ? "No se pudo ordenar la hoja. Probá de nuevo." : "No se pudo pintar la hoja. Probá de nuevo."
 		};
 	}
+}
+function readMoveResult(text) {
+	const trimmed = text.trim();
+	const start = trimmed.indexOf("{");
+	const end = trimmed.lastIndexOf("}");
+	if (start >= 0 && end > start) try {
+		const parsed = JSON.parse(trimmed.slice(start, end + 1));
+		if (parsed.ok === true && parsed.moved === 1) return { ok: true };
+		if (parsed.ok === true && parsed.row) return {
+			ok: false,
+			error: "Esa versión del script pinta la fila, no la mueve. En Apps Script: Implementar, Administrar implementaciones, Nueva versión."
+		};
+		if (parsed.ok === true) return { ok: true };
+		return {
+			ok: false,
+			error: parsed.error || "La hoja no movió la fila."
+		};
+	} catch {}
+	return {
+		ok: false,
+		error: "La hoja no confirmó el orden. Publicá una versión nueva del script."
+	};
 }
 function readPaintResult(text) {
 	const trimmed = text.trim();
@@ -307,4 +423,4 @@ function readPaintResult(text) {
 	return { ok: true };
 }
 //#endregion
-export { cachedScriptText, getScriptUrl, paintSheetRow, pullFastUpdate, readScriptText, resetScriptCache, storeScriptUrl };
+export { cachedScriptText, getScriptUrl, moveSheetRow, paintSheetRow, pullFastUpdate, readScriptText, resetScriptCache, storeScriptUrl };

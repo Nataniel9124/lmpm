@@ -119,7 +119,7 @@ var HEADERS = { TSS_SHELL: "X-TSS_SHELL" };
 * the dev styles URL for route-scoped CSS collection.
 */
 async function getStartManifest(matchedRoutes) {
-	const { tsrStartManifest } = await import("../_tanstack-start-manifest_v-C4sszsPP.mjs");
+	const { tsrStartManifest } = await import("../_tanstack-start-manifest_v-B_MsHXS8.mjs");
 	const startManifest = tsrStartManifest();
 	let routes = startManifest.routes;
 	routes[rootRouteId];
@@ -147,17 +147,21 @@ var manifest = {
 		functionName: "saveOverride_createServerFn_handler",
 		importer: () => import("./overrides.functions-DFgjwAOo.mjs")
 	},
+	"4360c3f919c27016210893db0871b4855f7d831d96d261583cf72af74c63a32f": {
+		functionName: "moveEnvio_createServerFn_handler",
+		importer: () => import("./workbook.functions-DupVH3tS.mjs")
+	},
 	"651752703655a27e44e9224381a9de7e7de8ff4e3dd425c8d1fa409e795280b8": {
 		functionName: "fetchShareBanner_createServerFn_handler",
 		importer: () => import("./share-banner.functions-B9B5o3Uh.mjs")
 	},
 	"6a8ec85c730c68c411b4d15a52e99d9102eb9f8731e159d8b93059dbd4281150": {
 		functionName: "fetchSummary_createServerFn_handler",
-		importer: () => import("./workbook.functions-BzGfM7Fk.mjs")
+		importer: () => import("./workbook.functions-DupVH3tS.mjs")
 	},
 	"7c274d43fad50900ecdb78ccd738ca52e0f8d070282a28644c435220d0d537ec": {
 		functionName: "fetchSheet_createServerFn_handler",
-		importer: () => import("./workbook.functions-BzGfM7Fk.mjs")
+		importer: () => import("./workbook.functions-DupVH3tS.mjs")
 	},
 	"8f7f34557759b23848f6fe4bed9dd98147bcda50d67834f60a6ea7f6f8792e70": {
 		functionName: "clearOverride_createServerFn_handler",
@@ -165,23 +169,23 @@ var manifest = {
 	},
 	"8ff5ba98158e34528229c7b0183300660681ea5c8849cb21fc1e55703de9efdb": {
 		functionName: "releaseEnvio_createServerFn_handler",
-		importer: () => import("./workbook.functions-BzGfM7Fk.mjs")
+		importer: () => import("./workbook.functions-DupVH3tS.mjs")
 	},
 	"9c8c5e91ed1e57d1d51b9fb340ea5aa0a2abfae60ffb0640af71ee68881ad4fb": {
 		functionName: "catchUpSheet_createServerFn_handler",
-		importer: () => import("./workbook.functions-BzGfM7Fk.mjs")
+		importer: () => import("./workbook.functions-DupVH3tS.mjs")
 	},
 	"ac303419f3bd6f94ee837f95e91005a600278deed4876cb96a25aa0d69185951": {
 		functionName: "getConnectorReadiness_createServerFn_handler",
-		importer: () => import("./readiness-B9PNphfG.mjs")
+		importer: () => import("./readiness-D4Pxd5rE.mjs")
 	},
 	"d6695921861618dcd4a05628f6bcf9b6b3a8b24fa786014c2c033077cb44169f": {
 		functionName: "paintEnvio_createServerFn_handler",
-		importer: () => import("./workbook.functions-BzGfM7Fk.mjs")
+		importer: () => import("./workbook.functions-DupVH3tS.mjs")
 	},
 	"e1945098efcbf35bdb9ac448c37cbd84880910fd2113d6fbac5fa66d2052164f": {
 		functionName: "saveScriptUrl_createServerFn_handler",
-		importer: () => import("./workbook.functions-BzGfM7Fk.mjs")
+		importer: () => import("./workbook.functions-DupVH3tS.mjs")
 	}
 };
 async function getServerFnById(id, access) {
@@ -1586,7 +1590,7 @@ var getBaseManifest = getProdBaseManifest;
 var createEarlyHintsForRequest = createEarlyHintsCollector;
 async function loadEntries() {
 	const [routerEntry, startEntry, pluginAdapters] = await Promise.all([
-		import("./router-DPplURMe.mjs").then((n) => n.s).then((n) => n.t),
+		import("./router-D1DdHPD8.mjs").then((n) => n.c).then((n) => n.t),
 		import("./start-5Z2QO8AU.mjs"),
 		import("./empty-plugin-adapters-D9UWiqvJ.mjs")
 	]);

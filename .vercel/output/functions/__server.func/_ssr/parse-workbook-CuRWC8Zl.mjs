@@ -1,4 +1,4 @@
-//#region node_modules/.nitro/vite/services/ssr/assets/parse-workbook-d-wDbDtc.js
+//#region node_modules/.nitro/vite/services/ssr/assets/parse-workbook-CuRWC8Zl.js
 var SHEET_FILE_URL = "https://docs.google.com/spreadsheets/d/1TPVXZE6Q7GqOoXARpoX5h8OhkHND1R1WeFsKp2f9i70/edit";
 var FILLER = /* @__PURE__ */ new Set([
 	"SKU",
@@ -161,7 +161,7 @@ var SHEET_HEX = {
 	"#ff0000": "cancelado"
 };
 function transporteVista(row) {
-	return row.vuelta ? `${row.trans} · 2da vuelta` : row.trans;
+	return row.vuelta ? `${row.trans} · ${row.vuelta}` : row.trans;
 }
 function markIdFromHex(value) {
 	return SHEET_HEX[value.trim().toLowerCase()] ?? null;
@@ -183,10 +183,15 @@ function sheetPaint(row) {
 		resalte
 	};
 }
-function isSegundaVuelta(cliente, mueble, venta) {
-	if (/^\d{6,}$/.test(venta.replace(/\s/g, ""))) return false;
-	const text = norm(`${cliente} ${mueble}`);
-	return /\b2DA VUELTA\b/.test(text);
+function sectionMark(cliente, mueble, venta, trans = "") {
+	if (/^\d{6,}$/.test((venta || "").replace(/\s/g, ""))) return "";
+	if (/sku|[A-Za-z]{2,}-\d/i.test(mueble)) return "";
+	const text = norm(`${cliente} ${mueble} ${trans}`);
+	const viaje = text.match(/\bVIAJE\s*(\d+)\b/);
+	if (viaje) return `Viaje ${viaje[1]}`;
+	if (/\b2\s*DA\s+VUELTA\b|\bSEGUNDA\s+VUELTA\b/.test(text)) return "2da vuelta";
+	if (/\bNO\s+ORDENADO\b/.test(text)) return "No ordenado";
+	return "";
 }
 function splitDay(label) {
 	const base = canonicalDay(label);
@@ -432,11 +437,12 @@ function parseExport(text) {
 			day = split.base;
 			grupo = split.grupo;
 			viaje = /VIAJE/i.test(`${cliente} ${mueble}`) ? clean(mueble).replace(/^.*?VIAJE/i, "VIAJE") : "";
-			vuelta = "";
+			vuelta = sectionMark(cliente, mueble, "", trans);
 			continue;
 		}
-		if (isSegundaVuelta(cliente, mueble, venta) && !product) {
-			vuelta = "2da vuelta";
+		const section = sectionMark(cliente, mueble, venta, trans);
+		if (section && !product) {
+			vuelta = section;
 			continue;
 		}
 		if (!cliente && !mueble && !venta && !trans && !estado) continue;
@@ -568,11 +574,12 @@ function applyEnvioTail(book, rows, replaceWindow) {
 			day = split.base;
 			grupo = split.grupo;
 			viaje = /VIAJE/i.test(`${cliente} ${mueble}`) ? clean(mueble).replace(/^.*?VIAJE/i, "VIAJE") : "";
-			vuelta = "";
+			vuelta = sectionMark(cliente, mueble, "", trans);
 			continue;
 		}
-		if (isSegundaVuelta(cliente, mueble, venta) && !product) {
-			vuelta = "2da vuelta";
+		const section = sectionMark(cliente, mueble, venta, trans);
+		if (section && !product) {
+			vuelta = section;
 			continue;
 		}
 		if (!cliente && !mueble && !venta && !trans && !estado) continue;

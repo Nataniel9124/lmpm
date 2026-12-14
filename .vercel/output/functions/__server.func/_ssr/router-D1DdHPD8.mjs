@@ -16,16 +16,17 @@ var ConnectorType = {
 	Mcp: "Mcp"
 };
 //#endregion
-//#region node_modules/.nitro/vite/services/ssr/assets/router-DPplURMe.js
-var router_DPplURMe_exports = /* @__PURE__ */ __exportAll({
+//#region node_modules/.nitro/vite/services/ssr/assets/router-D1DdHPD8.js
+var router_D1DdHPD8_exports = /* @__PURE__ */ __exportAll({
 	a: () => fetchSummary,
-	c: () => createSsrRpc,
+	c: () => saveScriptUrl,
 	getRouter: () => getRouter,
 	i: () => fetchSheet,
+	l: () => createSsrRpc,
 	n: () => Route,
-	o: () => paintEnvio,
+	o: () => moveEnvio,
 	r: () => catchUpSheet,
-	s: () => saveScriptUrl,
+	s: () => paintEnvio,
 	t: () => router_exports
 });
 var import_react = /* @__PURE__ */ __toESM(require_react());
@@ -367,7 +368,7 @@ var createSsrRpc = (functionId) => {
 	});
 };
 var fetchShareBanner = createServerFn({ method: "GET" }).handler(createSsrRpc("651752703655a27e44e9224381a9de7e7de8ff4e3dd425c8d1fa409e795280b8"));
-var styles_default = "/assets/styles-CTcd21PA.css";
+var styles_default = "/assets/styles-Dmi8RqtM.css";
 var Route$1 = createRootRoute({
 	loader: () => fetchShareBanner(),
 	head: ({ loaderData }) => ({
@@ -421,9 +422,10 @@ var catchUpSheet = createServerFn({ method: "POST" }).handler(createSsrRpc("9c8c
 var fetchSummary = createServerFn({ method: "POST" }).validator((input) => input ?? {}).handler(createSsrRpc("6a8ec85c730c68c411b4d15a52e99d9102eb9f8731e159d8b93059dbd4281150"));
 var fetchSheet = createServerFn({ method: "POST" }).validator((input) => input).handler(createSsrRpc("7c274d43fad50900ecdb78ccd738ca52e0f8d070282a28644c435220d0d537ec"));
 createServerFn({ method: "POST" }).validator((input) => input).handler(createSsrRpc("8ff5ba98158e34528229c7b0183300660681ea5c8849cb21fc1e55703de9efdb"));
+var moveEnvio = createServerFn({ method: "POST" }).validator((input) => input).handler(createSsrRpc("4360c3f919c27016210893db0871b4855f7d831d96d261583cf72af74c63a32f"));
 var paintEnvio = createServerFn({ method: "POST" }).validator((input) => input).handler(createSsrRpc("d6695921861618dcd4a05628f6bcf9b6b3a8b24fa786014c2c033077cb44169f"));
 var saveScriptUrl = createServerFn({ method: "POST" }).validator((input) => input).handler(createSsrRpc("e1945098efcbf35bdb9ac448c37cbd84880910fd2113d6fbac5fa66d2052164f"));
-var $$splitComponentImporter = () => import("./routes-XAhvmY9T.mjs");
+var $$splitComponentImporter = () => import("./routes-C0lD7Lvq.mjs");
 var Route = createFileRoute("/")({
 	loader: () => fetchSummary(),
 	component: lazyRouteComponent($$splitComponentImporter, "component")
@@ -443,4 +445,4 @@ function getRouter() {
 	});
 }
 //#endregion
-export { fetchSummary as a, saveScriptUrl as c, ConnectorType as d, fetchSheet as i, CONNECTOR_TOKEN_PENDING_CODE as l, catchUpSheet as n, paintEnvio as o, createSsrRpc as r, router_DPplURMe_exports as s, Route as t, CONNECTOR_TOKEN_READY_EVENT as u };
+export { fetchSummary as a, router_D1DdHPD8_exports as c, CONNECTOR_TOKEN_READY_EVENT as d, ConnectorType as f, fetchSheet as i, saveScriptUrl as l, catchUpSheet as n, moveEnvio as o, createSsrRpc as r, paintEnvio as s, Route as t, CONNECTOR_TOKEN_PENDING_CODE as u };
