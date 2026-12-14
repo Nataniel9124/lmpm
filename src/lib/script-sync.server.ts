@@ -143,16 +143,19 @@ export async function pullFastUpdate(): Promise<
       return { kind: "same" };
     }
     const next = String(parsed.fingerprint ?? "");
-    if (fingerprint === "loaded") {
+    if (!parsed.fast) {
       if (next) fingerprint = next;
       return { kind: "same" };
     }
-    if (!parsed.fast) {
-      if (!next || next === fingerprint) return { kind: "same" };
-      const full = await readOnce(readGen);
-      return full?.ok ? { kind: "full" } : { kind: "same" };
-    }
     supportsFast = true;
+    if (fingerprint === "loaded") {
+      fingerprint = next || "loaded";
+      const tail = await pull(`${url}?tail=1`);
+      if (!tail.ok || !tail.text.trim().startsWith("{")) return { kind: "same" };
+      const body = JSON.parse(tail.text) as { fingerprint?: unknown; rows?: FastRow[]; events?: FastRow[] };
+      if (body.fingerprint) fingerprint = String(body.fingerprint);
+      return { kind: "tail", rows: body.rows ?? [], events: body.events ?? [] };
+    }
     if (next && next === fingerprint) return { kind: "same" };
     const tail = await pull(`${url}?tail=1`);
     if (!tail.ok || !tail.text.trim().startsWith("{")) return { kind: "same" };
@@ -197,8 +200,8 @@ async function readOnce(gen: number): Promise<{ ok: true; text: string } | { ok:
     } catch {
       return fail("Apps Script no respondió el control. Revisá que el acceso sea Cualquier persona.");
     }
-    if (fingerprint === "loaded" && Date.now() - cachedAt < 60_000) {
-      fingerprint = next || "loaded";
+    if (fingerprint === "loaded" && next && Date.now() - cachedAt < 20_000) {
+      fingerprint = next;
       return { ok: true, text: textCache };
     }
     if (next && next === fingerprint) return { ok: true, text: textCache };
@@ -211,7 +214,8 @@ async function readOnce(gen: number): Promise<{ ok: true; text: string } | { ok:
     if (!answered.ok) return fail(answered.error);
     return fail(googleMessage("", full.text));
   }
-  fingerprint = "loaded";
+  const stamp = full.text.match(/--- Fingerprint: (.+) ---/);
+  fingerprint = stamp?.[1]?.trim() || "loaded";
   textCache = full.text;
   cachedAt = Date.now();
   lastError = "";
@@ -311,7 +315,7 @@ function googleMessage(error: string, body: string): string {
     blob.includes("exceeded maximum") ||
     blob.includes("tiempo de ejecución")
   ) {
-    return "La hoja tardó demasiado y Google cortó la conexión. Publicá de nuevo el código de ahora, que es más liviano.";
+    return "La hoja tardó demasiado en responder. Tocá Actualizar. Si pasa siempre, en Apps Script publicá una versión nueva: el código de ahora lee menos filas y guarda la última copia.";
   }
   if (blob.includes("does not exist") || blob.includes("page not found") || blob.includes("no existe")) {
     return "Esa URL de Apps Script no existe. En la hoja: Implementar, Gestionar implementaciones, copiá otra vez la que termina en /exec y reemplazala en Netlify.";

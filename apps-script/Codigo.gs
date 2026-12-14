@@ -15,6 +15,8 @@ function doGet(e) {
     if (e && e.parameter && e.parameter.tail === "1") {
       return ContentService.createTextOutput(JSON.stringify(tail_())).setMimeType(ContentService.MimeType.JSON);
     }
+    var cached = readExportCache_();
+    if (cached) return ContentService.createTextOutput(cached).setMimeType(ContentService.MimeType.TEXT);
     return ContentService.createTextOutput(exportBook_()).setMimeType(ContentService.MimeType.TEXT);
   } catch (error) {
     return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(error) })).setMimeType(
@@ -118,7 +120,7 @@ function tail_() {
   var rows = [];
   if (sheet && sheet.getLastRow() > 0) {
     var last = sheet.getLastRow();
-    var height = Math.min(200, last);
+    var height = Math.min(80, last);
     var start = last - height + 1;
     var values = sheet.getRange(start, 1, height, 5).getDisplayValues();
     var fonts = sheet.getRange(start, 1, height, 2).getFontColors();
@@ -156,7 +158,7 @@ function fingerprint_() {
 }
 
 function exportBook_() {
-  var parts = [];
+  var parts = ["--- Fingerprint: " + fastFingerprint_() + " ---"];
   SpreadsheetApp.getActive()
     .getSheets()
     .forEach(function (sheet) {
@@ -171,14 +173,51 @@ function exportBook_() {
         parts.push(row.map(csvCell_).join(","));
       });
     });
-  return parts.join("\n");
+  return writeExportCache_(parts.join("\n"));
+}
+
+function readExportCache_() {
+  try {
+    var fp = fastFingerprint_();
+    var cache = CacheService.getScriptCache();
+    if (cache.get("fp") !== fp) return "";
+    var count = Number(cache.get("n") || "0");
+    if (!count) return "";
+    var keys = [];
+    for (var i = 0; i < count; i++) keys.push("p" + i);
+    var parts = cache.getAll(keys);
+    var joined = "";
+    for (var j = 0; j < count; j++) {
+      if (!parts["p" + j]) return "";
+      joined += parts["p" + j];
+    }
+    return joined.indexOf("--- Sheet:") === -1 ? "" : joined;
+  } catch (error) {
+    return "";
+  }
+}
+
+function writeExportCache_(text) {
+  try {
+    var mark = text.match(/^--- Fingerprint: (.+) ---/);
+    var fp = mark ? mark[1] : "";
+    var cache = CacheService.getScriptCache();
+    var size = 45000;
+    var n = Math.max(1, Math.ceil(text.length / size));
+    cache.put("fp", fp || "x", 21600);
+    cache.put("n", String(n), 21600);
+    for (var k = 0; k < n; k++) cache.put("p" + k, text.substring(k * size, (k + 1) * size), 21600);
+  } catch (error) {
+    return text;
+  }
+  return text;
 }
 
 function exportEnvios_(sheet, parts) {
   var height = Math.max(sheet.getLastRow(), 1);
   var width = Math.max(5, Math.min(sheet.getLastColumn(), 8));
   var values = sheet.getRange(1, 1, height, width).getDisplayValues();
-  var colorFrom = Math.max(1, height - 2499);
+  var colorFrom = Math.max(1, height - 699);
   var colorRows = height - colorFrom + 1;
   var fonts = [];
   var backs = [];
@@ -189,7 +228,7 @@ function exportEnvios_(sheet, parts) {
     fonts = [];
     backs = [];
   }
-  var richStart = Math.max(colorFrom, height - 799);
+  var richStart = Math.max(colorFrom, height - 159);
   var richValues = [];
   try {
     richValues = sheet.getRange(richStart, 2, height - richStart + 1, 1).getRichTextValues();
