@@ -38,6 +38,7 @@ export function resetScriptCache(): void {
 export async function getScriptUrl(): Promise<string | null> {
   const fromEnv = scriptUrl(process.env.APPS_SCRIPT_URL ?? "");
   if (fromEnv) return fromEnv;
+  if (process.env.NETLIFY) return null;
   try {
     const sql = await getSql();
     const rows = await sql<{ value: string }>`select value from app_config where key = ${KEY}`;
@@ -102,6 +103,7 @@ export async function readScriptText(
     return { ok: true, text: textCache };
   }
   if (lastError && Date.now() - lastErrorAt < 12_000) return { ok: false, error: lastError };
+  if (process.env.NETLIFY) return startRead();
   if (!reading || readingGen !== readGen) void startRead();
   return null;
 }
@@ -236,6 +238,7 @@ function hydrateCache(): Promise<void> {
     } catch {
       // No file yet.
     }
+    if (process.env.NETLIFY) return;
     try {
       const sql = await getSql();
       const rows = await sql<{ value: string }>`select value from app_config where key = ${CACHE_KEY}`;
@@ -262,6 +265,7 @@ async function persistCache(text: string): Promise<void> {
   } catch {
     // The preview still has the copy in memory.
   }
+  if (process.env.NETLIFY) return;
   try {
     const sql = await getSql();
     await sql`
@@ -275,7 +279,7 @@ async function persistCache(text: string): Promise<void> {
 
 async function pull(url: string): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
   try {
-    const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(45_000) });
+    const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(process.env.NETLIFY ? 18_000 : 45_000) });
     const text = await response.text();
     if (!response.ok) return { ok: false, error: "Apps Script no respondió. Probá de nuevo en un momento." };
     return { ok: true, text };

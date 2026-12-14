@@ -107,6 +107,15 @@ async function resolveBook(fresh = false): Promise<{
     method = "GET";
   }
   const scriptSaved = Boolean(await getScriptUrl());
+  if (process.env.NETLIFY && !scriptSaved) {
+    return {
+      book: snapshot,
+      pending: false,
+      live: false,
+      script: false,
+      scriptError: "En Netlify falta APPS_SCRIPT_URL. Pegá ahí la URL de la aplicación web, la que termina en /exec, y volvé a publicar el sitio.",
+    };
+  }
   if (method !== "POST") {
     return { book: snapshot, pending: true, live: false, script: scriptSaved };
   }
