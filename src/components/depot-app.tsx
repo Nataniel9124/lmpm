@@ -417,7 +417,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
 function Brand() {
   return (
     <div>
-      <p className="text-lg font-bold leading-tight">Precios y Stock</p>
+      <p className="text-lg font-bold leading-tight">PRECIOS Y STOK</p>
       <p className="text-sm text-muted">La misma hoja, más clara</p>
     </div>
   );

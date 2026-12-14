@@ -10,7 +10,8 @@ export const Route = createRootRoute({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Precios y Stock" },
+      { title: "PRECIOS Y STOK" },
+      { name: "apple-mobile-web-app-title", content: "PRECIOS Y STOK" },
       { name: "theme-color", content: "#1f4d3a" },
       ...(loaderData?.xBanner ? [{ property: "x:game:image", content: loaderData.xBanner }] : []),
     ],
@@ -19,6 +20,7 @@ export const Route = createRootRoute({
       { rel: "stylesheet", href: appCss },
       { rel: "manifest", href: "/__grok/manifest.webmanifest" },
       { rel: "apple-touch-icon", href: "/__grok/icon-180.png" },
+      { rel: "apple-touch-startup-image", href: "/og.jpg" },
     ],
   }),
   component: () => (

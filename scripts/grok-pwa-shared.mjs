@@ -151,14 +151,30 @@ export function stripInstallParams(url) {
   return rest ? `${path}?${rest}` : path;
 }
 
+export function installAppName(hostHeader) {
+  const host = String(hostHeader ?? "")
+    .split(",")[0]
+    .trim()
+    .split(":")[0]
+    .toLowerCase();
+  if (host.endsWith(".grok.me")) return appNameFromHost(hostHeader);
+  return "PRECIOS Y STOK";
+}
+
 export function renderInstallPageHtml(template, { host, url } = {}) {
   return String(template)
-    .replaceAll("{{APP_NAME}}", escapeHtml(appNameFromHost(host)))
+    .replaceAll("{{APP_NAME}}", escapeHtml(installAppName(host)))
     .replaceAll("{{APP_URL}}", escapeHtml(stripInstallParams(url)));
 }
 
 export function renderWebManifest(hostHeader) {
-  const name = appNameFromHost(hostHeader);
+  const host = String(hostHeader ?? "")
+    .split(",")[0]
+    .trim()
+    .split(":")[0]
+    .toLowerCase();
+  const branded = !host.endsWith(".grok.me");
+  const name = installAppName(hostHeader);
   return JSON.stringify(
     {
       name,
@@ -167,15 +183,21 @@ export function renderWebManifest(hostHeader) {
       start_url: "/",
       scope: "/",
       display: "standalone",
-      background_color: "#000000",
-      theme_color: "#000000",
-      icons: [
-        {
-          src: "/__grok/icon-180.png",
-          sizes: "180x180",
-          type: "image/png",
-        },
-      ],
+      background_color: branded ? "#10281c" : "#000000",
+      theme_color: branded ? "#1f4d3a" : "#000000",
+      icons: branded
+        ? [
+            { src: "/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+            { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+            { src: "/__grok/icon-180.png", sizes: "180x180", type: "image/png" },
+          ]
+        : [
+            {
+              src: "/__grok/icon-180.png",
+              sizes: "180x180",
+              type: "image/png",
+            },
+          ],
     },
     null,
     2,
