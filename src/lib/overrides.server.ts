@@ -1,4 +1,5 @@
 import { getSql } from "./db.ts";
+import { onNetlify } from "./env.server.ts";
 import type { SheetOverride } from "./marks.ts";
 
 type Row = {
@@ -28,12 +29,14 @@ function toOverride(row: Row): SheetOverride {
 }
 
 export async function listOverrides(): Promise<SheetOverride[]> {
+  if (onNetlify()) return [];
   const sql = await getSql();
   const rows = await sql<Row>`select row_key, sheet, color, cliente, mueble, trans, estado, venta, nota from sheet_overrides`;
   return rows.map(toOverride);
 }
 
 export async function saveOverride(input: SheetOverride): Promise<void> {
+  if (onNetlify()) return;
   const sql = await getSql();
   await sql`
     insert into sheet_overrides (row_key, sheet, color, cliente, mueble, trans, estado, venta, nota, updated_at)
@@ -63,6 +66,7 @@ export async function saveOverride(input: SheetOverride): Promise<void> {
 }
 
 export async function clearOverride(rowKey: string): Promise<void> {
+  if (onNetlify()) return;
   const sql = await getSql();
   await sql`delete from sheet_overrides where row_key = ${rowKey}`;
 }

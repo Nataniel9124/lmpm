@@ -375,7 +375,10 @@ export function EnviosBoard({
       data: { cliente: row.cliente, mueble: row.mueble, trans: row.trans, venta: row.venta, color, tagged },
     });
     if (!painted.ok) setNotice(painted.error);
-    else onRefresh();
+    else {
+      setNotice(null);
+      onRefresh();
+    }
   }
 
   function open(row: ViewRow, element: HTMLElement) {
