@@ -1,4 +1,3 @@
-import exportText from "../data/snapshot-export.txt?raw";
 import { applyEnvioTail, parseExport } from "./parse-workbook.ts";
 import { querySheet, summarize } from "./query-workbook.ts";
 import { readScriptText, resetScriptCache, getScriptUrl, pullFastUpdate, cachedScriptText } from "./script-sync.server.ts";
@@ -7,9 +6,16 @@ import type { SheetId, SheetResult, SummaryResult, Workbook } from "./workbook-t
 const FILE_ID = "1TPVXZE6Q7GqOoXARpoX5h8OhkHND1R1WeFsKp2f9i70";
 const TTL_MS = 25_000;
 
-const snapshot = parseExport(exportText);
-snapshot.note =
-  "Copia de la hoja con los envíos cargados hasta hoy. Si Google Sheets responde, se reemplaza por la planilla en vivo.";
+let snapshotBook: Workbook | null = null;
+
+async function getSnapshot(): Promise<Workbook> {
+  if (snapshotBook) return snapshotBook;
+  const file = await import("../data/snapshot-export.txt?raw");
+  const book = parseExport(file.default);
+  book.note = "Copia de la hoja con los envíos cargados hasta hoy. Si Google Sheets responde, se reemplaza por la planilla en vivo.";
+  snapshotBook = book;
+  return book;
+}
 
 let liveCache: { at: number; book: Workbook } | null = null;
 let parsedScript: { text: string; book: Workbook } | null = null;
@@ -91,7 +97,7 @@ function pickNewer(fallback: Workbook, liveBook: Workbook): Workbook {
   return fallback;
 }
 
-async function resolveBook(fresh = false): Promise<{
+async function resolveBook(fresh = false, wait = false): Promise<{
   book: Workbook;
   pending: boolean;
   live: boolean;
@@ -99,40 +105,41 @@ async function resolveBook(fresh = false): Promise<{
   script: boolean;
   scriptError?: string;
 }> {
-  const { getRequest } = await import("@tanstack/react-start/server");
-  let method = "GET";
-  try {
-    method = getRequest()?.method ?? "GET";
-  } catch {
-    method = "GET";
-  }
   const scriptSaved = Boolean(await getScriptUrl());
   if (process.env.NETLIFY && !scriptSaved) {
     return {
-      book: snapshot,
+      book: await getSnapshot(),
       pending: false,
       live: false,
       script: false,
       scriptError: "En Netlify falta APPS_SCRIPT_URL. Pegá ahí la URL de la aplicación web, la que termina en /exec, y volvé a publicar el sitio.",
     };
   }
-  if (method !== "POST") {
-    return { book: snapshot, pending: true, live: false, script: scriptSaved };
+  if (wait) {
+    const script = await readScriptText(fresh);
+    if (script?.ok) {
+      const book = parsedScript?.text === script.text ? parsedScript.book : parseExport(script.text);
+      if (parsedScript?.text !== script.text) parsedScript = { text: script.text, book };
+      book.source = "live";
+      book.note = "Enlazada con Apps Script. Un cambio en la hoja entra solo.";
+      book.updatedAt = new Date().toISOString();
+      return { book, pending: false, live: true, script: true };
+    }
+    if (script && !script.ok) {
+      return { book: await getSnapshot(), pending: false, live: false, script: true, scriptError: script.error };
+    }
   }
-  const script = await readScriptText(fresh);
-  if (script?.ok) {
-    const book = parsedScript?.text === script.text ? parsedScript.book : parseExport(script.text);
-    if (parsedScript?.text !== script.text) parsedScript = { text: script.text, book };
-    book.source = "live";
-    book.note = "Enlazada con Apps Script. Un cambio en la hoja entra solo.";
-    book.updatedAt = new Date().toISOString();
-    return { book, pending: false, live: true, script: true };
-  }
-  if (script && !script.ok) {
-    return { book: snapshot, pending: false, live: false, script: true, scriptError: script.error };
+  if (!wait) {
+    return { book: await getSnapshot(), pending: false, live: false, script: scriptSaved };
   }
   if (scriptSaved) {
-    return { book: snapshot, pending: true, live: false, script: true };
+    return {
+      book: await getSnapshot(),
+      pending: false,
+      live: false,
+      script: true,
+      scriptError: "La hoja no contestó a tiempo. Tocá Actualizar.",
+    };
   }
 
   if (liveCache && Date.now() - liveCache.at < TTL_MS) {
@@ -140,7 +147,7 @@ async function resolveBook(fresh = false): Promise<{
   }
   const live = await readLive();
   if (live.ok) {
-    const book = pickNewer(snapshot, live.book);
+    const book = pickNewer(await getSnapshot(), live.book);
     if (book === live.book) {
       book.source = "live";
       book.note = "Enlazada a la hoja Precios y Stock. Lo que ves sale de Google Sheets.";
@@ -150,7 +157,7 @@ async function resolveBook(fresh = false): Promise<{
     return { book, pending: false, live: book.source === "live", script: false };
   }
   return {
-    book: snapshot,
+    book: await getSnapshot(),
     pending: live.pending,
     live: false,
     script: false,
@@ -206,12 +213,12 @@ export function forgetLiveCache(): void {
   resetScriptCache();
 }
 
-export async function loadSummary(fresh = false): Promise<SummaryResult> {
-  const resolved = await resolveBook(fresh);
+export async function loadSummary(fresh = false, wait = false): Promise<SummaryResult> {
+  const resolved = await resolveBook(fresh, wait);
   return { ...metaOf(resolved.book, resolved), summary: summarize(resolved.book) };
 }
 
 export async function loadSheet(sheet: SheetId, day?: string): Promise<SheetResult> {
-  const resolved = await resolveBook();
+  const resolved = await resolveBook(false, true);
   return { ...metaOf(resolved.book, resolved), page: querySheet(resolved.book, sheet, day) };
 }

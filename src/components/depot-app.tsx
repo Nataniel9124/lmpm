@@ -189,18 +189,29 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     const gen = ++requestRef.current;
     const requestedDay = dayRef.current;
     const current = navRef.current;
-    const next = await summaryFn({ data: { fresh } });
-    if (gen !== requestRef.current) return;
-    setMeta(next);
-    setSummary(next.summary);
-    if (current === "tablero") return;
-    const loaded = await sheetFn({
-      data: { sheet: current, day: current === "envios" ? requestedDay : undefined },
-    });
-    if (gen !== requestRef.current) return;
-    setMeta(loaded);
-    setPage(loaded.page);
-    setLoadingPage(false);
+    setMeta((value) => ({ ...value, pending: true }));
+    try {
+      const next = await summaryFn({ data: { fresh, wait: true } });
+      if (gen !== requestRef.current) return;
+      setMeta(next);
+      setSummary(next.summary);
+      if (current === "tablero") return;
+      const loaded = await sheetFn({
+        data: { sheet: current, day: current === "envios" ? requestedDay : undefined },
+      });
+      if (gen !== requestRef.current) return;
+      setMeta(loaded);
+      setPage(loaded.page);
+      setLoadingPage(false);
+    } catch {
+      if (gen !== requestRef.current) return;
+      setMeta((value) => ({
+        ...value,
+        pending: false,
+        scriptError: "No llegó la hoja. En Netlify tiene que estar APPS_SCRIPT_URL, la que termina en /exec.",
+      }));
+      setLoadingPage(false);
+    }
   }, [sheetFn, summaryFn]);
 
   useEffect(() => {

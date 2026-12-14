@@ -7,10 +7,10 @@ export const catchUpSheet = createServerFn({ method: "POST" }).handler(async () 
 });
 
 export const fetchSummary = createServerFn({ method: "POST" })
-  .validator((input: { fresh?: boolean } | undefined) => input ?? {})
+  .validator((input: { fresh?: boolean; wait?: boolean } | undefined) => input ?? {})
   .handler(async ({ data }): Promise<SummaryResult> => {
     const { loadSummary } = await import("./workbook.server.ts");
-    return loadSummary(Boolean(data.fresh));
+    return loadSummary(Boolean(data.fresh), Boolean(data.wait));
   });
 
 export const fetchSheet = createServerFn({ method: "POST" })
