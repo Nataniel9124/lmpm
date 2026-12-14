@@ -10,8 +10,8 @@ export const Route = createRootRoute({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "PRECIOS Y STOK" },
-      { name: "apple-mobile-web-app-title", content: "PRECIOS Y STOK" },
+      { title: "PRECIOS Y STOCK" },
+      { name: "apple-mobile-web-app-title", content: "PRECIOS Y STOCK" },
       { name: "theme-color", content: "#1f4d3a" },
       ...(loaderData?.xBanner ? [{ property: "x:game:image", content: loaderData.xBanner }] : []),
     ],

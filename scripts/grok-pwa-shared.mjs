@@ -158,7 +158,7 @@ export function installAppName(hostHeader) {
     .split(":")[0]
     .toLowerCase();
   if (host.endsWith(".grok.me")) return appNameFromHost(hostHeader);
-  return "PRECIOS Y STOK";
+  return "PRECIOS Y STOCK";
 }
 
 export function renderInstallPageHtml(template, { host, url } = {}) {
