@@ -5,6 +5,7 @@ import { markById } from "./marks.ts";
 
 const KEY = "apps_script_url";
 const CACHE_KEY = "apps_script_export";
+const DEFAULT_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbx-BSk2wV0WIG_8EGfWc-8Bo7ykPCwCXIGXnD9H--MRZH1PTH1fnsA4KKCSosE76OFomA/exec";
 const FILE = "/tmp/precios-apps-script-url.txt";
 const CACHE_FILE = "/tmp/precios-live-export.txt";
 
@@ -16,7 +17,6 @@ let readGen = 0;
 let readingGen = 0;
 let reading: Promise<{ ok: true; text: string } | { ok: false; error: string } | null> | null = null;
 let checking = false;
-let supportsFast = false;
 let supportsMove = false;
 let lastError = "";
 let lastErrorAt = 0;
@@ -30,7 +30,6 @@ export function resetScriptCache(): void {
   checkedAt = 0;
   reading = null;
   checking = false;
-  supportsFast = false;
   supportsMove = false;
   lastError = "";
   lastErrorAt = 0;
@@ -39,6 +38,7 @@ export function resetScriptCache(): void {
 export async function getScriptUrl(): Promise<string | null> {
   const fromEnv = scriptUrl(process.env.APPS_SCRIPT_URL ?? "");
   if (fromEnv) return fromEnv;
+  if (scriptUrl(DEFAULT_APPS_SCRIPT_URL)) return DEFAULT_APPS_SCRIPT_URL;
   if (onNetlify()) return null;
   try {
     const sql = await getSql();
@@ -104,9 +104,8 @@ export async function readScriptText(
     return { ok: true, text: textCache };
   }
   if (lastError && Date.now() - lastErrorAt < 12_000) return { ok: false, error: lastError };
-  if (onNetlify()) return startRead();
-  if (!reading || readingGen !== readGen) void startRead();
-  return null;
+  if (!reading || readingGen !== readGen) return startRead();
+  return reading;
 }
 
 function revalidate(): void {
@@ -147,7 +146,6 @@ export async function pullFastUpdate(): Promise<
       if (next) fingerprint = next;
       return { kind: "same" };
     }
-    supportsFast = true;
     if (fingerprint === "loaded") {
       fingerprint = next || "loaded";
       const tail = await pull(`${url}?tail=1`);
@@ -171,8 +169,7 @@ export async function pullFastUpdate(): Promise<
 
 function startRead(): Promise<{ ok: true; text: string } | { ok: false; error: string } | null> {
   const gen = readGen;
-  let run!: Promise<{ ok: true; text: string } | { ok: false; error: string } | null>;
-  run = (async () => {
+  const run: Promise<{ ok: true; text: string } | { ok: false; error: string } | null> = (async () => {
     const result = await readOnce(gen);
     if (gen !== readGen) return readScriptText();
     return result;
@@ -284,7 +281,7 @@ async function persistCache(text: string): Promise<void> {
 
 async function pull(url: string): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
   try {
-    const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(onNetlify() ? 18_000 : 45_000) });
+    const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(onNetlify() ? 30_000 : 75_000) });
     const text = await response.text();
     if (!response.ok) return { ok: false, error: "Apps Script no respondió. Probá de nuevo en un momento." };
     return { ok: true, text };
@@ -327,6 +324,15 @@ function googleMessage(error: string, body: string): string {
   return "Esa URL no conecta con la hoja. Usá la de la aplicación web, la que termina en /exec, con acceso Cualquier persona.";
 }
 
+export type ArmadoUpdate = {
+  row: number;
+  venta: string;
+  sku: string;
+  mueble: string;
+  separado: string;
+  estado: string;
+};
+
 export type SheetPaint = {
   cliente: string;
   mueble: string;
@@ -360,6 +366,12 @@ async function ensureMove(url: string): Promise<{ ok: true } | { ok: false; erro
     };
   }
   return { ok: true };
+}
+
+export async function updateArmadoRow(input: ArmadoUpdate): Promise<{ ok: true } | { ok: false; error: string }> {
+  const url = await getScriptUrl();
+  if (!url) return { ok: false, error: "Conectá Apps Script para actualizar este armado." };
+  return postScript(url, JSON.stringify({ action: "armado", ...input }));
 }
 
 export async function paintSheetRow(input: SheetPaint): Promise<{ ok: true } | { ok: false; error: string }> {

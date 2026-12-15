@@ -4,8 +4,6 @@ import {
   Archive,
   Boxes,
   CalendarClock,
-  ChevronLeft,
-  ChevronRight,
   ExternalLink,
   Hammer,
   LayoutDashboard,
@@ -20,9 +18,9 @@ import {
   X,
 } from "lucide-react";
 import { redirectToLoginIfRequired, useRefetchWhenConnectorReady } from "@/lib/app-data";
-import { catchUpSheet, fetchSheet, fetchSummary } from "@/lib/workbook.functions";
+import { catchUpSheet, fetchSheet, fetchSummary, updateArmado } from "@/lib/workbook.functions";
 import { EnviosBoard } from "@/components/envios-board";
-import { isOpenCaso, laneOf, stockHasDiff } from "@/lib/parse-workbook";
+import { armadoFechaTimestamp, isOpenCaso, laneOf, stockHasDiff } from "@/lib/parse-workbook";
 import type {
   Armado,
   Caso,
@@ -160,12 +158,69 @@ function Empty({ text }: { text: string }) {
   return <p className="rounded-xl border border-dashed border-line bg-card px-4 py-8 text-center text-muted">{text}</p>;
 }
 
+const SUMMARY_CACHE_KEY = "pys-summary-cache-v1";
+const PAGE_CACHE_KEY = "pys-page-cache-v1";
+
+function readCachedSummary(initial: SummaryResult): SummaryResult["summary"] {
+  if (typeof window === "undefined") return initial.summary;
+  try {
+    const cached = JSON.parse(window.localStorage.getItem(SUMMARY_CACHE_KEY) || "null") as { summary?: SummaryResult["summary"] } | null;
+    return cached?.summary ?? initial.summary;
+  } catch {
+    return initial.summary;
+  }
+}
+
+function readCachedMeta(initial: SummaryResult): Meta {
+  if (typeof window === "undefined") return initial;
+  try {
+    const cached = JSON.parse(window.localStorage.getItem(SUMMARY_CACHE_KEY) || "null") as { meta?: Meta } | null;
+    return cached?.meta ?? initial;
+  } catch {
+    return initial;
+  }
+}
+
+function writeCachedSummary(next: SummaryResult) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(SUMMARY_CACHE_KEY, JSON.stringify({ meta: next, summary: next.summary }));
+  } catch {
+    // localStorage puede estar bloqueado; la app sigue funcionando con el estado vivo.
+  }
+}
+
+function readCachedPage(sheet: SheetId, day?: string): SheetPayload | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const cache = JSON.parse(window.localStorage.getItem(PAGE_CACHE_KEY) || "{}") as Record<string, SheetPayload>;
+    return cache[pageCacheKey(sheet, day)] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function pageCacheKey(sheet: SheetId, day?: string) {
+  return `${sheet}:${day ?? ""}`;
+}
+
+function writeCachedPage(page: SheetPayload) {
+  if (typeof window === "undefined") return;
+  try {
+    const cache = JSON.parse(window.localStorage.getItem(PAGE_CACHE_KEY) || "{}") as Record<string, SheetPayload>;
+    cache[pageCacheKey(page.sheet, page.day)] = page;
+    window.localStorage.setItem(PAGE_CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    // localStorage puede estar bloqueado; la reconciliación sigue siendo viva.
+  }
+}
+
 export function DepotApp({ initial }: { initial: SummaryResult }) {
   const summaryFn = useServerFn(fetchSummary);
   const sheetFn = useServerFn(fetchSheet);
   const catchFn = useServerFn(catchUpSheet);
-  const [meta, setMeta] = useState<Meta>(initial);
-  const [summary, setSummary] = useState(initial.summary);
+  const [meta, setMeta] = useState<Meta>(() => readCachedMeta(initial));
+  const [summary, setSummary] = useState(() => readCachedSummary(initial));
   const [nav, setNav] = useState<NavId>("tablero");
   const [mode, setMode] = useState<Mode>("deposito");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -195,6 +250,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       if (gen !== requestRef.current) return;
       setMeta(next);
       setSummary(next.summary);
+      writeCachedSummary(next);
       if (current === "tablero") return;
       const loaded = await sheetFn({
         data: { sheet: current, day: current === "envios" ? requestedDay : undefined },
@@ -202,6 +258,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       if (gen !== requestRef.current) return;
       setMeta(loaded);
       setPage(loaded.page);
+      writeCachedPage(loaded.page);
       setLoadingPage(false);
     } catch {
       if (gen !== requestRef.current) return;
@@ -225,16 +282,25 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     let stop = false;
     const loop = async () => {
       while (!stop) {
+        if (document.visibilityState === "hidden") {
+          await new Promise((resolve) => window.setTimeout(resolve, 2800));
+          continue;
+        }
         const result = await catchFn();
         if (stop) return;
         if (result.changed) await refresh(false);
-        await new Promise((resolve) => window.setTimeout(resolve, pendingRef.current ? 2000 : 8000));
+        await new Promise((resolve) => window.setTimeout(resolve, 2800));
       }
     };
     const start = window.setTimeout(() => void loop(), 1500);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void refresh(false);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       stop = true;
       window.clearTimeout(start);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [catchFn, refresh]);
 
@@ -249,11 +315,16 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     if (nav === "tablero") return;
     const gen = ++requestRef.current;
     let cancel = false;
-    if (pageRef.current?.sheet !== nav) setLoadingPage(true);
+    if (pageRef.current?.sheet !== nav) {
+      const cached = readCachedPage(nav, nav === "envios" ? day : undefined);
+      if (cached) setPage(cached);
+      setLoadingPage(!cached);
+    }
     void sheetFn({ data: { sheet: nav, day: nav === "envios" ? day : undefined } }).then((loaded) => {
       if (cancel || gen !== requestRef.current) return;
       setMeta(loaded);
       setPage(loaded.page);
+      writeCachedPage(loaded.page);
       setLoadingPage(false);
     });
     return () => {
@@ -842,39 +913,195 @@ function ArmadosView({
   onOnly: (value: boolean) => void;
   onMore: () => void;
 }) {
-  const filtered = rows.filter((row) => {
-    if (only && row.entrega.toUpperCase() === "ENTREGADO") return false;
+  const update = useServerFn(updateArmado);
+  const [statusFilter, setStatusFilter] = useState("todos");
+  const [dateOrder, setDateOrder] = useState<"asc" | "desc">("desc");
+  const [draft, setDraft] = useState<Record<string, { separado: string; estado: string }>>({});
+  const [saving, setSaving] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const keyOf = (row: Armado) => row.sheetRow ? `row:${row.sheetRow}` : `venta:${row.venta}|sku:${row.sku}|mueble:${row.mueble}`;
+
+  useEffect(() => {
+    setDraft((current) => {
+      const next = { ...current };
+      let changed = false;
+      for (const row of rows) {
+        const key = keyOf(row);
+        const local = next[key];
+        if (local && local.separado === row.separado && local.estado === row.estado) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [rows]);
+
+  const pendingCount = rows.filter((row) => !/^ENTREGADO$/i.test(row.entrega.trim())).length;
+  const deliveredCount = rows.filter((row) => /^ENTREGADO$/i.test(row.entrega.trim())).length;
+
+  const viewed = rows.map((row) => ({
+    ...row,
+    ...(draft[keyOf(row)] ?? {}),
+  }));
+
+  const estadoOptions = useMemo(() => {
+    const set = new Set(["ARMADO", "DESARMADO", "EN PROCESO"]);
+    viewed.forEach((row) => {
+      if (row.estado.trim()) set.add(row.estado.trim().toLocaleUpperCase("es"));
+    });
+    return [...set];
+  }, [viewed]);
+
+  const separadoOptions = useMemo(() => {
+    const set = new Set(["SI", "NO"]);
+    viewed.forEach((row) => {
+      if (row.separado.trim()) set.add(row.separado.trim().toLocaleUpperCase("es"));
+    });
+    return [...set];
+  }, [viewed]);
+
+  const filtered = viewed.filter((row) => {
+    if (only && /^ENTREGADO$/i.test(row.entrega.trim())) return false;
     if (facet !== "todos" && row.fecha !== facet) return false;
-    return matches(query, [row.venta, row.mueble, row.estado, row.entrega]);
+    if (statusFilter === "armados" && !/^ARMADO$/i.test(row.estado.trim())) return false;
+    if (statusFilter === "desarmados" && !/^DESARMADO$/i.test(row.estado.trim())) return false;
+    if (statusFilter === "separados" && !/^SI$/i.test(row.separado.trim())) return false;
+    return matches(query, [row.venta, row.sku, row.mueble, row.estado, row.entrega, row.separado, row.fecha]);
   });
-  const shown = filtered.slice(0, limit);
+
+  const ordered = [...filtered].sort((a, b) => {
+    const aStamp = armadoFechaTimestamp(a.fecha);
+    const bStamp = armadoFechaTimestamp(b.fecha);
+    if (aStamp === Number.MAX_SAFE_INTEGER && bStamp === Number.MAX_SAFE_INTEGER) return a.venta.localeCompare(b.venta);
+    if (aStamp === Number.MAX_SAFE_INTEGER) return 1;
+    if (bStamp === Number.MAX_SAFE_INTEGER) return -1;
+    return dateOrder === "desc" ? bStamp - aStamp : aStamp - bStamp;
+  });
+  const shown = ordered.slice(0, limit);
+
+  async function persist(row: Armado, patch: { separado?: string; estado?: string }) {
+    const key = keyOf(row);
+    const previous = draft[key] ?? { separado: row.separado, estado: row.estado };
+    const next = {
+      separado: patch.separado ?? previous.separado,
+      estado: patch.estado ?? previous.estado,
+    };
+    setDraft((current) => ({ ...current, [key]: next }));
+    setSaving(key);
+    setNotice(null);
+    const result = await update({
+      data: {
+        row: row.sheetRow,
+        venta: row.venta,
+        sku: row.sku,
+        mueble: row.mueble,
+        separado: next.separado,
+        estado: next.estado,
+      },
+    });
+    setSaving(null);
+    if (!result.ok) {
+      setDraft((current) => {
+        const restored = { ...current };
+        delete restored[key];
+        return restored;
+      });
+      setNotice(result.error);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-3">
-      <SearchField value={query} onChange={onQuery} placeholder="Venta o mueble" />
-      <Chips active={facet} onPick={onFacet} items={[{ id: "todos", label: "Todas las fechas" }, ...facets.slice(0, 10)]} />
+      <section className="grid grid-cols-3 gap-2">
+        <div className="col-span-2 rounded-2xl border border-line border-l-4 border-l-deposito bg-card p-4">
+          <p className="text-sm font-bold text-muted">PENDIENTES</p>
+          <p className="text-4xl font-bold">{pendingCount}</p>
+        </div>
+        <div className="rounded-2xl border border-line bg-card p-3">
+          <p className="text-xs font-bold text-muted">ENTREGADOS</p>
+          <p className="mt-1 text-2xl font-bold">{deliveredCount}</p>
+
+        </div>
+      </section>
+
+      <SearchField value={query} onChange={onQuery} placeholder="Venta, SKU o mueble" />
+      <Chips active={facet} onPick={onFacet} items={[{ id: "todos", label: "Todas las fechas" }, ...[...facets].sort((a, b) => {
+        const aStamp = armadoFechaTimestamp(a.id);
+        const bStamp = armadoFechaTimestamp(b.id);
+        if (aStamp === Number.MAX_SAFE_INTEGER) return 1;
+        if (bStamp === Number.MAX_SAFE_INTEGER) return -1;
+        return bStamp - aStamp;
+      }).slice(0, 10)]} />
+
+      <div className="flex flex-wrap gap-2">
+        {[
+          { id: "todos", label: "Todos" },
+          { id: "armados", label: "ARMADOS" },
+          { id: "desarmados", label: "DESARMADOS" },
+          { id: "separados", label: "SEPARADOS" },
+        ].map((item) => (
+          <button key={item.id} type="button" onClick={() => setStatusFilter(item.id)} className={`min-h-11 rounded-full px-3 text-sm font-bold ${statusFilter === item.id ? "bg-deposito text-paper" : "border border-line bg-card"}`}>
+            {item.label}
+          </button>
+        ))}
+        <select value={dateOrder} onChange={(event) => setDateOrder(event.target.value as "asc" | "desc")} className="min-h-11 rounded-xl border border-line bg-card px-3 text-sm font-bold">
+          <option value="desc">Más reciente primero</option>
+          <option value="asc">Más antigua primero</option>
+        </select>
+      </div>
+
       <label className="flex min-h-11 items-center gap-2 text-sm font-bold">
         <input type="checkbox" checked={only} onChange={(event) => onOnly(event.target.checked)} />
         Solo sin entregar
       </label>
-      {shown.map((row, index) => {
-        const done = row.entrega.toUpperCase() === "ENTREGADO";
+
+      {notice ? <p className="rounded-xl bg-alert-soft px-3 py-2 text-sm text-alert">{notice}</p> : null}
+      {shown.map((row) => {
+        const key = keyOf(row);
+        const done = /^ENTREGADO$/i.test(row.entrega.trim());
+        const separado = row.separado.trim().toLocaleUpperCase("es");
+        const estado = row.estado.trim().toLocaleUpperCase("es");
+        let cardClass = "border-line bg-card";
+        if (done) cardClass = "border-entregado bg-entregado";
+        else if (separado === "SI" && estado === "DESARMADO") cardClass = "border-desarmado bg-desarmado";
+        else if (separado === "SI" && estado === "ARMADO") cardClass = "border-armado bg-armado";
         return (
-          <article key={`${row.venta}-${index}`} className={`rounded-2xl border border-line border-l-4 bg-card p-3 ${done ? "border-l-line" : "border-l-deposito"}`}>
+          <article key={key} className={`rounded-2xl border p-3 ${cardClass}`}>
             <div className="flex items-start justify-between gap-2">
               <div>
-                <p className="text-sm text-muted">Venta {row.venta} · {titleDay(row.fecha)}</p>
-                <h3 className="font-bold">{row.mueble}</h3>
+                <p className="text-sm text-muted">Venta {row.venta || "Sin venta"}{row.sku ? ` · SKU ${row.sku}` : ""}</p>
+                <h3 className="font-bold">{row.mueble || "Sin mueble"}</h3>
+                <p className={`mt-1 text-sm ${done ? "text-ink" : "text-muted"}`}>{titleDay(row.fecha) || "Sin fecha"}</p>
               </div>
-              <Pill tone={done ? "cerrado" : "deposito"}>{row.entrega || row.estado || "Sin estado"}</Pill>
+              <span className={`inline-flex min-h-8 items-center rounded-full px-2.5 text-sm font-bold ${done ? "bg-card text-ink" : /^PENDIENTE$/i.test(row.entrega.trim()) ? "bg-pendiente text-ink" : "border border-line bg-card text-ink"}`}>
+                {row.entrega || "Sin entrega"}
+              </span>
             </div>
-            <div className="mt-2 flex gap-2">
-              {row.estado ? <Pill tone="oficina">{row.estado}</Pill> : null}
-              {row.separado ? <Pill tone="deposito">{row.separado === "SI" ? "Separado" : row.separado}</Pill> : null}
+
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <label className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-line bg-card px-3 text-sm font-bold">
+                <span>SEPARADO</span>
+                <select value={row.separado} onChange={(event) => void persist(row, { separado: event.target.value })} disabled={saving === key} className="max-w-36 rounded-lg bg-paper px-2 py-2 outline-none">
+                  <option value="">Sin dato</option>
+                  {separadoOptions.map((value) => <option key={value} value={value}>{value}</option>)}
+                </select>
+              </label>
+              <label className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-line bg-card px-3 text-sm font-bold">
+                <span>ESTADO</span>
+                <select value={row.estado} onChange={(event) => void persist(row, { estado: event.target.value })} disabled={saving === key} className="max-w-44 rounded-lg bg-paper px-2 py-2 outline-none">
+                  <option value="">Sin dato</option>
+                  {estadoOptions.map((value) => <option key={value} value={value}>{value}</option>)}
+                </select>
+              </label>
             </div>
+            {row.urgente ? <p className="mt-2 text-sm font-bold text-alert">Urgente: {row.urgente}</p> : null}
           </article>
         );
       })}
-      {shown.length < filtered.length ? <button type="button" className="min-h-11 rounded-xl bg-deposito font-bold text-paper" onClick={onMore}>Ver más</button> : null}
+      {shown.length === 0 ? <Empty text="No hay muebles armados con ese filtro." /> : null}
+      {shown.length < ordered.length ? <button type="button" className="min-h-11 rounded-xl bg-deposito font-bold text-paper" onClick={onMore}>Ver más</button> : null}
     </div>
   );
 }

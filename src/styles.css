@@ -30,6 +30,10 @@
   --color-swatch-control2-soft: #e4fbfb;
   --color-swatch-cancelado: #ff0000;
   --color-swatch-cancelado-soft: #fde8e8;
+  --color-armado: #b9dfbd;
+  --color-desarmado: #f4dc78;
+  --color-entregado: #49a65a;
+  --color-pendiente: #b9dcf2;
 }
 
 @layer base {

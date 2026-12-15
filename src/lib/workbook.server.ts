@@ -169,6 +169,16 @@ async function resolveBook(fresh = false, wait = false): Promise<{
 export async function catchUp(): Promise<boolean> {
   const update = await pullFastUpdate();
   const text = cachedScriptText();
+  if (update.kind === "tail" || update.kind === "full") {
+    const full = await readScriptText(true);
+    if (full?.ok && parsedScript?.text !== full.text) {
+      const book = parseExport(full.text);
+      book.source = "live";
+      book.updatedAt = new Date().toISOString();
+      parsedScript = { text: full.text, book };
+      return true;
+    }
+  }
   if (text.includes("--- Sheet:") && parsedScript?.text !== text) {
     const book = parseExport(text);
     book.source = "live";

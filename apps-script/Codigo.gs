@@ -28,7 +28,11 @@ function doGet(e) {
 function doPost(e) {
   try {
     var data = JSON.parse((e && e.postData && e.postData.contents) || "{}");
-    var result = data.action === "move" ? moverEnvio_(data) : pintarEnvio_(data);
+    var result = data.action === "move"
+      ? moverEnvio_(data)
+      : data.action === "armado"
+        ? actualizarArmado_(data)
+        : pintarEnvio_(data);
     return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
   } catch (error) {
     return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(error) })).setMimeType(
@@ -38,7 +42,9 @@ function doPost(e) {
 }
 
 function moverEnvio_(data) {
+  var lock = LockService.getScriptLock();
   try {
+    lock.waitLock(10000);
     var sheet = SpreadsheetApp.getActive().getSheetByName("ENVIOS INTERIOR");
     if (!sheet) return { ok: false, error: "No está la hoja ENVIOS INTERIOR." };
     var from = Number(data.from);
@@ -51,28 +57,83 @@ function moverEnvio_(data) {
     if (dest > last + 1) dest = last + 1;
     if (dest === from || dest === from + 1) return { ok: true };
     sheet.moveRows(sheet.getRange(from, 1), dest);
-    PropertiesService.getScriptProperties().setProperty("version", String(new Date().getTime()));
+    marcarCambio();
+    invalidarCache_();
     return { ok: true, moved: 1 };
   } catch (error) {
     return { ok: false, error: String(error) };
+  } finally {
+    try { lock.releaseLock(); } catch (error) {}
   }
 }
 
 function instalar() {
-  ScriptApp.getProjectTriggers().forEach(function (trigger) {
-    if (trigger.getHandlerFunction() === "marcarCambio") ScriptApp.deleteTrigger(trigger);
-  });
-  ScriptApp.newTrigger("marcarCambio").forSpreadsheet(SpreadsheetApp.getActive()).onEdit().create();
-  marcarCambio();
+  var spreadsheet;
+  try {
+    spreadsheet = SpreadsheetApp.getActive();
+  } catch (error) {
+    throw new Error("Abrí primero la hoja vinculada a este script y ejecutá instalar() desde esa hoja: " + String(error));
+  }
+  if (!spreadsheet) throw new Error("Este script no está asociado a una hoja de cálculo activa.");
+
+  var created = [];
+  var deleted = 0;
+  var warnings = [];
+
+  try {
+    var triggers = ScriptApp.getProjectTriggers();
+    triggers.forEach(function (trigger) {
+      if (trigger.getHandlerFunction() === "marcarCambio") {
+        try {
+          ScriptApp.deleteTrigger(trigger);
+          deleted++;
+        } catch (error) {
+          warnings.push("No se pudo borrar un trigger antiguo: " + String(error));
+        }
+      }
+    });
+  } catch (error) {
+    warnings.push("No se pudo leer los triggers: " + String(error));
+  }
+
+  try {
+    ScriptApp.newTrigger("marcarCambio").forSpreadsheet(spreadsheet).onEdit().create();
+    created.push("onEdit");
+  } catch (error) {
+    warnings.push("onEdit: " + String(error));
+  }
+
+  try {
+    ScriptApp.newTrigger("marcarCambio").forSpreadsheet(spreadsheet).onChange().create();
+    created.push("onChange");
+  } catch (error) {
+    warnings.push("onChange: " + String(error));
+  }
+
+  try {
+    PropertiesService.getScriptProperties().setProperty("version", String(new Date().getTime()));
+    invalidarCache_();
+  } catch (error) {
+    warnings.push("Estado inicial: " + String(error));
+  }
+
+  var message = "Instalación completada. Triggers creados: " + (created.join(", ") || "ninguno") + "; antiguos eliminados: " + deleted + ".";
+  if (warnings.length) message += " Avisos: " + warnings.join(" | ");
+  Logger.log(message);
+  return message;
 }
 
 function marcarCambio(e) {
   var props = PropertiesService.getScriptProperties();
   props.setProperty("version", String(new Date().getTime()));
+  invalidarCache_();
   if (!e || !e.range) return;
   var range = e.range;
   var sheet = range.getSheet();
-  if (sheet.getName() !== "ENVIOS INTERIOR") return;
+  if (sheet.getName() !== "ENVIOS INTERIOR") {
+    props.setProperty("events", "[]");
+    return;
+  }
   var height = Math.min(range.getNumRows(), 8);
   var start = range.getRow();
   var values = sheet.getRange(start, 1, height, 5).getDisplayValues();
@@ -101,6 +162,16 @@ function readEvents_() {
   }
 }
 
+function invalidarCache_() {
+  try {
+    var cache = CacheService.getScriptCache();
+    var count = Number(cache.get("n") || "0");
+    var keys = ["fp", "n"];
+    for (var i = 0; i < count; i++) keys.push("p" + i);
+    cache.removeAll(keys);
+  } catch (error) {}
+}
+
 function fastFingerprint_() {
   var version = "";
   try {
@@ -112,7 +183,10 @@ function fastFingerprint_() {
   if (!sheet) return version || "0";
   var last = sheet.getLastRow();
   var sample = last > 0 ? sheet.getRange(last, 1, 1, 5).getDisplayValues()[0].join("|") : "";
-  return version + "|" + last + "|" + sample;
+  var armados = SpreadsheetApp.getActive().getSheetByName("MUEBLES ARMADOS");
+  var armadoLast = armados ? armados.getLastRow() : 0;
+  var armadoSample = armadoLast > 1 ? armados.getRange(armadoLast, 1, 1, 7).getDisplayValues()[0].join("|") : "";
+  return version + "|env=" + last + "|" + sample + "|arm=" + armadoLast + "|" + armadoSample;
 }
 
 function tail_() {
@@ -336,6 +410,13 @@ function csvCell_(value) {
 }
 
 function pintarEnvio_(data) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+  } catch (error) {
+    return { ok: false, error: "Hay otra sincronización en curso. Probá de nuevo." };
+  }
+  try {
   var sheet = SpreadsheetApp.getActive().getSheetByName("ENVIOS INTERIOR");
   if (!sheet) return { ok: false, error: "No está la hoja ENVIOS INTERIOR." };
   var last = sheet.getLastRow();
@@ -364,7 +445,60 @@ function pintarEnvio_(data) {
   if (found < 0) return { ok: false, error: "No encontré esa fila en ENVIOS INTERIOR." };
   sheet.getRange(found, 2).setFontColor(data.muebleColor || null);
   sheet.getRange(found, 1).setFontColor(data.nombreColor || null);
+  marcarCambio();
+  invalidarCache_();
   return { ok: true, row: found };
+  } finally {
+    try { lock.releaseLock(); } catch (error) {}
+  }
+}
+
+function actualizarArmado_(data) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+  } catch (error) {
+    return { ok: false, error: "Hay otra actualización en curso. Probá de nuevo." };
+  }
+  try {
+    var sheet = SpreadsheetApp.getActive().getSheetByName("MUEBLES ARMADOS");
+    if (!sheet) return { ok: false, error: "No está la hoja MUEBLES ARMADOS." };
+    var row = Number(data.row) || 0;
+    var last = sheet.getLastRow();
+    var found = -1;
+    if (row >= 2 && row <= last) {
+      var currentVenta = compact_(sheet.getRange(row, 1).getDisplayValue());
+      var currentText = norm_(sheet.getRange(row, 2).getDisplayValue());
+      var venta = compact_(data.venta);
+      var sku = norm_(data.sku);
+      if ((!venta || currentVenta === venta) && (!sku || currentText.indexOf(sku) >= 0)) found = row;
+    }
+    if (found < 0) {
+      var values = sheet.getRange(1, 1, last, 2).getDisplayValues();
+      var venta = compact_(data.venta);
+      var sku = norm_(data.sku);
+      var mueble = norm_(data.mueble);
+      for (var i = values.length - 1; i >= 1; i--) {
+        var sameVenta = venta && compact_(values[i][0]) === venta;
+        var sameSku = sku && norm_(values[i][1]).indexOf(sku) >= 0;
+        var sameMueble = mueble && norm_(values[i][1]).slice(0, 160) === mueble.slice(0, 160);
+        if (sameVenta || sameSku || sameMueble) {
+          found = i + 1;
+          break;
+        }
+      }
+    }
+    if (found < 0) return { ok: false, error: "No encontré esa fila en MUEBLES ARMADOS." };
+    sheet.getRange(found, 4).setValue(data.separado == null ? "" : data.separado);
+    sheet.getRange(found, 5).setValue(data.estado == null ? "" : data.estado);
+    marcarCambio();
+    invalidarCache_();
+    return { ok: true, row: found };
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  } finally {
+    try { lock.releaseLock(); } catch (error) {}
+  }
 }
 
 function norm_(value) {

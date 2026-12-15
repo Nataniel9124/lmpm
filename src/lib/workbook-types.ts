@@ -55,11 +55,13 @@ export type Envio = {
 export type Armado = {
   venta: string;
   mueble: string;
+  sku: string;
   fecha: string;
   separado: string;
   estado: string;
   entrega: string;
   urgente: string;
+  sheetRow: number;
 };
 
 export type SkuItem = { sku: string; nombre: string };

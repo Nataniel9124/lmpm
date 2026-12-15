@@ -10,6 +10,65 @@ export function clean(value: string | undefined): string {
   return (value ?? "").replace(/\s+/g, " ").trim();
 }
 
+export function skuKey(value: string): string {
+  return clean(value).toLocaleUpperCase("es").replace(/\s/g, "").replace(/_/g, "-");
+}
+
+export function extractSku(value: string): string {
+  const text = clean(value);
+  const match = /\b(?:SKU\s*[:]?\s*)?([A-Za-z]{2,}[-_][A-Za-z0-9]+)\b/i.exec(text);
+  return match?.[1] ? clean(match[1]).replace(/_/g, "-") : "";
+}
+
+export function quantityFromMueble(value: string): number {
+  const text = clean(value);
+  if (!text) return 0;
+
+  const leading = /^\s*(\d{1,4})\s*[xX]\b/i.exec(text);
+  if (leading) {
+    const quantity = Number(leading[1]);
+    return Number.isFinite(quantity) && quantity > 0 ? quantity : 0;
+  }
+
+  const skuMatch = /\b[A-Za-z]{2,}[-_][A-Za-z0-9]+\b/i.exec(text);
+  if (skuMatch) {
+    const remainder = text.slice((skuMatch.index ?? 0) + skuMatch[0].length);
+    const afterSku = /^\s*(?:[-|:|]\s*)?(\d{1,4})\s*[xX]\b/i.exec(remainder);
+    if (afterSku) {
+      const quantity = Number(afterSku[1]);
+      return Number.isFinite(quantity) && quantity > 0 ? quantity : 0;
+    }
+  }
+
+  return extractSku(text) ? 1 : 0;
+}
+
+export function armadoFechaTimestamp(value: string, now = new Date()): number {
+  const text = clean(value);
+  if (!text) return Number.MAX_SAFE_INTEGER;
+  const iso = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/.exec(text);
+  if (iso) return new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])).setHours(0, 0, 0, 0);
+  const short = /(?:DOMINGO|LUNES|MARTES|MIERCOLES|MIÉRCOLES|JUEVES|VIERNES|SABADO|SÁBADO)?\s*(\d{1,2})\s*[/-]\s*(\d{1,2})(?:\s*[/-]\s*(\d{2,4}))?/i.exec(text);
+  if (!short) {
+    const dmy = /(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})/.exec(text);
+    if (!dmy) return Number.MAX_SAFE_INTEGER;
+    const day = Number(dmy[1]);
+    const month = Number(dmy[2]);
+    const year = dmy[3].length === 2 ? 2000 + Number(dmy[3]) : Number(dmy[3]);
+    const date = new Date(year, month - 1, day);
+    return Number.isNaN(date.getTime()) ? Number.MAX_SAFE_INTEGER : date.setHours(0, 0, 0, 0);
+  }
+  const day = Number(short[1]);
+  const month = Number(short[2]);
+  const year = short[3] ? (short[3].length === 2 ? 2000 + Number(short[3]) : Number(short[3])) : now.getFullYear();
+  let date = new Date(year, month - 1, day);
+  if (!short[3]) {
+    const current = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    if (date.getTime() < current - 31 * 24 * 60 * 60 * 1000) date = new Date(year + 1, month - 1, day);
+  }
+  return Number.isNaN(date.getTime()) ? Number.MAX_SAFE_INTEGER : date.setHours(0, 0, 0, 0);
+}
+
 export function norm(value: string): string {
   return value.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase();
 }
@@ -354,15 +413,20 @@ export function parseExport(text: string): Workbook {
   envioDays.sort((a, b) => dayStamp(a) - dayStamp(b));
 
   const armados = skipHeader(sheets.get("MUEBLES ARMADOS") ?? [], "VENTA")
-    .map((row) => ({
-      venta: col(row, 0),
-      mueble: col(row, 1),
-      fecha: col(row, 2),
-      separado: col(row, 3),
-      estado: col(row, 4),
-      entrega: col(row, 5),
-      urgente: col(row, 6),
-    }))
+    .map((row, index) => {
+      const mueble = col(row, 1);
+      return {
+        venta: col(row, 0),
+        mueble,
+        sku: extractSku(mueble),
+        fecha: col(row, 2),
+        separado: col(row, 3),
+        estado: col(row, 4),
+        entrega: col(row, 5),
+        urgente: col(row, 6),
+        sheetRow: index + 2,
+      };
+    })
     .filter((row) => row.venta || row.mueble);
 
   const reclamar = (sheets.get("RECLAMAR") ?? [])

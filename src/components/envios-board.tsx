@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, ChevronUp, Check } from "lucide-react";
 import { clearOverride, saveOverride } from "@/lib/overrides.functions";
 import { moveEnvio, paintEnvio } from "@/lib/workbook.functions";
 import { MARKS, envioKey, markById, type SheetOverride } from "@/lib/marks";
-import { transporteVista } from "@/lib/parse-workbook";
+import { extractSku, quantityFromMueble, skuKey, transporteVista } from "@/lib/parse-workbook";
 import type { Envio, SheetPayload } from "@/lib/workbook-types";
 
 const ROTULO_KEY = "pys-rotulado";
@@ -80,6 +80,7 @@ export function EnviosBoard({
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const [markFilter, setMarkFilter] = useState("todos");
   const [onlyUntagged, setOnlyUntagged] = useState(false);
+  const [selectedSku, setSelectedSku] = useState("");
   const [rotulos, setRotulos] = useState<Set<string>>(new Set());
   const [despachos, setDespachos] = useState<Set<string>>(new Set());
   const [manualKeys, setManualKeys] = useState<string[] | null>(null);
@@ -151,7 +152,12 @@ export function EnviosBoard({
 
   useEffect(() => {
     setSelected(null);
+    setSelectedSku("");
   }, [facet]);
+
+  useEffect(() => {
+    setSelectedSku("");
+  }, [chosen]);
 
   const viewed = useMemo(() => {
     return (page.rows as Envio[]).map((row) => {
@@ -179,7 +185,43 @@ export function EnviosBoard({
     });
   }, [page.rows, pending]);
 
+  const repeatedScope = useMemo(() => {
+    if (facet === "todos") return viewed;
+    return viewed.filter((row) => transporteVista(row) === facet);
+  }, [viewed, facet]);
+
+  const furnitureOptions = useMemo(() => {
+    const options = new Map<string, { sku: string; mueble: string; units: number }>();
+    for (const row of repeatedScope) {
+      const originalSku = extractSku(row.mueble);
+      const sku = skuKey(originalSku);
+      if (!sku) continue;
+      const current = options.get(sku);
+      if (current) {
+        current.units += quantityFromMueble(row.mueble);
+      } else {
+        options.set(sku, {
+          sku: originalSku,
+          mueble: row.mueble,
+          units: quantityFromMueble(row.mueble),
+        });
+      }
+    }
+    return [...options.entries()]
+      .filter(([, item]) => item.units >= 2)
+      .sort((a, b) => b[1].units - a[1].units || a[1].sku.localeCompare(b[1].sku, "es"));
+  }, [repeatedScope]);
+
+  const repeatedCount = furnitureOptions.length;
+
+  const selectedRows = selectedSku
+    ? repeatedScope.filter((row) => skuKey(extractSku(row.mueble)) === selectedSku)
+    : [];
+  const selectedUnits = selectedRows.reduce((total, row) => total + quantityFromMueble(row.mueble), 0);
+  const selectedOption = furnitureOptions.find(([sku]) => sku === selectedSku)?.[1];
+
   const filtered = viewed.filter((row) => {
+    if (selectedSku && skuKey(extractSku(row.mueble)) !== selectedSku) return false;
     if (facet !== "todos") {
       if (ordering) {
         if (row.trans !== facet.split(" · ")[0]) return false;
@@ -415,13 +457,6 @@ export function EnviosBoard({
   const dateLabel = shortDay(rail.find((day) => day.id === chosen)?.label || chosen || "Sin día");
   const transportLabel = facet === "todos" ? "Todos" : (page.facets ?? []).find((item) => item.id === facet)?.label ?? "Todos";
 
-  function openFilters() {
-    const node = filtersRef.current;
-    if (!node) return;
-    const top = node.getBoundingClientRect().top + window.scrollY - 8;
-    window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
-  }
-
   return (
     <div className="flex flex-col gap-3">
       <div
@@ -457,24 +492,6 @@ export function EnviosBoard({
         </button>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        <Chip on={facet === "todos"} onClick={() => onFacet("todos")}>Todos</Chip>
-        {(page.facets ?? []).map((item) => {
-          const sent = despachos.has(`${chosen}|${item.id}`);
-          return (
-            <Chip
-              key={item.id}
-              on={facet === item.id}
-              done={sent}
-              onClick={() => onFacet(item.id)}
-              onDone={() => toggleFlag(`${chosen}|${item.id}`, despachos, setDespachos, DESPACHO_KEY)}
-            >
-              {item.label} ({item.count})
-            </Chip>
-          );
-        })}
-      </div>
-
       <div className="flex flex-wrap items-center gap-2">
         <input
           value={query}
@@ -482,31 +499,105 @@ export function EnviosBoard({
           placeholder="Buscar palabras sueltas: mueble, color o número"
           className="min-h-11 min-w-48 flex-1 rounded-xl border border-line bg-card px-3"
         />
-        <select value={markFilter} onChange={(event) => setMarkFilter(event.target.value)} className="min-h-11 rounded-xl border border-line bg-card px-3">
-          <option value="todos">Todos los estados</option>
-          <option value="sin">Sin marcar</option>
-          {MARKS.map((mark) => (
-            <option key={mark.id} value={mark.id}>{mark.label}</option>
+        {!selectedSku ? (
+          <>
+            <select value={markFilter} onChange={(event) => setMarkFilter(event.target.value)} className="min-h-11 rounded-xl border border-line bg-card px-3">
+              <option value="todos">Todos los estados</option>
+              <option value="sin">Sin marcar</option>
+              {MARKS.map((mark) => (
+                <option key={mark.id} value={mark.id}>{mark.label}</option>
+              ))}
+            </select>
+            <button type="button" onClick={() => setOnlyUntagged((value) => !value)} className={`min-h-11 rounded-xl px-3 font-bold ${onlyUntagged ? "bg-deposito text-paper" : "border border-line bg-card"}`}>
+              No etiquetados
+            </button>
+          </>
+        ) : null}
+        <select
+          value={selectedSku}
+          onChange={(event) => setSelectedSku(event.target.value)}
+          className="min-h-11 max-w-full flex-1 rounded-xl border border-line bg-card px-3 font-bold"
+        >
+          <option value="">Ver muebles repetidos</option>
+          {furnitureOptions.map(([sku, item]) => (
+            <option key={sku} value={sku}>{item.sku} · {item.mueble} — {item.units} unidades</option>
           ))}
         </select>
-        <button type="button" onClick={() => setOnlyUntagged((value) => !value)} className={`min-h-11 rounded-xl px-3 font-bold ${onlyUntagged ? "bg-deposito text-paper" : "border border-line bg-card"}`}>
-          No etiquetados
-        </button>
+        <span className="min-h-11 inline-flex items-center rounded-xl bg-deposito-soft px-3 text-sm font-bold text-deposito">
+          {repeatedCount} repetidos · {facet === "todos" ? "Todos" : transportLabel}
+        </span>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <TransportChip
+          active={facet === "todos"}
+          label="Todos"
+          count={(page.total ?? 0)}
+          onClick={() => onFacet("todos")}
+        />
+        {(page.facets ?? []).map((item) => (
+          <TransportChip
+            key={item.id}
+            active={facet === item.id}
+            label={item.label}
+            count={item.count}
+            done={despachos.has(`${chosen}|${item.id}`)}
+            onClick={() => onFacet(item.id)}
+            onDone={() => toggleFlag(`${chosen}|${item.id}`, despachos, setDespachos, DESPACHO_KEY)}
+          />
+        ))}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
         {packing ? (
           <button type="button" onClick={() => setOrdering((value) => !value)} className={`min-h-11 rounded-xl px-3 font-bold ${ordering ? "bg-deposito text-paper" : "border border-line bg-card"}`}>
             {ordering ? "Listo" : "Ordenar"}
           </button>
         ) : null}
       </div>
-      <p className="text-sm text-muted">
+      {selectedSku && selectedOption ? (
+        <div className="grid gap-2 rounded-xl border border-line bg-card p-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <div>
+            <p className="text-xs font-bold uppercase text-muted">Mueble seleccionado</p>
+            <p className="mt-1 font-bold">{selectedOption.sku} · {selectedOption.mueble}</p>
+          </div>
+          <div className="rounded-xl bg-deposito-soft px-3 py-2 sm:text-right">
+            <p className="text-xs font-bold text-muted">Cantidad a separar</p>
+            <p className="text-2xl font-bold text-deposito">{selectedUnits} unidades</p>
+          </div>
+        </div>
+      ) : null}
+      {!selectedSku ? <p className="text-sm text-muted">
         El listado sigue el orden de la hoja. Entre paréntesis, la cantidad de ventas de ese viaje.
         {ordering ? " Ahora ves todos los viajes de este transporte, separados, para mover una venta de uno a otro." : packing ? " Ordenar abre el listado completo de este transporte." : ""}
-      </p>
+      </p> : null}
       </div>
 
       {!ready ? <p className="text-sm text-muted">Cargando este día…</p> : null}
       {notice ? <p className="rounded-xl bg-alert-soft px-3 py-2 text-sm text-alert">{notice}</p> : null}
 
+      {selectedSku && selectedOption ? (
+        <div className="flex flex-col gap-2">
+          {selectedRows.map((row) => (
+            <article key={row.key} className="rounded-xl border border-line bg-card p-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold uppercase text-muted">Comprador</p>
+                  <p className="font-bold">{row.cliente || "Sin comprador"}</p>
+                </div>
+                <span className={`inline-flex rounded-full px-2.5 py-1 text-sm font-bold ${transportClasses(row.trans || "SIN TRANSPORTE", true)}`}>{row.trans || "SIN TRANSPORTE"}</span>
+              </div>
+              <p className="mt-2 font-bold">{row.mueble}</p>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
+                <span>{row.venta ? `Venta ${row.venta}` : "Sin venta"}</span>
+                <span className="font-bold text-deposito">{quantityFromMueble(row.mueble)} unidad{quantityFromMueble(row.mueble) === 1 ? "" : "es"}</span>
+              </div>
+            </article>
+          ))}
+          {selectedRows.length === 0 ? <p className="rounded-xl border border-dashed border-line bg-card px-4 py-8 text-center text-muted">No hay pedidos relacionados con este mueble.</p> : null}
+        </div>
+      ) : (
+      <>
       <div className={`hidden md:block ${ordering ? "pl-4" : ""}`}>
       <div className={`rounded-xl border border-line bg-card ${ordering ? "overflow-visible" : "overflow-hidden"}`}>
         <table className="w-full text-left text-sm">
@@ -599,15 +690,17 @@ export function EnviosBoard({
           );
         })}
       </div>
+      </>
+      )}
 
-      {shown.length === 0 ? <p className="rounded-xl border border-dashed border-line bg-card px-4 py-8 text-center text-muted">Nada en este día con ese filtro.</p> : null}
-      {shown.length < sorted.length ? (
+      {!selectedSku && shown.length === 0 ? <p className="rounded-xl border border-dashed border-line bg-card px-4 py-8 text-center text-muted">Nada en este día con ese filtro.</p> : null}
+      {!selectedSku && shown.length < sorted.length ? (
         <button type="button" className="min-h-11 rounded-xl bg-deposito font-bold text-paper" onClick={onMore}>
           Ver más ({sorted.length - shown.length})
         </button>
       ) : null}
 
-      {active ? (
+      {!selectedSku && active ? (
         <StatusPop
           popRef={popRef}
           row={active}
@@ -711,24 +804,40 @@ function shortDay(value: string) {
   return text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
 }
 
-function Chip({
-  on,
+function transportClasses(label: string, active: boolean) {
+  const normalized = label.normalize("NFD").replace(/\p{M}/gu, "").toLocaleUpperCase("es");
+  let classes = "border border-line bg-card text-ink";
+  if (normalized === "TODOS") classes = active ? "bg-ink text-paper" : "border border-ink bg-card text-ink";
+  else if (normalized.startsWith("ZIPPIN")) classes = active ? "bg-deposito text-paper" : "border border-deposito bg-deposito-soft text-deposito";
+  else if (normalized === "ME") classes = active ? "bg-oficina text-paper" : "border border-oficina bg-oficina-soft text-oficina";
+  else if (normalized.startsWith("LEANDRO")) classes = active ? "bg-swatch-bajar text-ink" : "border border-swatch-bajar bg-swatch-bajar-soft text-ink";
+  else if (normalized.startsWith("NEEZ")) classes = active ? "bg-swatch-completo text-ink" : "border border-swatch-completo bg-swatch-completo-soft text-ink";
+  else if (normalized.startsWith("HERNAN")) classes = active ? "bg-swatch-incompleto text-paper" : "border border-swatch-incompleto bg-swatch-incompleto-soft text-ink";
+  else if (normalized.startsWith("FVG")) classes = active ? "bg-swatch-control1 text-ink" : "border border-swatch-control1 bg-swatch-control1-soft text-ink";
+  else if (normalized.startsWith("FLEX")) classes = active ? "bg-swatch-control2 text-ink" : "border border-swatch-control2 bg-swatch-control2-soft text-ink";
+  else classes = active ? "bg-muted text-paper" : "border border-muted bg-paper text-ink";
+  return `${classes}${active ? " ring-2 ring-ink ring-offset-2 ring-offset-paper" : ""}`;
+}
+
+function TransportChip({
+  active,
+  label,
+  count,
   done = false,
   onClick,
   onDone,
-  children,
 }: {
-  on: boolean;
+  active: boolean;
+  label: string;
+  count: number;
   done?: boolean;
   onClick: () => void;
   onDone?: () => void;
-  children: ReactNode;
 }) {
-  const tone = on ? "bg-deposito text-paper" : done ? "border border-swatch-separado bg-swatch-separado-soft text-ink" : "border border-line bg-card";
   return (
-    <span className={`inline-flex min-h-10 items-center rounded-full ${tone}`}>
+    <span className={`inline-flex min-h-11 items-center rounded-full ${transportClasses(label, active)}`}>
       <button type="button" onClick={onClick} className="px-3 py-2 text-sm font-bold">
-        {children}
+        {label} ({count})
       </button>
       {onDone ? (
         <button
@@ -739,7 +848,7 @@ function Chip({
           }}
           aria-label={done ? "Transporte despachado" : "Marcar transporte despachado"}
           aria-pressed={done}
-          className={`mr-1 grid size-8 place-items-center rounded-full ${done ? (on ? "bg-paper text-deposito" : "bg-swatch-separado text-ink") : on ? "border border-paper/70" : "border border-line"}`}
+          className={`mr-1 grid size-8 place-items-center rounded-full ${done ? "bg-swatch-separado text-ink" : "border border-current"}`}
         >
           {done ? <Check className="size-4" /> : null}
         </button>

@@ -47,6 +47,13 @@ export const paintEnvio = createServerFn({ method: "POST" })
     return paintSheetRow(data);
   });
 
+export const updateArmado = createServerFn({ method: "POST" })
+  .validator((input: { row: number; venta: string; sku: string; mueble: string; separado: string; estado: string }) => input)
+  .handler(async ({ data }) => {
+    const { updateArmadoRow } = await import("./script-sync.server.ts");
+    return updateArmadoRow(data);
+  });
+
 export const saveScriptUrl = createServerFn({ method: "POST" })
   .validator((input: { url: string }) => input)
   .handler(async ({ data }) => {
