@@ -246,20 +246,22 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     const current = navRef.current;
     setMeta((value) => ({ ...value, pending: true }));
     try {
+      if (current !== "tablero") {
+        const loaded = await sheetFn({
+          data: { sheet: current, day: current === "envios" ? requestedDay : undefined },
+        });
+        if (gen !== requestRef.current) return;
+        setMeta(loaded);
+        setPage(loaded.page);
+        writeCachedPage(loaded.page);
+        setLoadingPage(false);
+        return;
+      }
       const next = await summaryFn({ data: { fresh, wait: true } });
       if (gen !== requestRef.current) return;
       setMeta(next);
       setSummary(next.summary);
       writeCachedSummary(next);
-      if (current === "tablero") return;
-      const loaded = await sheetFn({
-        data: { sheet: current, day: current === "envios" ? requestedDay : undefined },
-      });
-      if (gen !== requestRef.current) return;
-      setMeta(loaded);
-      setPage(loaded.page);
-      writeCachedPage(loaded.page);
-      setLoadingPage(false);
     } catch {
       if (gen !== requestRef.current) return;
       setMeta((value) => ({
@@ -277,6 +279,8 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
 
   const pendingRef = useRef(meta.pending);
   pendingRef.current = meta.pending;
+  const syncVersionRef = useRef(meta.syncVersion);
+  syncVersionRef.current = meta.syncVersion;
 
   useEffect(() => {
     let stop = false;
@@ -286,8 +290,12 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
           await new Promise((resolve) => window.setTimeout(resolve, 2800));
           continue;
         }
-        const result = await catchFn();
+        const result = await catchFn({ data: { since: syncVersionRef.current } });
         if (stop) return;
+        if (result.version) {
+          syncVersionRef.current = result.version;
+          setMeta((value) => ({ ...value, syncVersion: result.version }));
+        }
         if (result.changed) await refresh(false);
         await new Promise((resolve) => window.setTimeout(resolve, 2800));
       }
@@ -312,7 +320,10 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   }, []);
 
   useEffect(() => {
-    if (nav === "tablero") return;
+    if (nav === "tablero") {
+      if (pageRef.current) void refresh(false);
+      return;
+    }
     const gen = ++requestRef.current;
     let cancel = false;
     if (pageRef.current?.sheet !== nav) {
@@ -330,7 +341,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     return () => {
       cancel = true;
     };
-  }, [day, nav, sheetFn]);
+  }, [day, nav, refresh, sheetFn]);
 
   function openNav(next: NavId) {
     setNav(next);

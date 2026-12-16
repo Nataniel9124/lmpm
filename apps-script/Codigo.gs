@@ -9,11 +9,14 @@ function doGet(e) {
   try {
     if (e && e.parameter && e.parameter.ping === "1") {
       return ContentService.createTextOutput(
-        JSON.stringify({ ok: true, fast: 1, move: 1, compareAndSet: 1, fingerprint: fastFingerprint_() }),
+        JSON.stringify({ ok: true, fast: 1, move: 1, compareAndSet: 1, sheetExport: 1, fingerprint: fastFingerprint_() }),
       ).setMimeType(ContentService.MimeType.JSON);
     }
     if (e && e.parameter && e.parameter.tail === "1") {
       return ContentService.createTextOutput(JSON.stringify(tail_())).setMimeType(ContentService.MimeType.JSON);
+    }
+    if (e && e.parameter && e.parameter.sheet) {
+      return ContentService.createTextOutput(exportSheet_(String(e.parameter.sheet))).setMimeType(ContentService.MimeType.TEXT);
     }
     var cached = readExportCache_();
     if (cached) return ContentService.createTextOutput(cached).setMimeType(ContentService.MimeType.TEXT);
@@ -248,6 +251,21 @@ function exportBook_() {
       });
     });
   return writeExportCache_(parts.join("\n"));
+}
+
+function exportSheet_(name) {
+  var sheet = SpreadsheetApp.getActive().getSheetByName(name);
+  if (!sheet) return JSON.stringify({ ok: false, error: "No existe la pestaña solicitada: " + name });
+  var parts = ["--- Fingerprint: " + fastFingerprint_() + " ---", "--- Sheet: " + sheet.getName() + " ---"];
+  if (sheet.getName() === "ENVIOS INTERIOR") {
+    exportEnvios_(sheet, parts);
+  } else {
+    sheet.getDataRange().getDisplayValues().forEach(function (row) {
+      if (!row.some(function (cell) { return String(cell).trim(); })) return;
+      parts.push(row.map(csvCell_).join(","));
+    });
+  }
+  return parts.join("\n");
 }
 
 function readExportCache_() {

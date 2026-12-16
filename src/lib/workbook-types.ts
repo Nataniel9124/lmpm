@@ -152,6 +152,7 @@ export type Meta = {
   pending: boolean;
   live: boolean;
   script: boolean;
+  syncVersion?: string;
   scriptError?: string;
   loginUrl?: string;
 };

@@ -1,10 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { SheetId, SheetResult, SummaryResult } from "./workbook-types.ts";
 
-export const catchUpSheet = createServerFn({ method: "POST" }).handler(async () => {
+export const catchUpSheet = createServerFn({ method: "POST" })
+  .validator((input: { since?: string } | undefined) => input ?? {})
+  .handler(async ({ data }) => {
   const { catchUp } = await import("./workbook.server.ts");
-  return { changed: await catchUp() };
-});
+    return catchUp(data.since);
+  });
 
 export const fetchSummary = createServerFn({ method: "POST" })
   .validator((input: { fresh?: boolean; wait?: boolean } | undefined) => input ?? {})

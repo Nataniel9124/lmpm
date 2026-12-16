@@ -1,7 +1,7 @@
-import { applyEnvioTail, parseExport } from "./parse-workbook.ts";
+import { parseExport } from "./parse-workbook.ts";
 import { onNetlify } from "./env.server.ts";
 import { querySheet, summarize } from "./query-workbook.ts";
-import { readScriptText, resetScriptCache, getScriptUrl, pullFastUpdate, cachedScriptText } from "./script-sync.server.ts";
+import { readScriptSheet, readScriptText, resetScriptCache, getScriptUrl, pollScriptVersion } from "./script-sync.server.ts";
 import type { SheetId, SheetResult, SummaryResult, Workbook } from "./workbook-types.ts";
 
 const FILE_ID = "1TPVXZE6Q7GqOoXARpoX5h8OhkHND1R1WeFsKp2f9i70";
@@ -23,7 +23,7 @@ let parsedScript: { text: string; book: Workbook } | null = null;
 
 function metaOf(
   book: Workbook,
-  flags: { pending: boolean; live: boolean; loginUrl?: string; script?: boolean; scriptError?: string },
+  flags: { pending: boolean; live: boolean; loginUrl?: string; script?: boolean; scriptError?: string; syncVersion?: string },
 ) {
   return {
     source: book.source,
@@ -33,6 +33,7 @@ function metaOf(
     pending: flags.pending,
     live: flags.live,
     script: flags.script === true,
+    ...(flags.syncVersion ? { syncVersion: flags.syncVersion } : {}),
     ...(flags.scriptError ? { scriptError: flags.scriptError } : {}),
     ...(flags.loginUrl ? { loginUrl: flags.loginUrl } : {}),
   };
@@ -105,6 +106,7 @@ async function resolveBook(fresh = false, wait = false): Promise<{
   loginUrl?: string;
   script: boolean;
   scriptError?: string;
+  syncVersion?: string;
 }> {
   const scriptSaved = Boolean(await getScriptUrl());
   if (onNetlify() && !scriptSaved) {
@@ -124,7 +126,8 @@ async function resolveBook(fresh = false, wait = false): Promise<{
       book.source = "live";
       book.note = "Enlazada con Apps Script. Un cambio en la hoja entra solo.";
       book.updatedAt = new Date().toISOString();
-      return { book, pending: false, live: true, script: true };
+      const syncVersion = script.text.match(/^--- Fingerprint: (.+) ---$/m)?.[1]?.trim();
+      return { book, pending: false, live: true, script: true, syncVersion };
     }
     if (script && !script.ok) {
       return { book: await getSnapshot(), pending: false, live: false, script: true, scriptError: script.error };
@@ -166,32 +169,8 @@ async function resolveBook(fresh = false, wait = false): Promise<{
   };
 }
 
-export async function catchUp(): Promise<boolean> {
-  const update = await pullFastUpdate();
-  const text = cachedScriptText();
-  if (update.kind === "tail" || update.kind === "full") {
-    const full = await readScriptText(true);
-    if (full?.ok && parsedScript?.text !== full.text) {
-      const book = parseExport(full.text);
-      book.source = "live";
-      book.updatedAt = new Date().toISOString();
-      parsedScript = { text: full.text, book };
-      return true;
-    }
-  }
-  if (text.includes("--- Sheet:") && parsedScript?.text !== text) {
-    const book = parseExport(text);
-    book.source = "live";
-    book.updatedAt = new Date().toISOString();
-    parsedScript = { text, book };
-    return true;
-  }
-  if (update.kind !== "tail" || !parsedScript) return false;
-  if (!parsedScript.book.envios.some((envio) => envio.sheetRow > 0)) return false;
-  applyEnvioTail(parsedScript.book, update.events, false);
-  applyEnvioTail(parsedScript.book, update.rows, true);
-  parsedScript.book.updatedAt = new Date().toISOString();
-  return true;
+export async function catchUp(since?: string): Promise<{ changed: boolean; version?: string }> {
+  return pollScriptVersion(since);
 }
 
 export function shiftEnvioRows(from: number, to: number): void {
@@ -230,6 +209,27 @@ export async function loadSummary(fresh = false, wait = false): Promise<SummaryR
 }
 
 export async function loadSheet(sheet: SheetId, day?: string): Promise<SheetResult> {
+  const scriptSaved = Boolean(await getScriptUrl());
+  let targetedSyncWarning: string | undefined;
+  if (scriptSaved) {
+    const sheetText = await readScriptSheet(sheet);
+    if (sheetText?.ok) {
+      const book = parseExport(sheetText.text);
+      book.source = "live";
+      book.note = "Pestaña sincronizada desde Apps Script.";
+      book.updatedAt = new Date().toISOString();
+      return {
+        ...metaOf(book, { pending: false, live: true, script: true, syncVersion: sheetText.version }),
+        page: querySheet(book, sheet, day),
+      };
+    }
+    if (sheetText?.error.includes("aún no ofrece lectura por pestaña")) {
+      targetedSyncWarning = "Apps Script sigue exportando el libro completo. Publicá la versión nueva de Codigo.gs para acelerar la sincronización por pestaña.";
+    }
+  }
   const resolved = await resolveBook(false, true);
-  return { ...metaOf(resolved.book, resolved), page: querySheet(resolved.book, sheet, day) };
+  return {
+    ...metaOf(resolved.book, { ...resolved, ...(targetedSyncWarning ? { scriptError: targetedSyncWarning } : {}) }),
+    page: querySheet(resolved.book, sheet, day),
+  };
 }

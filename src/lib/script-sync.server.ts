@@ -2,6 +2,7 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { getSql } from "./db.ts";
 import { onNetlify } from "./env.server.ts";
 import { markById } from "./marks.ts";
+import type { SheetId } from "./workbook-types.ts";
 
 const KEY = "apps_script_url";
 const CACHE_KEY = "apps_script_export";
@@ -17,7 +18,9 @@ let readGen = 0;
 let readingGen = 0;
 let reading: Promise<{ ok: true; text: string } | { ok: false; error: string } | null> | null = null;
 let checking = false;
+let lastPollAt = 0;
 let supportsMove = false;
+let supportsSheetExport: boolean | null = null;
 let supportsCompareAndSet = false;
 let lastError = "";
 let lastErrorAt = 0;
@@ -32,6 +35,7 @@ export function resetScriptCache(): void {
   reading = null;
   checking = false;
   supportsMove = false;
+  supportsSheetExport = null;
   supportsCompareAndSet = false;
   lastError = "";
   lastErrorAt = 0;
@@ -121,6 +125,77 @@ function revalidate(): void {
 
 export function cachedScriptText(): string {
   return textCache;
+}
+
+export async function readScriptSheet(sheet: SheetId): Promise<{ ok: true; text: string; version?: string } | { ok: false; error: string } | null> {
+  const url = await getScriptUrl();
+  if (!url) return null;
+  if (supportsSheetExport === null) {
+    const ping = await pull(`${url}?ping=1`);
+    if (!ping.ok) return { ok: false, error: "No se pudo comprobar el soporte de sincronización por pestaña." };
+    try {
+      supportsSheetExport = (JSON.parse(ping.text) as { sheetExport?: number }).sheetExport === 1;
+    } catch {
+      supportsSheetExport = false;
+    }
+  }
+  if (!supportsSheetExport) {
+    return { ok: false, error: "Apps Script aún no ofrece lectura por pestaña. Publicá la nueva versión para activar la sincronización rápida." };
+  }
+  const result = await pull(`${url}?sheet=${encodeURIComponent(sheetNameForId(sheet))}`);
+  if (!result.ok) return result;
+  const markers = [...result.text.matchAll(/^--- Sheet: (.*) ---$/gm)];
+  if (markers.length !== 1 || markers[0]?.[1]?.trim() !== sheetNameForId(sheet)) {
+    return { ok: false, error: "Apps Script aún no ofrece lectura por pestaña. Publicá la nueva versión para activar la sincronización rápida." };
+  }
+  const nextFingerprint = result.text.match(/^--- Fingerprint: (.+) ---$/m)?.[1]?.trim();
+  if (nextFingerprint && isNewerFingerprint(nextFingerprint, fingerprint)) fingerprint = nextFingerprint;
+  return { ok: true, text: result.text, version: nextFingerprint };
+}
+
+function sheetNameForId(sheet: SheetId): string {
+  const names: Record<SheetId, string> = {
+    precios: "LISTA DE PRECIOS",
+    stock: "RECUENTO DE STOCK",
+    devoluciones: "DEVOLUCIONES SINIESTROS",
+    envios: "ENVIOS INTERIOR",
+    armados: "MUEBLES ARMADOS",
+    reclamar: "RECLAMAR",
+    flex: "ENVIOS FLEX",
+    historico: "HISTORICO-DEV-SIN",
+    reserva: "RESERVA DE STOCK",
+    claveles: "CLAVELES",
+  };
+  return names[sheet];
+}
+
+function isNewerFingerprint(next: string, current: string): boolean {
+  if (!current || current === "loaded") return true;
+  const nextVersion = Number(next.split("|")[0]);
+  const currentVersion = Number(current.split("|")[0]);
+  if (Number.isFinite(nextVersion) && Number.isFinite(currentVersion)) return nextVersion >= currentVersion;
+  return true;
+}
+
+export async function pollScriptVersion(since?: string): Promise<{ changed: boolean; version?: string }> {
+  const url = await getScriptUrl();
+  if (!url || checking || reading || Date.now() - lastPollAt < 1_800) return { changed: false };
+  checking = true;
+  lastPollAt = Date.now();
+  try {
+    const ping = await pull(`${url}?ping=1`);
+    if (!ping.ok) return { changed: false };
+    const parsed = JSON.parse(ping.text) as { fingerprint?: unknown; sheetExport?: number };
+    supportsSheetExport = parsed.sheetExport === 1;
+    const next = String(parsed.fingerprint ?? "");
+    if (!next) return { changed: false };
+    if (isNewerFingerprint(next, fingerprint)) fingerprint = next;
+    return { changed: Boolean(since && next !== since && isNewerFingerprint(next, since)), version: next };
+  } catch {
+    return { changed: false };
+  } finally {
+    checking = false;
+  }
 }
 
 export type FastRow = { row: number; values: string[]; mark?: string; name?: string };
