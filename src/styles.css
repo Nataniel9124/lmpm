@@ -34,6 +34,14 @@
   --color-desarmado: #f4dc78;
   --color-entregado: #49a65a;
   --color-pendiente: #b9dcf2;
+  --color-transport-zippin: #00c8f4;
+  --color-transport-me: #00d084;
+  --color-transport-leandro: #f2ec00;
+  --color-transport-neez: #ff47d6;
+  --color-transport-hernan: #4b8cff;
+  --color-transport-fvg: #ff8a00;
+  --color-transport-flex: #00e5ff;
+  --color-transport-other: #c7d2df;
 }
 
 @layer base {

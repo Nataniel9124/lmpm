@@ -70,7 +70,7 @@ export function EnviosBoard({
   onFacet: (value: string) => void;
   onMore: () => void;
   onDay: (day: string) => void;
-  onRefresh: () => void;
+  onRefresh: (fresh?: boolean) => void;
   selectedDay?: string;
 }) {
   const save = useServerFn(saveOverride);
@@ -91,6 +91,8 @@ export function EnviosBoard({
   const [sectionOf, setSectionOf] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [savingKeys, setSavingKeys] = useState<Set<string>>(new Set());
+  const savingRef = useRef(new Set<string>());
   const [place, setPlace] = useState(0);
   const anchorRef = useRef<HTMLElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
@@ -159,6 +161,10 @@ export function EnviosBoard({
     setSelectedSku("");
   }, [chosen]);
 
+  useEffect(() => {
+    setSelected(null);
+  }, [selectedSku]);
+
   const viewed = useMemo(() => {
     return (page.rows as Envio[]).map((row) => {
       const key = envioKey(row);
@@ -191,19 +197,25 @@ export function EnviosBoard({
   }, [viewed, facet]);
 
   const furnitureOptions = useMemo(() => {
-    const options = new Map<string, { sku: string; mueble: string; units: number }>();
+    const options = new Map<string, { sku: string; mueble: string; units: number; markedUnits: number; missingUnits: number; mark: string | null }>();
     for (const row of repeatedScope) {
       const originalSku = extractSku(row.mueble);
       const sku = skuKey(originalSku);
       if (!sku) continue;
+      const units = quantityFromMueble(row.mueble);
       const current = options.get(sku);
       if (current) {
-        current.units += quantityFromMueble(row.mueble);
+        current.units += units;
+        if (row.color) current.markedUnits += units;
+        else current.missingUnits += units;
       } else {
         options.set(sku, {
           sku: originalSku,
           mueble: row.mueble,
-          units: quantityFromMueble(row.mueble),
+          units,
+          markedUnits: row.color ? units : 0,
+          missingUnits: row.color ? 0 : units,
+          mark: row.color,
         });
       }
     }
@@ -214,10 +226,6 @@ export function EnviosBoard({
 
   const repeatedCount = furnitureOptions.length;
 
-  const selectedRows = selectedSku
-    ? repeatedScope.filter((row) => skuKey(extractSku(row.mueble)) === selectedSku)
-    : [];
-  const selectedUnits = selectedRows.reduce((total, row) => total + quantityFromMueble(row.mueble), 0);
   const selectedOption = furnitureOptions.find(([sku]) => sku === selectedSku)?.[1];
 
   const filtered = viewed.filter((row) => {
@@ -232,6 +240,25 @@ export function EnviosBoard({
     if (markFilter !== "todos" && markFilter !== "sin" && row.color !== markFilter) return false;
     return matchesLoose(query, [row.cliente, row.mueble, row.venta, row.trans, row.vuelta, row.estado, markById(row.color)?.label ?? ""]);
   });
+  const selectedRows = selectedSku
+    ? filtered.filter((row) => skuKey(extractSku(row.mueble)) === selectedSku)
+    : [];
+  const selectedUnits = selectedRows.reduce((total, row) => total + quantityFromMueble(row.mueble), 0);
+  const selectedStateCounts = MARKS.map((mark) => ({
+    ...mark,
+    units: selectedRows.reduce((total, row) => total + (row.color === mark.id ? quantityFromMueble(row.mueble) : 0), 0),
+  })).filter((mark) => mark.units > 0);
+  const selectedUnmarkedUnits = selectedRows.reduce((total, row) => total + (row.color ? 0 : quantityFromMueble(row.mueble)), 0);
+  const selectedTaggedUnits = selectedRows.reduce((total, row) => total + (row.tagged ? quantityFromMueble(row.mueble) : 0), 0);
+  const selectedUntaggedUnits = selectedUnits - selectedTaggedUnits;
+  const resultUnits = filtered.reduce((total, row) => total + quantityFromMueble(row.mueble), 0);
+  const taggedUnits = filtered.reduce((total, row) => total + (row.tagged ? quantityFromMueble(row.mueble) : 0), 0);
+  const untaggedUnits = resultUnits - taggedUnits;
+  const stateCounts = MARKS.map((mark) => ({
+    ...mark,
+    units: filtered.reduce((total, row) => total + (row.color === mark.id ? quantityFromMueble(row.mueble) : 0), 0),
+  })).filter((mark) => mark.units > 0);
+  const unmarkedUnits = filtered.reduce((total, row) => total + (row.color ? 0 : quantityFromMueble(row.mueble)), 0);
 
   const truck = facet === "todos" ? "" : facet.split(" · ")[0];
   const transportRows = !truck
@@ -405,21 +432,59 @@ export function EnviosBoard({
   }
 
   async function persist(row: ViewRow, color: string | null, tagged: boolean) {
+    if (savingRef.current.has(row.key)) return;
+    savingRef.current.add(row.key);
+    setSavingKeys((current) => new Set(current).add(row.key));
     remember(row, color, tagged);
     setNotice(null);
     const next = { ...blankOverride(row.key, color), nota: tagged ? "etiquetado" : null, cliente: row.cliente, mueble: row.mueble, trans: row.trans, venta: row.venta };
     try {
-      await save({ data: next });
+      const painted = await paintSheet({
+        data: {
+          row: row.sheetRow,
+          cliente: row.cliente,
+          mueble: row.mueble,
+          trans: row.trans,
+          venta: row.venta,
+          color,
+          tagged,
+          expectedColor: row.marcaHoja,
+          expectedTagged: row.etiquetadoHoja,
+        },
+      });
+      if (!painted.ok) {
+        setPending((current) => {
+          const restored = { ...current };
+          delete restored[row.key];
+          return restored;
+        });
+        setNotice(painted.conflict
+          ? "Otro usuario actualizó este envío. Se recargó el estado actual; revisalo antes de volver a editar."
+          : painted.error);
+        onRefresh(true);
+        return;
+      }
+      try {
+        await save({ data: next });
+      } catch {
+        setNotice("El cambio se guardó en la hoja, pero no se pudo actualizar el respaldo local.");
+      }
+      onRefresh(true);
     } catch {
-      setNotice("No se pudo guardar en la app. Se intenta igual en la hoja.");
-    }
-    const painted = await paintSheet({
-      data: { cliente: row.cliente, mueble: row.mueble, trans: row.trans, venta: row.venta, color, tagged },
-    });
-    if (!painted.ok) setNotice(painted.error);
-    else {
-      setNotice(null);
-      onRefresh();
+      setPending((current) => {
+        const restored = { ...current };
+        delete restored[row.key];
+        return restored;
+      });
+      setNotice("No se pudo guardar el cambio. Se restauró el estado leído de la hoja.");
+      onRefresh(true);
+    } finally {
+      savingRef.current.delete(row.key);
+      setSavingKeys((current) => {
+        const nextKeys = new Set(current);
+        nextKeys.delete(row.key);
+        return nextKeys;
+      });
     }
   }
 
@@ -499,29 +564,33 @@ export function EnviosBoard({
           placeholder="Buscar palabras sueltas: mueble, color o número"
           className="min-h-11 min-w-48 flex-1 rounded-xl border border-line bg-card px-3"
         />
-        {!selectedSku ? (
-          <>
-            <select value={markFilter} onChange={(event) => setMarkFilter(event.target.value)} className="min-h-11 rounded-xl border border-line bg-card px-3">
-              <option value="todos">Todos los estados</option>
-              <option value="sin">Sin marcar</option>
-              {MARKS.map((mark) => (
-                <option key={mark.id} value={mark.id}>{mark.label}</option>
-              ))}
-            </select>
-            <button type="button" onClick={() => setOnlyUntagged((value) => !value)} className={`min-h-11 rounded-xl px-3 font-bold ${onlyUntagged ? "bg-deposito text-paper" : "border border-line bg-card"}`}>
-              No etiquetados
-            </button>
-          </>
-        ) : null}
+        <select value={markFilter} onChange={(event) => setMarkFilter(event.target.value)} className="min-h-11 rounded-xl border border-line bg-card px-3">
+          <option value="todos">Todos los estados</option>
+          <option value="sin">Sin marcar</option>
+          {MARKS.map((mark) => (
+            <option key={mark.id} value={mark.id}>{mark.label}</option>
+          ))}
+        </select>
+        <button type="button" onClick={() => setOnlyUntagged((value) => !value)} className={`min-h-11 rounded-xl px-3 font-bold ${onlyUntagged ? "bg-deposito text-paper" : "border border-line bg-card"}`}>
+          No etiquetados
+        </button>
         <select
           value={selectedSku}
-          onChange={(event) => setSelectedSku(event.target.value)}
+          onChange={(event) => {
+            setSelected(null);
+            setSelectedSku(event.target.value);
+          }}
           className="min-h-11 max-w-full flex-1 rounded-xl border border-line bg-card px-3 font-bold"
         >
-          <option value="">Ver muebles repetidos</option>
-          {furnitureOptions.map(([sku, item]) => (
-            <option key={sku} value={sku}>{item.sku} · {item.mueble} — {item.units} unidades</option>
-          ))}
+          <option value="">Ver muebles repetidos ({repeatedCount})</option>
+          {furnitureOptions.map(([sku, item]) => {
+            const mark = markById(item.mark);
+            return (
+              <option key={sku} value={sku} style={{ backgroundColor: mark?.sheet ?? "#ffffff", color: "#17202a" }}>
+                {item.sku} · {item.mueble} — {item.units} u · faltan {item.missingUnits} · {mark?.label ?? "Sin marcar"}
+              </option>
+            );
+          })}
         </select>
         <span className="min-h-11 inline-flex items-center rounded-xl bg-deposito-soft px-3 text-sm font-bold text-deposito">
           {repeatedCount} repetidos · {facet === "todos" ? "Todos" : transportLabel}
@@ -548,6 +617,27 @@ export function EnviosBoard({
         ))}
       </div>
 
+      <div role="status" className="flex flex-wrap items-stretch gap-2 rounded-xl border border-line bg-card p-2 text-sm">
+        <div className="flex min-h-11 items-center rounded-lg bg-paper px-3"><strong className="mr-1">{filtered.length}</strong> pedidos visibles</div>
+        <div className="flex min-h-11 items-center rounded-lg bg-paper px-3"><strong className="mr-1">{resultUnits}</strong> unidades</div>
+        {stateCounts.map((state) => (
+          <div key={state.id} className={`flex min-h-11 items-center gap-2 rounded-lg px-3 ${state.soft}`}>
+            <span className={`size-3 shrink-0 rounded-sm ${state.swatch}`} aria-hidden="true" />
+            <span>{state.label}</span>
+            <strong>{state.units}</strong>
+          </div>
+        ))}
+        {unmarkedUnits > 0 ? (
+          <div className="flex min-h-11 items-center gap-2 rounded-lg border border-line bg-card px-3">
+            <span className="size-3 shrink-0 rounded-sm bg-line" aria-hidden="true" />
+            <span>Sin marcar</span>
+            <strong>{unmarkedUnits}</strong>
+          </div>
+        ) : null}
+        {taggedUnits > 0 ? <div className="flex min-h-11 items-center rounded-lg bg-deposito-soft px-3"><strong className="mr-1">{taggedUnits}</strong> etiquetadas</div> : null}
+        {untaggedUnits > 0 ? <div className="flex min-h-11 items-center rounded-lg bg-paper px-3"><strong className="mr-1">{untaggedUnits}</strong> sin etiquetar</div> : null}
+      </div>
+
       <div className="flex flex-wrap items-center gap-2">
         {packing ? (
           <button type="button" onClick={() => setOrdering((value) => !value)} className={`min-h-11 rounded-xl px-3 font-bold ${ordering ? "bg-deposito text-paper" : "border border-line bg-card"}`}>
@@ -556,15 +646,29 @@ export function EnviosBoard({
         ) : null}
       </div>
       {selectedSku && selectedOption ? (
-        <div className="grid gap-2 rounded-xl border border-line bg-card p-3 sm:grid-cols-[minmax(0,1fr)_auto]">
-          <div>
+        <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-line bg-card p-3">
+          <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
             <p className="text-xs font-bold uppercase text-muted">Mueble seleccionado</p>
-            <p className="mt-1 font-bold">{selectedOption.sku} · {selectedOption.mueble}</p>
+              <p className="mt-1 break-words font-bold">{selectedOption.sku} · {selectedOption.mueble}</p>
+            </div>
+            <div className="shrink-0 rounded-xl bg-deposito-soft px-3 py-2 sm:text-right">
+              <p className="text-xs font-bold text-muted">Cantidad a separar</p>
+              <p className="text-2xl font-bold text-deposito">{selectedUnits} unidades</p>
+            </div>
           </div>
-          <div className="rounded-xl bg-deposito-soft px-3 py-2 sm:text-right">
-            <p className="text-xs font-bold text-muted">Cantidad a separar</p>
-            <p className="text-2xl font-bold text-deposito">{selectedUnits} unidades</p>
+          <div className="flex flex-wrap gap-1.5">
+            {selectedStateCounts.map((state) => (
+              <span key={state.id} className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-bold ${state.soft}`}>
+                <span className={`size-2.5 rounded-sm ${state.swatch}`} aria-hidden="true" />
+                {state.label}: {state.units}
+              </span>
+            ))}
+            {selectedUnmarkedUnits > 0 ? (
+              <span className="inline-flex items-center rounded-md border border-line bg-card px-2 py-1 text-xs font-bold">Sin marcar: {selectedUnmarkedUnits}</span>
+            ) : null}
           </div>
+          {selectedTaggedUnits > 0 || selectedUntaggedUnits > 0 ? <p className="text-xs text-muted">Etiquetadas {selectedTaggedUnits} · faltan {selectedUntaggedUnits}</p> : null}
         </div>
       ) : null}
       {!selectedSku ? <p className="text-sm text-muted">
@@ -578,14 +682,41 @@ export function EnviosBoard({
 
       {selectedSku && selectedOption ? (
         <div className="flex flex-col gap-2">
-          {selectedRows.map((row) => (
-            <article key={row.key} className="rounded-xl border border-line bg-card p-3">
+          {selectedRows.map((row) => {
+              const mark = markById(row.color);
+              return (
+            <article
+              key={row.key}
+              data-envio={row.key}
+              role="button"
+              tabIndex={0}
+              onClick={(event) => open(row, event.currentTarget)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  open(row, event.currentTarget);
+                }
+              }}
+              className={`relative cursor-pointer rounded-xl border border-line p-3 transition-colors ${mark?.soft ?? "bg-card"} ${selected === row.key ? "outline outline-2 outline-deposito" : "hover:brightness-95"}`}
+            >
+              {ordering ? <DragGrip onPointerDown={(event) => startDrag(row, event)} /> : null}
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <p className="text-xs font-bold uppercase text-muted">Comprador</p>
                   <p className="font-bold">{row.cliente || "Sin comprador"}</p>
                 </div>
-                <span className={`inline-flex rounded-full px-2.5 py-1 text-sm font-bold ${transportClasses(row.trans || "SIN TRANSPORTE", true)}`}>{row.trans || "SIN TRANSPORTE"}</span>
+                <div className="flex items-center gap-2">
+                  {packing && packNumbers.get(row.key) ? (
+                    <PackMark
+                      number={packNumbers.get(row.key) ?? 0}
+                      done={rotulos.has(row.key)}
+                      onToggle={() => toggleFlag(row.key, rotulos, setRotulos, ROTULO_KEY)}
+                    />
+                  ) : null}
+                  <Swatch id={row.color} />
+                  {row.tagged ? <TagBadge /> : null}
+                  <span className={`inline-flex rounded-full px-2.5 py-1 text-sm font-bold ${transportClasses(row.trans || "SIN TRANSPORTE", true)}`}>{row.trans || "SIN TRANSPORTE"}</span>
+                </div>
               </div>
               <p className="mt-2 font-bold">{row.mueble}</p>
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
@@ -593,7 +724,8 @@ export function EnviosBoard({
                 <span className="font-bold text-deposito">{quantityFromMueble(row.mueble)} unidad{quantityFromMueble(row.mueble) === 1 ? "" : "es"}</span>
               </div>
             </article>
-          ))}
+              );
+          })}
           {selectedRows.length === 0 ? <p className="rounded-xl border border-dashed border-line bg-card px-4 py-8 text-center text-muted">No hay pedidos relacionados con este mueble.</p> : null}
         </div>
       ) : (
@@ -700,7 +832,7 @@ export function EnviosBoard({
         </button>
       ) : null}
 
-      {!selectedSku && active ? (
+      {active ? (
         <StatusPop
           popRef={popRef}
           row={active}
@@ -726,6 +858,7 @@ export function EnviosBoard({
             })();
           }}
           onClose={() => setSelected(null)}
+          saving={savingKeys.has(active.key)}
         />
       ) : null}
 
@@ -808,13 +941,14 @@ function transportClasses(label: string, active: boolean) {
   const normalized = label.normalize("NFD").replace(/\p{M}/gu, "").toLocaleUpperCase("es");
   let classes = "border border-line bg-card text-ink";
   if (normalized === "TODOS") classes = active ? "bg-ink text-paper" : "border border-ink bg-card text-ink";
-  else if (normalized.startsWith("ZIPPIN")) classes = active ? "bg-deposito text-paper" : "border border-deposito bg-deposito-soft text-deposito";
-  else if (normalized === "ME") classes = active ? "bg-oficina text-paper" : "border border-oficina bg-oficina-soft text-oficina";
-  else if (normalized.startsWith("LEANDRO")) classes = active ? "bg-swatch-bajar text-ink" : "border border-swatch-bajar bg-swatch-bajar-soft text-ink";
-  else if (normalized.startsWith("NEEZ")) classes = active ? "bg-swatch-completo text-ink" : "border border-swatch-completo bg-swatch-completo-soft text-ink";
-  else if (normalized.startsWith("HERNAN")) classes = active ? "bg-swatch-incompleto text-paper" : "border border-swatch-incompleto bg-swatch-incompleto-soft text-ink";
-  else if (normalized.startsWith("FVG")) classes = active ? "bg-swatch-control1 text-ink" : "border border-swatch-control1 bg-swatch-control1-soft text-ink";
-  else if (normalized.startsWith("FLEX")) classes = active ? "bg-swatch-control2 text-ink" : "border border-swatch-control2 bg-swatch-control2-soft text-ink";
+  else if (normalized.startsWith("ZIPPIN")) classes = "border border-transport-zippin bg-transport-zippin text-ink";
+  else if (normalized === "ME") classes = "border border-transport-me bg-transport-me text-ink";
+  else if (normalized.startsWith("LEANDRO")) classes = "border border-transport-leandro bg-transport-leandro text-ink";
+  else if (normalized.startsWith("NEEZ")) classes = "border border-transport-neez bg-transport-neez text-ink";
+  else if (normalized.startsWith("HERNAN")) classes = "border border-transport-hernan bg-transport-hernan text-ink";
+  else if (normalized.startsWith("FVG")) classes = "border border-transport-fvg bg-transport-fvg text-ink";
+  else if (normalized.startsWith("FLEX")) classes = "border border-transport-flex bg-transport-flex text-ink";
+  else if (normalized.includes("SIN TRANSPORTE")) classes = "border border-transport-other bg-transport-other text-ink";
   else classes = active ? "bg-muted text-paper" : "border border-muted bg-paper text-ink";
   return `${classes}${active ? " ring-2 ring-ink ring-offset-2 ring-offset-paper" : ""}`;
 }
@@ -928,6 +1062,7 @@ function StatusPop({
   onTag,
   onClear,
   onClose,
+  saving,
   popRef,
 }: {
   row: ViewRow;
@@ -937,6 +1072,7 @@ function StatusPop({
   onTag: () => void;
   onClear: () => void;
   onClose: () => void;
+  saving: boolean;
   popRef: RefObject<HTMLDivElement | null>;
 }) {
   const [box, setBox] = useState({ top: 80, left: 12 });
@@ -957,24 +1093,24 @@ function StatusPop({
           <p className="font-bold">{row.cliente || "Sin cliente"}</p>
           <p className="text-sm text-muted"><MuebleText text={row.mueble} marks={row.resalte} /></p>
         </div>
-        <button type="button" onClick={onClose} className="min-h-9 rounded-lg px-2 text-sm text-muted">Cerrar</button>
+        <button type="button" onClick={onClose} disabled={saving} className="min-h-9 rounded-lg px-2 text-sm text-muted disabled:opacity-50">{saving ? "Guardando…" : "Cerrar"}</button>
       </div>
       {row.color === "cancelado" ? (
         <p className="mb-2 flex min-h-11 items-center justify-center rounded-xl bg-swatch-cancelado font-bold text-paper">Cancelado</p>
       ) : (
-        <button type="button" onClick={onTag} className={`mb-2 min-h-11 w-full rounded-xl font-bold ${row.tagged ? "bg-deposito text-paper" : "border border-line"}`}>
+        <button type="button" onClick={onTag} disabled={saving} className={`mb-2 min-h-11 w-full rounded-xl font-bold disabled:opacity-50 ${row.tagged ? "bg-deposito text-paper" : "border border-line"}`}>
           {row.tagged ? "Etiquetado" : "Marcar como etiquetado"}
         </button>
       )}
       <div className="grid grid-cols-1 gap-1">
         {MARKS.map((mark) => (
-          <button key={mark.id} type="button" onClick={() => onPaint(mark.id)} className={`flex min-h-10 items-center gap-2 rounded-lg px-2 text-left text-sm font-bold ${row.color === mark.id ? "outline outline-deposito" : ""} ${mark.soft}`}>
+          <button key={mark.id} type="button" onClick={() => onPaint(mark.id)} disabled={saving} className={`flex min-h-10 items-center gap-2 rounded-lg px-2 text-left text-sm font-bold disabled:opacity-50 ${row.color === mark.id ? "outline outline-deposito" : ""} ${mark.soft}`}>
             <span className={`h-4 w-4 rounded-sm ${mark.swatch}`} />
             {mark.label}
           </button>
         ))}
       </div>
-      <button type="button" onClick={onClear} className="mt-2 min-h-11 w-full rounded-xl border border-line font-bold tracking-wide">
+      <button type="button" onClick={onClear} disabled={saving} className="mt-2 min-h-11 w-full rounded-xl border border-line font-bold tracking-wide disabled:opacity-50">
         REESTABLECER
       </button>
     </div>

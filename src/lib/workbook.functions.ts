@@ -41,7 +41,17 @@ export const moveEnvio = createServerFn({ method: "POST" })
   });
 
 export const paintEnvio = createServerFn({ method: "POST" })
-  .validator((input: { cliente: string; mueble: string; trans: string; venta: string; color: string | null; tagged: boolean }) => input)
+  .validator((input: {
+    row?: number;
+    cliente: string;
+    mueble: string;
+    trans: string;
+    venta: string;
+    color: string | null;
+    tagged: boolean;
+    expectedColor?: string | null;
+    expectedTagged?: boolean;
+  }) => input)
   .handler(async ({ data }) => {
     const { paintSheetRow } = await import("./script-sync.server.ts");
     return paintSheetRow(data);

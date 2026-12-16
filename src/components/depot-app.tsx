@@ -458,7 +458,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                   setLimit(40);
                 }}
                 selectedDay={day}
-                onRefresh={() => void refresh()}
+                onRefresh={(fresh) => void refresh(Boolean(fresh))}
               />
             ) : null}
           </main>
@@ -650,7 +650,7 @@ function SheetBody(props: {
   onOnly: (value: boolean) => void;
   onMore: () => void;
   onDay: (day: string) => void;
-  onRefresh: () => void;
+  onRefresh: (fresh?: boolean) => void;
   selectedDay?: string;
 }) {
   const { page } = props;

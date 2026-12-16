@@ -9,7 +9,7 @@ function doGet(e) {
   try {
     if (e && e.parameter && e.parameter.ping === "1") {
       return ContentService.createTextOutput(
-        JSON.stringify({ ok: true, fast: 1, move: 1, fingerprint: fastFingerprint_() }),
+        JSON.stringify({ ok: true, fast: 1, move: 1, compareAndSet: 1, fingerprint: fastFingerprint_() }),
       ).setMimeType(ContentService.MimeType.JSON);
     }
     if (e && e.parameter && e.parameter.tail === "1") {
@@ -421,28 +421,37 @@ function pintarEnvio_(data) {
   if (!sheet) return { ok: false, error: "No está la hoja ENVIOS INTERIOR." };
   var last = sheet.getLastRow();
   if (last < 2) return { ok: false, error: "La hoja de envíos está vacía." };
-  var values = sheet.getRange(1, 1, last, 5).getDisplayValues();
   var venta = compact_(data.venta);
   var cliente = norm_(data.cliente);
   var mueble = norm_(data.mueble).slice(0, 80);
   var trans = norm_(data.trans);
   var found = -1;
-  for (var i = values.length - 1; i >= 1; i--) {
-    var row = values[i];
-    var sameClient = norm_(row[0]) === cliente;
-    var sameMueble = norm_(row[1]).slice(0, 80) === mueble;
-    var sameTrans = norm_(row[2] || "SIN TRANSPORTE") === (trans || "SIN TRANSPORTE");
-    var sameVenta = venta && compact_(row[4]) === venta;
-    if (sameVenta && sameClient && sameMueble) {
-      found = i + 1;
-      break;
+  var requestedRow = Number(data.row) || 0;
+  if (requestedRow >= 2 && requestedRow <= last) {
+    var known = sheet.getRange(requestedRow, 1, 1, 5).getDisplayValues()[0];
+    if (envioIdentityMatches_(known, data, cliente, mueble, trans, venta)) found = requestedRow;
+  }
+
+  if (found < 0) {
+    var values = sheet.getRange(1, 1, last, 5).getDisplayValues();
+    var matches = [];
+    for (var i = 1; i < values.length; i++) {
+      if (envioIdentityMatches_(values[i], data, cliente, mueble, trans, venta)) matches.push(i + 1);
     }
-    if (!venta && sameClient && sameMueble && sameTrans) {
-      found = i + 1;
-      break;
+    if (matches.length > 1) {
+      return { ok: false, conflict: true, error: "La fila cambió y hay más de un envío coincidente. Actualizá la vista y elegí el registro otra vez." };
+    }
+    if (matches.length === 1) found = matches[0];
+  }
+  if (found < 0) return { ok: false, conflict: true, error: "El envío cambió o fue eliminado. Actualizá la vista antes de editar." };
+
+  if (data.expectedColor !== undefined || data.expectedTagged !== undefined) {
+    var currentPaint = envioPaintState_(sheet, found);
+    if (currentPaint.color !== (data.expectedColor || null) || currentPaint.tagged !== (data.expectedTagged === true)) {
+      return { ok: false, conflict: true, error: "Otro usuario cambió el estado de este envío. Se conservó su cambio; actualizá y revisá la fila." };
     }
   }
-  if (found < 0) return { ok: false, error: "No encontré esa fila en ENVIOS INTERIOR." };
+
   sheet.getRange(found, 2).setFontColor(data.muebleColor || null);
   sheet.getRange(found, 1).setFontColor(data.nombreColor || null);
   marcarCambio();
@@ -451,6 +460,39 @@ function pintarEnvio_(data) {
   } finally {
     try { lock.releaseLock(); } catch (error) {}
   }
+}
+
+function envioIdentityMatches_(row, data, cliente, mueble, trans, venta) {
+  var sameClient = norm_(row[0]) === cliente;
+  var sameMueble = norm_(row[1]).slice(0, 80) === mueble;
+  var sameTrans = norm_(row[2] || "SIN TRANSPORTE") === (trans || "SIN TRANSPORTE");
+  var sameVenta = venta ? compact_(row[4]) === venta : true;
+  return sameClient && sameMueble && sameTrans && sameVenta;
+}
+
+function markIdFromHex_(hex) {
+  var ids = {
+    "#4a86e8": "incompleto",
+    "#ff00ff": "completo",
+    "#00ff00": "separado",
+    "#ffff00": "bajar",
+    "#ff9900": "control1",
+    "#00ffff": "control2",
+    "#ff0000": "cancelado",
+  };
+  return ids[String(hex || "").toLowerCase()] || null;
+}
+
+function envioPaintState_(sheet, row) {
+  var fonts = sheet.getRange(row, 1, 1, 2).getFontColors()[0];
+  var backs = sheet.getRange(row, 1, 1, 2).getBackgrounds()[0];
+  var name = markIdFromHex_(paintHex_(fonts[0], backs[0]));
+  var furniture = markIdFromHex_(paintHex_(fonts[1], backs[1]));
+  var canceled = name === "cancelado" || furniture === "cancelado";
+  return {
+    color: canceled ? "cancelado" : furniture || name,
+    tagged: !canceled && Boolean(name),
+  };
 }
 
 function actualizarArmado_(data) {

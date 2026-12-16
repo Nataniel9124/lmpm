@@ -18,6 +18,7 @@ let readingGen = 0;
 let reading: Promise<{ ok: true; text: string } | { ok: false; error: string } | null> | null = null;
 let checking = false;
 let supportsMove = false;
+let supportsCompareAndSet = false;
 let lastError = "";
 let lastErrorAt = 0;
 let hydrating: Promise<void> | null = null;
@@ -31,6 +32,7 @@ export function resetScriptCache(): void {
   reading = null;
   checking = false;
   supportsMove = false;
+  supportsCompareAndSet = false;
   lastError = "";
   lastErrorAt = 0;
 }
@@ -334,13 +336,18 @@ export type ArmadoUpdate = {
 };
 
 export type SheetPaint = {
+  row?: number;
   cliente: string;
   mueble: string;
   trans: string;
   venta: string;
   color: string | null;
   tagged: boolean;
+  expectedColor?: string | null;
+  expectedTagged?: boolean;
 };
+
+type ScriptResult = { ok: true; row?: number } | { ok: false; error: string; conflict?: boolean };
 
 export async function moveSheetRow(from: number, to: number): Promise<{ ok: true } | { ok: false; error: string }> {
   const url = await getScriptUrl();
@@ -374,29 +381,47 @@ export async function updateArmadoRow(input: ArmadoUpdate): Promise<{ ok: true }
   return postScript(url, JSON.stringify({ action: "armado", ...input }));
 }
 
-export async function paintSheetRow(input: SheetPaint): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function paintSheetRow(input: SheetPaint): Promise<ScriptResult> {
   const url = await getScriptUrl();
   if (!url) return { ok: false, error: "El color quedó en la app. Conectá Apps Script para pintarlo en la hoja." };
+  const ready = await ensureCompareAndSet(url);
+  if (!ready.ok) return ready;
   const hex = input.color ? (markById(input.color)?.sheet ?? "") : "";
   const body = JSON.stringify({
+    row: input.row,
     cliente: input.cliente,
     mueble: input.mueble,
     trans: input.trans,
     venta: input.venta,
+    expectedColor: input.expectedColor,
+    expectedTagged: input.expectedTagged,
     muebleColor: hex,
     nombreColor: input.color === "cancelado" ? hex : input.tagged && hex ? hex : "",
   });
   const posted = await postScript(url, body);
-  if (!posted.ok) return posted;
-  resetScriptCache();
-  return { ok: true };
+  if (posted.ok || ("conflict" in posted && posted.conflict)) resetScriptCache();
+  return posted;
+}
+
+async function ensureCompareAndSet(url: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (supportsCompareAndSet) return { ok: true };
+  const ping = await pull(`${url}?ping=1`);
+  if (!ping.ok) return { ok: false, error: "No se pudo comprobar la versión del script de la hoja." };
+  try {
+    supportsCompareAndSet = (JSON.parse(ping.text) as { compareAndSet?: number }).compareAndSet === 1;
+  } catch {
+    supportsCompareAndSet = false;
+  }
+  return supportsCompareAndSet
+    ? { ok: true }
+    : { ok: false, error: "La edición segura requiere publicar la nueva versión de Apps Script y volver a probar." };
 }
 
 async function postScript(
   url: string,
   body: string,
   strict = false,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<ScriptResult> {
   try {
     const first = await fetch(url, {
       method: "POST",
@@ -442,15 +467,15 @@ function readMoveResult(text: string): { ok: true } | { ok: false; error: string
   };
 }
 
-function readPaintResult(text: string): { ok: true } | { ok: false; error: string } {
+function readPaintResult(text: string): ScriptResult {
   const trimmed = text.trim();
   const start = trimmed.indexOf("{");
   const end = trimmed.lastIndexOf("}");
   if (start >= 0 && end > start) {
     try {
-      const parsed = JSON.parse(trimmed.slice(start, end + 1)) as { ok?: boolean; error?: string };
-      if (parsed.ok) return { ok: true };
-      if (parsed.ok === false) return { ok: false, error: parsed.error || "No se pudo pintar la fila." };
+      const parsed = JSON.parse(trimmed.slice(start, end + 1)) as { ok?: boolean; row?: number; conflict?: boolean; error?: string };
+      if (parsed.ok) return { ok: true, row: parsed.row };
+      if (parsed.ok === false) return { ok: false, error: parsed.error || "No se pudo pintar la fila.", conflict: parsed.conflict === true };
     } catch {
       // Google sometimes wraps the real answer in HTML after the script already ran.
     }
@@ -459,5 +484,5 @@ function readPaintResult(text: string): { ok: true } | { ok: false; error: strin
   if (lower.includes("accounts.google.com") || lower.includes("sign in") || lower.includes("iniciar sesión")) {
     return { ok: false, error: "Google pidió permiso. La implementación tiene que ser Cualquier persona." };
   }
-  return { ok: true };
+  return { ok: false, error: "Apps Script no confirmó el cambio. Actualizá la hoja y volvé a probar." };
 }
