@@ -300,7 +300,9 @@ function exportSheet_(name, day) {
   if (!sheet) return JSON.stringify({ ok: false, error: "No existe la pestaña solicitada: " + name });
   var cacheable = sheet.getName() === "ENVIOS INTERIOR" && Boolean(day);
   var fingerprint = cacheable ? fastFingerprint_() : "";
-  var cacheKey = cacheable ? "day_" + Utilities.base64EncodeWebSafe(fingerprint + "|" + day).slice(0, 180) : "";
+  var cacheKey = cacheable
+    ? "day_" + Utilities.base64EncodeWebSafe(String(day)).slice(0, 80) + "_fp_" + Utilities.base64EncodeWebSafe(fingerprint).slice(0, 80)
+    : "";
   if (cacheable) {
     try {
       var cached = CacheService.getScriptCache().get(cacheKey);
