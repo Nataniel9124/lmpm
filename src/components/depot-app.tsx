@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { redirectToLoginIfRequired, useRefetchWhenConnectorReady } from "@/lib/app-data";
-import { catchUpSheet, fetchPresence, fetchSheet, fetchSummary, sendPresence, updateArmado } from "@/lib/workbook.functions";
+import { catchUpSheet, fetchEnvioSnapshot, fetchPresence, fetchSheet, fetchSummary, sendPresence, updateArmado } from "@/lib/workbook.functions";
 import { EnviosBoard } from "@/components/envios-board";
 import { armadoFechaTimestamp, isOpenCaso, laneOf, stockHasDiff } from "@/lib/parse-workbook";
 import type {
@@ -238,6 +238,7 @@ function preserveEnvioDays(previous: SheetPayload | null, next: SheetPayload): S
 export function DepotApp({ initial }: { initial: SummaryResult }) {
   const summaryFn = useServerFn(fetchSummary);
   const sheetFn = useServerFn(fetchSheet);
+  const snapshotFn = useServerFn(fetchEnvioSnapshot);
   const catchFn = useServerFn(catchUpSheet);
   const presenceFn = useServerFn(fetchPresence);
   const sendPresenceFn = useServerFn(sendPresence);
@@ -319,8 +320,8 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
 
   const syncNotificationSnapshot = useCallback(async (fresh = false) => {
     try {
-      const loaded = await sheetFn({ data: { sheet: "envios", fresh } });
-      const nextRows = loaded.page.rows as Envio[];
+      const loaded = await snapshotFn({ data: { fresh } });
+      const nextRows = loaded.rows;
       const result = compareNotifications(notificationSnapshotRef.current, nextRows);
       notificationSnapshotRef.current = nextRows;
       if (result.baseline || result.notifications.length === 0) return;
@@ -338,7 +339,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     } catch {
       // Las notificaciones son auxiliares; una falla no debe bloquear la carga de la hoja.
     }
-  }, [sheetFn]);
+  }, [snapshotFn]);
 
   const refresh = useCallback(async (fresh = false) => {
     const gen = ++requestRef.current;
@@ -388,10 +389,10 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
 
   useEffect(() => {
     let cancelled = false;
-    void sheetFn({ data: { sheet: "envios" } }).then((loaded) => {
+    void Promise.all([sheetFn({ data: { sheet: "envios" } }), snapshotFn({ data: {} })]).then(([pageLoaded, snapshotLoaded]) => {
       if (!cancelled) {
-        writeCachedPage(loaded.page);
-        notificationSnapshotRef.current = loaded.page.rows as Envio[];
+        writeCachedPage(pageLoaded.page);
+        notificationSnapshotRef.current = snapshotLoaded.rows;
       }
     }).catch(() => {
       // La precarga es opcional; la navegación normal sigue funcionando.
@@ -399,7 +400,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     return () => {
       cancelled = true;
     };
-  }, [sheetFn]);
+  }, [sheetFn, snapshotFn]);
 
   const pendingRef = useRef(meta.pending);
   pendingRef.current = meta.pending;
@@ -567,13 +568,6 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                   <Bell className="size-5" />
                   {notifications.length > 0 ? <span className="absolute -right-1 -top-1 min-w-5 rounded-full bg-red-600 px-1 text-center text-xs font-bold text-white">{notifications.length > 99 ? "99+" : notifications.length}</span> : null}
                 </button>
-                {notificationsOpen ? <NotificationPanel items={notifications} onRead={(id) => {
-                  setNotifications((current) => {
-                    const next = current.filter((item) => item.id !== id);
-                    writeNotifications(next);
-                    return next;
-                  });
-                }} /> : null}
               </div>
               <a
                 href={meta.fileUrl}
@@ -597,6 +591,13 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
             {presenceName ? <p className="mt-1 truncate text-xs font-bold text-deposito">Sesión: {presenceName} · {presenceAction}</p> : null}
             {presenceUsers.length > 0 ? <p className="mt-1 truncate text-xs text-muted" aria-live="polite">{presenceUsers.map((user) => `${user.name}: ${user.action}`).join(" · ")}</p> : null}
           </header>
+          {notificationsOpen ? <NotificationPanel items={notifications} onRead={(id) => {
+            setNotifications((current) => {
+              const next = current.filter((item) => item.id !== id);
+              writeNotifications(next);
+              return next;
+            });
+          }} /> : null}
           {notificationToast ? <NotificationToast item={notificationToast} /> : null}
           {meta.scriptError ? <p className="px-4 pt-3 text-sm text-alert">{meta.scriptError}</p> : null}
           {meta.loginUrl ? (
@@ -700,7 +701,7 @@ function notificationText(item: AppNotification) {
 
 function NotificationPanel({ items, onRead }: { items: AppNotification[]; onRead: (id: string) => void }) {
   return (
-    <div className="absolute right-0 top-12 z-50 w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-line bg-card p-2 shadow-xl">
+    <div className="fixed right-2 top-20 z-[60] max-h-[calc(100vh-6rem)] w-[min(22rem,calc(100vw-1rem))] overflow-y-auto rounded-2xl border border-line bg-card p-2 shadow-xl sm:right-4 sm:top-24">
       <div className="flex items-center justify-between px-2 py-1">
         <p className="font-bold">Notificaciones</p>
         {items.length ? <span className="text-xs text-muted">Tocá para quitar</span> : null}

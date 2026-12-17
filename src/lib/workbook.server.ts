@@ -2,7 +2,7 @@ import { parseExport } from "./parse-workbook.ts";
 import { onNetlify } from "./env.server.ts";
 import { querySheet, summarize } from "./query-workbook.ts";
 import { readScriptSheet, readScriptText, resetScriptCache, getScriptUrl, pollScriptVersion } from "./script-sync.server.ts";
-import type { SheetId, SheetResult, SummaryResult, Workbook } from "./workbook-types.ts";
+import type { Envio, SheetId, SheetResult, SummaryResult, Workbook } from "./workbook-types.ts";
 
 const FILE_ID = "1TPVXZE6Q7GqOoXARpoX5h8OhkHND1R1WeFsKp2f9i70";
 const TTL_MS = 25_000;
@@ -206,6 +206,12 @@ export function forgetLiveCache(): void {
 export async function loadSummary(fresh = false, wait = false): Promise<SummaryResult> {
   const resolved = await resolveBook(fresh, wait);
   return { ...metaOf(resolved.book, resolved), summary: summarize(resolved.book) };
+}
+
+export async function loadEnvioSnapshot(fresh = false): Promise<{ rows: Envio[]; syncVersion?: string }> {
+  const resolved = await resolveBook(fresh, true);
+  const syncVersion = resolved.syncVersion;
+  return { rows: resolved.book.envios, ...(syncVersion ? { syncVersion } : {}) };
 }
 
 export async function loadSheet(sheet: SheetId, day?: string, fresh = false): Promise<SheetResult> {

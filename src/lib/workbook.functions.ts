@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import type { SheetId, SheetResult, SummaryResult } from "./workbook-types.ts";
+import type { Envio, SheetId, SheetResult, SummaryResult } from "./workbook-types.ts";
 
 export const catchUpSheet = createServerFn({ method: "POST" })
   .validator((input: { since?: string } | undefined) => input ?? {})
@@ -20,6 +20,13 @@ export const fetchSheet = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<SheetResult> => {
     const { loadSheet } = await import("./workbook.server.ts");
     return loadSheet(data.sheet, data.day, Boolean(data.fresh));
+  });
+
+export const fetchEnvioSnapshot = createServerFn({ method: "POST" })
+  .validator((input: { fresh?: boolean } | undefined) => input ?? {})
+  .handler(async ({ data }): Promise<{ rows: Envio[]; syncVersion?: string }> => {
+    const { loadEnvioSnapshot } = await import("./workbook.server.ts");
+    return loadEnvioSnapshot(Boolean(data.fresh));
   });
 
 export const fetchPresence = createServerFn({ method: "POST" })
