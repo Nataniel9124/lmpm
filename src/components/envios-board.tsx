@@ -1050,10 +1050,14 @@ function MuebleText({ text, marks }: { text: string; marks: string }) {
     from: match.index ?? 0,
     to: (match.index ?? 0) + match[0].length,
   }));
+  const armados = [...value.matchAll(/\bARMADO\b/gi)].map((match) => ({
+    from: match.index ?? 0,
+    to: (match.index ?? 0) + match[0].length,
+  }));
   const validMultipliers = multipliers.filter((range) => !dimensions.some((dimension) => range.from >= dimension.from && range.to <= dimension.to));
-  if (!ranges.length && !validMultipliers.length) return <span className="whitespace-pre-wrap">{value}</span>;
+  if (!ranges.length && !validMultipliers.length && !armados.length) return <span className="whitespace-pre-wrap">{value}</span>;
   const points = new Set([0, value.length]);
-  [...ranges, ...validMultipliers].forEach((range) => {
+  [...ranges, ...validMultipliers, ...armados].forEach((range) => {
     points.add(Math.max(0, range.from));
     points.add(Math.min(value.length, range.to));
   });
@@ -1065,7 +1069,10 @@ function MuebleText({ text, marks }: { text: string; marks: string }) {
     if (to <= from) continue;
     const multiplier = validMultipliers.some((range) => range.from <= from && to <= range.to);
     const extra = ranges.some((range) => range.from <= from && to <= range.to);
-    if (multiplier) {
+    const armado = armados.some((range) => range.from <= from && to <= range.to);
+    if (armado) {
+      out.push(<strong key={`${from}-${index}`} className="rounded bg-yellow-200 px-0.5 font-bold text-yellow-900">{value.slice(from, to)}</strong>);
+    } else if (multiplier) {
       out.push(<strong key={`${from}-${index}`} className="font-black text-red-600">{value.slice(from, to)}</strong>);
     } else if (extra) {
       out.push(<strong key={`${from}-${index}`} className="rounded bg-purple-200 px-0.5 font-bold text-purple-900">{value.slice(from, to)}</strong>);
