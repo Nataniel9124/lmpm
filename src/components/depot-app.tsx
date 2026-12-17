@@ -422,7 +422,8 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       setPage(null);
       setLoadingPage(true);
     }
-    showTransition(nav === "envios" ? "Actualizando envíos…" : "Actualizando listado…");
+    if (cached) setTransitionLabel(null);
+    else showTransition(nav === "envios" ? "Actualizando envíos…" : "Actualizando listado…");
     void sheetFn({ data: { sheet: nav, day: requestedDay } }).then((loaded) => {
       if (cancel || gen !== requestRef.current) return;
       const nextPage = preserveEnvioDays(pageRef.current, loaded.page);
@@ -590,7 +591,6 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                     onOnly={setOnly}
                     onMore={() => setLimit((value) => value + 40)}
                     onDay={(next) => {
-                      showTransition("Actualizando día…");
                       setDay(next);
                       setFacet("todos");
                       setLimit(40);
