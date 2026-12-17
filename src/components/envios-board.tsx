@@ -89,6 +89,7 @@ export function EnviosBoard({
   onDay,
   onRefresh,
   selectedDay,
+  onActivity,
 }: {
   page: SheetPayload;
   query: string;
@@ -100,6 +101,7 @@ export function EnviosBoard({
   onDay: (day: string) => void;
   onRefresh: (fresh?: boolean) => void;
   selectedDay?: string;
+  onActivity: (action: string) => void;
 }) {
   const save = useServerFn(saveOverride);
   const clear = useServerFn(clearOverride);
@@ -311,6 +313,7 @@ export function EnviosBoard({
   }, [viewed]);
 
   function toggleFlag(key: string, current: Set<string>, set: (value: Set<string>) => void, storage: string) {
+    if (storage === ROTULO_KEY) onActivity("confirmando rotulación");
     const next = new Set(current);
     if (next.has(key)) next.delete(key);
     else next.add(key);
@@ -458,6 +461,7 @@ export function EnviosBoard({
 
   async function persist(row: ViewRow, color: string | null, tagged: boolean) {
     if (isRetiro(row)) return;
+    onActivity("haciendo un cambio de estado");
     if (savingRef.current.has(row.key)) return;
     savingRef.current.add(row.key);
     setSavingKeys((current) => new Set(current).add(row.key));
@@ -605,7 +609,9 @@ export function EnviosBoard({
           value={selectedSku}
           onChange={(event) => {
             setSelected(null);
-            setSelectedSku(event.target.value);
+            const next = event.target.value;
+            setSelectedSku(next);
+            if (next) onActivity(`viendo muebles repetidos: ${next}`);
           }}
           className="min-h-11 max-w-full flex-1 rounded-xl border border-line bg-card px-3 font-bold"
         >

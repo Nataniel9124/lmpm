@@ -15,6 +15,9 @@ function doGet(e) {
     if (e && e.parameter && e.parameter.tail === "1") {
       return ContentService.createTextOutput(JSON.stringify(tail_())).setMimeType(ContentService.MimeType.JSON);
     }
+    if (e && e.parameter && e.parameter.presence === "1") {
+      return ContentService.createTextOutput(JSON.stringify(readPresence_())).setMimeType(ContentService.MimeType.JSON);
+    }
     if (e && e.parameter && e.parameter.sheet) {
       return ContentService.createTextOutput(exportSheet_(String(e.parameter.sheet), String(e.parameter.day || ""))).setMimeType(ContentService.MimeType.TEXT);
     }
@@ -31,7 +34,9 @@ function doGet(e) {
 function doPost(e) {
   try {
     var data = JSON.parse((e && e.postData && e.postData.contents) || "{}");
-    var result = data.action === "move"
+    var result = data.action === "presence"
+      ? updatePresence_(data)
+      : data.action === "move"
       ? moverEnvio_(data)
       : data.action === "armado"
         ? actualizarArmado_(data)
@@ -41,6 +46,43 @@ function doPost(e) {
     return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(error) })).setMimeType(
       ContentService.MimeType.JSON,
     );
+  }
+}
+
+function readPresence_() {
+  var now = new Date().getTime();
+  var raw = PropertiesService.getScriptProperties().getProperty("presence") || "{}";
+  var users = {};
+  try { users = JSON.parse(raw) || {}; } catch (error) { users = {}; }
+  Object.keys(users).forEach(function (key) {
+    if (!users[key] || now - Number(users[key].updatedAt || 0) > 20000) delete users[key];
+  });
+  PropertiesService.getScriptProperties().setProperty("presence", JSON.stringify(users));
+  return { ok: true, users: Object.keys(users).map(function (key) { return users[key]; }) };
+}
+
+function updatePresence_(data) {
+  var sessionId = String(data.sessionId || "").trim().slice(0, 80);
+  var name = String(data.name || "").trim().replace(/\s+/g, " ").slice(0, 40);
+  var action = String(data.activity || "").trim().replace(/\s+/g, " ").slice(0, 100);
+  if (!sessionId || !name) return { ok: false, error: "Falta identificar la sesión." };
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(5000);
+    var now = new Date().getTime();
+    var raw = PropertiesService.getScriptProperties().getProperty("presence") || "{}";
+    var users = {};
+    try { users = JSON.parse(raw) || {}; } catch (error) { users = {}; }
+    Object.keys(users).forEach(function (key) {
+      if (!users[key] || now - Number(users[key].updatedAt || 0) > 20000) delete users[key];
+    });
+    users[sessionId] = { sessionId: sessionId, name: name, action: action || "usando la aplicación", updatedAt: now };
+    PropertiesService.getScriptProperties().setProperty("presence", JSON.stringify(users));
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  } finally {
+    try { lock.releaseLock(); } catch (error) {}
   }
 }
 

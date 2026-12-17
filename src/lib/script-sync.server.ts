@@ -2,7 +2,7 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { getSql } from "./db.ts";
 import { onNetlify } from "./env.server.ts";
 import { markById } from "./marks.ts";
-import type { SheetId } from "./workbook-types.ts";
+import type { PresenceUser, SheetId } from "./workbook-types.ts";
 
 const KEY = "apps_script_url";
 const CACHE_KEY = "apps_script_export";
@@ -57,6 +57,41 @@ export async function getScriptUrl(): Promise<string | null> {
     return scriptUrl(await readFile(FILE, "utf8"));
   } catch {
     return null;
+  }
+}
+
+export async function readPresence(): Promise<PresenceUser[]> {
+  const url = await getScriptUrl();
+  if (!url) return [];
+  try {
+    const response = await pull(`${url}?presence=1`);
+    if (!response.ok) return [];
+    const parsed = JSON.parse(response.text) as { users?: PresenceUser[] };
+    return Array.isArray(parsed.users) ? parsed.users : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function updatePresence(input: { sessionId: string; name: string; action: string }): Promise<boolean> {
+  const url = await getScriptUrl();
+  if (!url) return false;
+  try {
+    const posted = await fetch(url, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ action: "presence", sessionId: input.sessionId, name: input.name, activity: input.action }),
+      signal: AbortSignal.timeout(8_000),
+    });
+    const location = posted.headers.get("location");
+    const response = location
+      ? await fetch(location, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(8_000) })
+      : posted;
+    const parsed = JSON.parse(await response.text()) as { ok?: boolean };
+    return parsed.ok === true;
+  } catch {
+    return false;
   }
 }
 

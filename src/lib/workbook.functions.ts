@@ -22,6 +22,20 @@ export const fetchSheet = createServerFn({ method: "POST" })
     return loadSheet(data.sheet, data.day);
   });
 
+export const fetchPresence = createServerFn({ method: "POST" })
+  .validator(() => ({}))
+  .handler(async () => {
+    const { readPresence } = await import("./script-sync.server.ts");
+    return readPresence();
+  });
+
+export const sendPresence = createServerFn({ method: "POST" })
+  .validator((input: { sessionId: string; name: string; action: string }) => input)
+  .handler(async ({ data }) => {
+    const { updatePresence } = await import("./script-sync.server.ts");
+    return { ok: await updatePresence(data) };
+  });
+
 export const releaseEnvio = createServerFn({ method: "POST" })
   .validator((input: { rowKey: string }) => input)
   .handler(async ({ data }) => {

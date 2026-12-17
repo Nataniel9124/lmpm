@@ -18,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { redirectToLoginIfRequired, useRefetchWhenConnectorReady } from "@/lib/app-data";
-import { catchUpSheet, fetchSheet, fetchSummary, updateArmado } from "@/lib/workbook.functions";
+import { catchUpSheet, fetchPresence, fetchSheet, fetchSummary, sendPresence, updateArmado } from "@/lib/workbook.functions";
 import { EnviosBoard } from "@/components/envios-board";
 import { armadoFechaTimestamp, isOpenCaso, laneOf, stockHasDiff } from "@/lib/parse-workbook";
 import type {
@@ -33,6 +33,7 @@ import type {
   SkuItem,
   StockRow,
   SummaryResult,
+  PresenceUser,
 } from "@/lib/workbook-types";
 
 type NavId = "tablero" | SheetId;
@@ -230,6 +231,8 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const summaryFn = useServerFn(fetchSummary);
   const sheetFn = useServerFn(fetchSheet);
   const catchFn = useServerFn(catchUpSheet);
+  const presenceFn = useServerFn(fetchPresence);
+  const sendPresenceFn = useServerFn(sendPresence);
   const [meta, setMeta] = useState<Meta>(() => readCachedMeta(initial));
   const [summary, setSummary] = useState(() => readCachedSummary(initial));
   const [nav, setNav] = useState<NavId>("tablero");
@@ -244,6 +247,11 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const [limit, setLimit] = useState(40);
   const [syncing, setSyncing] = useState(false);
   const [transitionLabel, setTransitionLabel] = useState<string | null>(null);
+  const [presenceName, setPresenceName] = useState<string | null>(null);
+  const [presenceInput, setPresenceInput] = useState("");
+  const [presenceAction, setPresenceAction] = useState("cargando la hoja");
+  const [presenceUsers, setPresenceUsers] = useState<PresenceUser[]>([]);
+  const presenceSession = useRef<string>("");
   const transitionTimerRef = useRef<number | null>(null);
   const navRef = useRef(nav);
   const dayRef = useRef(day);
@@ -252,6 +260,39 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   navRef.current = nav;
   dayRef.current = day;
   pageRef.current = page;
+
+  useEffect(() => {
+    const saved = window.sessionStorage.getItem("pys-presence-name");
+    if (saved) setPresenceName(saved);
+    const existing = window.sessionStorage.getItem("pys-presence-session");
+    const session = existing || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    presenceSession.current = session;
+    window.sessionStorage.setItem("pys-presence-session", session);
+  }, []);
+
+  const recordActivity = useCallback((action: string) => setPresenceAction(action), []);
+
+  useEffect(() => {
+    if (!presenceName) return;
+    let stopped = false;
+    const beat = async () => {
+      const result = await sendPresenceFn({ data: { sessionId: presenceSession.current, name: presenceName, action: presenceAction } });
+      if (stopped) return;
+      if (!result.ok) return;
+      const active = await presenceFn({ data: {} });
+      if (!stopped) setPresenceUsers(active.filter((user) => user.sessionId !== presenceSession.current));
+    };
+    void beat();
+    const timer = window.setInterval(() => void beat(), 5000);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [presenceAction, presenceFn, presenceName, sendPresenceFn]);
+
+  function confirmPresenceName() {
+    const clean = presenceInput.trim().replace(/\s+/g, " ").slice(0, 40);
+    if (!clean) return;
+    window.sessionStorage.setItem("pys-presence-name", clean);
+    setPresenceName(clean);
+  }
 
   const showTransition = useCallback((label: string) => {
     if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
@@ -402,6 +443,16 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
 
   return (
     <div className="min-h-screen bg-paper text-ink">
+      {!presenceName ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-paper/95 p-4">
+          <form className="w-full max-w-sm rounded-2xl border border-line bg-card p-5 shadow-lg" onSubmit={(event) => { event.preventDefault(); confirmPresenceName(); }}>
+            <p className="text-lg font-bold">Identificá tu sesión</p>
+            <p className="mt-1 text-sm text-muted">Tu nombre será temporal y permitirá mostrar quién está usando la app.</p>
+            <input autoFocus value={presenceInput} onChange={(event) => setPresenceInput(event.target.value)} placeholder="Nombre" className="mt-4 min-h-11 w-full rounded-xl border border-line bg-paper px-3 outline-none" maxLength={40} />
+            <button type="submit" className="mt-3 min-h-11 w-full rounded-xl bg-deposito font-bold text-paper">Ingresar</button>
+          </form>
+        </div>
+      ) : null}
       <div className="mx-auto flex max-w-6xl">
         <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-card p-4 md:flex">
           <Brand />
@@ -457,6 +508,8 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
               · {stamp(meta.updatedAt)}
               {syncing ? " · actualizando…" : meta.pending ? " · conectando…" : ""}
             </p>
+            {presenceName ? <p className="mt-1 truncate text-xs font-bold text-deposito">Sesión: {presenceName} · {presenceAction}</p> : null}
+            {presenceUsers.length > 0 ? <p className="mt-1 truncate text-xs text-muted" aria-live="polite">{presenceUsers.map((user) => `${user.name}: ${user.action}`).join(" · ")}</p> : null}
           </header>
           {meta.scriptError ? <p className="px-4 pt-3 text-sm text-alert">{meta.scriptError}</p> : null}
           {meta.loginUrl ? (
@@ -506,6 +559,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                     onQuery={setQuery}
                     onFacet={(value) => {
                       showTransition(page.sheet === "envios" ? "Actualizando transporte…" : "Actualizando filtro…");
+                      if (page.sheet === "envios") recordActivity(value === "todos" ? "viendo todos los transportes" : `viendo transporte ${value.split(" · ")[0]}`);
                       setFacet(value);
                       window.setTimeout(finishTransition, 180);
                     }}
@@ -519,6 +573,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                     }}
                     selectedDay={day}
                     onRefresh={(fresh) => void refresh(Boolean(fresh))}
+                    onActivity={recordActivity}
                   />
                 </div>
               </div>
@@ -658,10 +713,6 @@ function Tablero({
         ];
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid gap-2 sm:grid-cols-2">
-        <Legend tone="deposito" title="Depósito" text="Pendiente, piezas, cajas y armado." />
-        <Legend tone="oficina" title="Oficina" text="Precios, reclamos y notas administrativas." />
-      </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {cards.map((card) => (
           <button
@@ -676,17 +727,6 @@ function Tablero({
           </button>
         ))}
       </div>
-      <section className="flex flex-col gap-2">
-        <h2 className="text-lg font-bold">{titleDay(summary.ultimoDia) || "Envíos"}</h2>
-        {summary.previewEnvios.length === 0 ? <Empty text="No hay envíos en el último día." /> : summary.previewEnvios.map((row, index) => <EnvioCard key={`${row.venta}-${index}`} row={row} />)}
-        <button type="button" onClick={() => onOpen("envios")} className="min-h-11 rounded-xl border border-line bg-card font-bold">
-          Ver el día completo
-        </button>
-      </section>
-      <section className="flex flex-col gap-2">
-        <h2 className="text-lg font-bold">Diferencias de stock</h2>
-        {summary.previewDiffs.length === 0 ? <Empty text="No hay diferencias." /> : summary.previewDiffs.map((row) => <StockCard key={row.sku} row={row} />)}
-      </section>
     </div>
   );
 }
@@ -713,6 +753,7 @@ function SheetBody(props: {
   onMore: () => void;
   onDay: (day: string) => void;
   onRefresh: (fresh?: boolean) => void;
+  onActivity: (action: string) => void;
   selectedDay?: string;
 }) {
   const { page } = props;
@@ -729,6 +770,7 @@ function SheetBody(props: {
         onDay={props.onDay}
         onRefresh={props.onRefresh}
         selectedDay={props.selectedDay}
+        onActivity={props.onActivity}
       />
     );
   }

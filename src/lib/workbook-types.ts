@@ -157,6 +157,13 @@ export type Meta = {
   loginUrl?: string;
 };
 
+export type PresenceUser = {
+  sessionId: string;
+  name: string;
+  action: string;
+  updatedAt: number;
+};
+
 export type SummaryResult = Meta & { summary: Summary };
 export type SheetResult = Meta & { page: SheetPayload };
 
