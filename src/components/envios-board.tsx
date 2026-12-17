@@ -128,7 +128,7 @@ export function EnviosBoard({
   const anchorRef = useRef<HTMLElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
   const railRef = useRef<HTMLDivElement | null>(null);
-  const filtersRef = useRef<HTMLDivElement | null>(null);
+  const dayBarRef = useRef<HTMLDivElement | null>(null);
   const [compact, setCompact] = useState(false);
   const manualRef = useRef<string[] | null>(null);
   const sheetRows = useRef(new Map<string, number>());
@@ -146,10 +146,10 @@ export function EnviosBoard({
   }, []);
 
   useEffect(() => {
-    const node = filtersRef.current;
+    const node = dayBarRef.current;
     if (!node) return;
     const observer = new IntersectionObserver(([entry]) => setCompact(!entry.isIntersecting), {
-      rootMargin: "-112px 0px 0px 0px",
+      rootMargin: "-152px 0px 0px 0px",
       threshold: 0,
     });
     observer.observe(node);
@@ -556,7 +556,7 @@ export function EnviosBoard({
   return (
     <div className="flex flex-col gap-3">
       <div
-        className={`sticky top-28 z-10 transition-all duration-500 ease-out ${compact ? "translate-x-0 opacity-100" : "pointer-events-none h-0 -translate-x-8 overflow-hidden opacity-0"}`}
+        className={`sticky top-[9.5rem] z-10 transition-all duration-500 ease-out ${compact ? "translate-x-0 opacity-100" : "pointer-events-none h-0 -translate-x-8 overflow-hidden opacity-0"}`}
       >
         <div className="inline-flex items-center rounded-full border border-line bg-card/95 px-4 py-2 shadow-md backdrop-blur">
           <span className="text-sm font-bold">{dateLabel}</span>
@@ -564,8 +564,8 @@ export function EnviosBoard({
         </div>
       </div>
 
-      <div ref={filtersRef} className="flex flex-col gap-3">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-col gap-3">
+      <div ref={dayBarRef} className="flex items-center gap-2">
         <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!previous} onClick={() => previous && onDay(previous.id)} aria-label="Día anterior">
           <ChevronLeft className="h-5 w-5" />
         </button>
