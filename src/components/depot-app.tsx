@@ -349,6 +349,18 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     void refresh();
   }, [refresh]);
 
+  useEffect(() => {
+    let cancelled = false;
+    void sheetFn({ data: { sheet: "envios" } }).then((loaded) => {
+      if (!cancelled) writeCachedPage(loaded.page);
+    }).catch(() => {
+      // La precarga es opcional; la navegación normal sigue funcionando.
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [sheetFn]);
+
   const pendingRef = useRef(meta.pending);
   pendingRef.current = meta.pending;
   const syncVersionRef = useRef(meta.syncVersion);

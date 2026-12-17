@@ -211,6 +211,15 @@ export async function loadSummary(fresh = false, wait = false): Promise<SummaryR
 export async function loadSheet(sheet: SheetId, day?: string): Promise<SheetResult> {
   const scriptSaved = Boolean(await getScriptUrl());
   let targetedSyncWarning: string | undefined;
+  if (scriptSaved && sheet === "envios" && !day) {
+    const resolved = await resolveBook(false, true);
+    if (resolved.live && resolved.script) {
+      return {
+        ...metaOf(resolved.book, resolved),
+        page: querySheet(resolved.book, sheet),
+      };
+    }
+  }
   if (scriptSaved) {
     const sheetText = await readScriptSheet(sheet, day);
     if (sheetText?.ok) {
