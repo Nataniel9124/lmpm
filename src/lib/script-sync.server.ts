@@ -127,7 +127,7 @@ export function cachedScriptText(): string {
   return textCache;
 }
 
-export async function readScriptSheet(sheet: SheetId): Promise<{ ok: true; text: string; version?: string } | { ok: false; error: string } | null> {
+export async function readScriptSheet(sheet: SheetId, day?: string): Promise<{ ok: true; text: string; version?: string } | { ok: false; error: string } | null> {
   const url = await getScriptUrl();
   if (!url) return null;
   if (supportsSheetExport === null) {
@@ -142,7 +142,9 @@ export async function readScriptSheet(sheet: SheetId): Promise<{ ok: true; text:
   if (!supportsSheetExport) {
     return { ok: false, error: "Apps Script aún no ofrece lectura por pestaña. Publicá la nueva versión para activar la sincronización rápida." };
   }
-  const result = await pull(`${url}?sheet=${encodeURIComponent(sheetNameForId(sheet))}`);
+  const params = new URLSearchParams({ sheet: sheetNameForId(sheet) });
+  if (sheet === "envios" && day) params.set("day", day);
+  const result = await pull(`${url}?${params.toString()}`);
   if (!result.ok) return result;
   const markers = [...result.text.matchAll(/^--- Sheet: (.*) ---$/gm)];
   const names = markers.map((marker) => marker[1]?.trim() ?? "");

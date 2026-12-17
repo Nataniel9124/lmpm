@@ -4,11 +4,37 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check } from "lucide
 import { clearOverride, saveOverride } from "@/lib/overrides.functions";
 import { moveEnvio, paintEnvio } from "@/lib/workbook.functions";
 import { MARKS, envioKey, markById, type SheetOverride } from "@/lib/marks";
-import { extractSku, mueblesFromMueble, quantityFromMueble, skuKey, transporteVista } from "@/lib/parse-workbook";
+import { dayStamp, extractSku, mueblesFromMueble, quantityFromMueble, skuKey, transporteVista } from "@/lib/parse-workbook";
 import type { Envio, SheetPayload } from "@/lib/workbook-types";
 
 const ROTULO_KEY = "pys-rotulado";
 const DESPACHO_KEY = "pys-despacho";
+
+function latestWorkWeek(days: { id: string; label: string; count: number }[]) {
+  const dated = days
+    .map((item) => ({ item, stamp: dayStamp(item.id) }))
+    .filter((entry) => entry.stamp > 0);
+  if (!dated.length) return days.slice(-6);
+  const latest = dated.reduce((max, entry) => Math.max(max, entry.stamp), 0);
+  const year = Math.floor(latest / 10000);
+  const month = Math.floor((latest % 10000) / 100) - 1;
+  const date = new Date(Date.UTC(year, month, latest % 100));
+  const weekday = date.getUTCDay();
+  const mondayOffset = weekday === 0 ? 6 : weekday - 1;
+  const monday = new Date(date);
+  monday.setUTCDate(date.getUTCDate() - mondayOffset);
+  const saturday = new Date(monday);
+  saturday.setUTCDate(monday.getUTCDate() + 5);
+  const from = Date.UTC(monday.getUTCFullYear(), monday.getUTCMonth(), monday.getUTCDate());
+  const to = Date.UTC(saturday.getUTCFullYear(), saturday.getUTCMonth(), saturday.getUTCDate());
+  return dated
+    .filter((entry) => {
+      const value = entry.stamp;
+      const current = Date.UTC(Math.floor(value / 10000), Math.floor((value % 10000) / 100) - 1, value % 100);
+      return current >= from && current <= to;
+    })
+    .map((entry) => entry.item);
+}
 
 type Pending = {
   color: string | null;
@@ -107,8 +133,7 @@ export function EnviosBoard({
   const movesLeft = useRef(0);
   const moveQueue = useRef(Promise.resolve());
 
-  const days = page.days ?? [];
-  const rail = days;
+  const rail = useMemo(() => latestWorkWeek(page.days ?? []), [page.days]);
   const chosen = selectedDay || page.day || "";
   const ready = !selectedDay || selectedDay === page.day;
   const railIndex = Math.max(0, rail.findIndex((item) => item.id === chosen));

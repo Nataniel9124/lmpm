@@ -212,7 +212,7 @@ export async function loadSheet(sheet: SheetId, day?: string): Promise<SheetResu
   const scriptSaved = Boolean(await getScriptUrl());
   let targetedSyncWarning: string | undefined;
   if (scriptSaved) {
-    const sheetText = await readScriptSheet(sheet);
+    const sheetText = await readScriptSheet(sheet, day);
     if (sheetText?.ok) {
       const book = parseExport(sheetText.text);
       book.source = "live";

@@ -16,7 +16,7 @@ function doGet(e) {
       return ContentService.createTextOutput(JSON.stringify(tail_())).setMimeType(ContentService.MimeType.JSON);
     }
     if (e && e.parameter && e.parameter.sheet) {
-      return ContentService.createTextOutput(exportSheet_(String(e.parameter.sheet))).setMimeType(ContentService.MimeType.TEXT);
+      return ContentService.createTextOutput(exportSheet_(String(e.parameter.sheet), String(e.parameter.day || ""))).setMimeType(ContentService.MimeType.TEXT);
     }
     var cached = readExportCache_();
     if (cached) return ContentService.createTextOutput(cached).setMimeType(ContentService.MimeType.TEXT);
@@ -253,12 +253,12 @@ function exportBook_() {
   return writeExportCache_(parts.join("\n"));
 }
 
-function exportSheet_(name) {
+function exportSheet_(name, day) {
   var sheet = SpreadsheetApp.getActive().getSheetByName(name);
   if (!sheet) return JSON.stringify({ ok: false, error: "No existe la pestaña solicitada: " + name });
   var parts = ["--- Fingerprint: " + fastFingerprint_() + " ---", "--- Sheet: " + sheet.getName() + " ---"];
   if (sheet.getName() === "ENVIOS INTERIOR") {
-    exportEnvios_(sheet, parts);
+    exportEnvios_(sheet, parts, day);
     // El catálogo es la única dependencia adicional de Depósito: se usa para
     // reconocer SKU, muebles repetidos y texto extra sin descargar Oficina.
     var prices = SpreadsheetApp.getActive().getSheetByName("LISTA DE PRECIOS");
@@ -315,7 +315,16 @@ function writeExportCache_(text) {
   return text;
 }
 
-function exportEnvios_(sheet, parts) {
+function exportDayKey_(value) {
+  var text = norm_(value).trim()
+    .replace(/\bMERCOLES\b/g, "MIERCOLES")
+    .replace(/\bOCTUBE\b/g, "OCTUBRE")
+    .replace(/\bNOVIEMRE\b/g, "NOVIEMBRE");
+  var match = /^(LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO|DOMINGO)\s+0?(\d{1,2})(?:\s+DE)?\s+(ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE)\b/.exec(text);
+  return match ? match[1] + " " + Number(match[2]) + " DE " + match[3] : "";
+}
+
+function exportEnvios_(sheet, parts, day) {
   var height = Math.max(sheet.getLastRow(), 1);
   var width = Math.max(5, Math.min(sheet.getLastColumn(), 8));
   var values = sheet.getRange(1, 1, height, width).getDisplayValues();
@@ -337,8 +346,13 @@ function exportEnvios_(sheet, parts) {
   } catch (error) {
     richValues = [];
   }
+  var selectedDay = exportDayKey_(day || "");
+  var currentDay = "";
   values.forEach(function (row, index) {
     if (!row.some(function (cell) { return String(cell).trim(); })) return;
+    var rowDay = exportDayKey_(row[0] + " " + row[1] + " " + row[2]);
+    if (rowDay) currentDay = rowDay;
+    if (selectedDay && currentDay !== selectedDay) return;
     var cells = row.map(csvCell_);
     var colorIndex = index + 1 - colorFrom;
     var mark = colorIndex >= 0 && fonts[colorIndex] ? paintHex_(fonts[colorIndex][1], backs[colorIndex][1]) : "";

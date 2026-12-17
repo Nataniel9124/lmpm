@@ -215,6 +215,17 @@ function writeCachedPage(page: SheetPayload) {
   }
 }
 
+function preserveEnvioDays(previous: SheetPayload | null, next: SheetPayload): SheetPayload {
+  if (next.sheet !== "envios" || previous?.sheet !== "envios" || !previous.days?.length || !next.day) return next;
+  return {
+    ...next,
+    days: previous.days.map((item) => ({
+      ...item,
+      count: item.id === next.day ? next.total : item.count,
+    })),
+  };
+}
+
 export function DepotApp({ initial }: { initial: SummaryResult }) {
   const summaryFn = useServerFn(fetchSummary);
   const sheetFn = useServerFn(fetchSheet);
@@ -263,9 +274,10 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
           data: { sheet: current, day: current === "envios" ? requestedDay : undefined },
         });
         if (gen !== requestRef.current) return;
+        const nextPage = preserveEnvioDays(pageRef.current, loaded.page);
         setMeta(loaded);
-        setPage(loaded.page);
-        writeCachedPage(loaded.page);
+        setPage(nextPage);
+        writeCachedPage(nextPage);
         setLoadingPage(false);
         finishTransition();
         return;
@@ -353,9 +365,10 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     showTransition(nav === "envios" ? "Actualizando envíos…" : "Actualizando listado…");
     void sheetFn({ data: { sheet: nav, day: nav === "envios" ? day : undefined } }).then((loaded) => {
       if (cancel || gen !== requestRef.current) return;
+      const nextPage = preserveEnvioDays(pageRef.current, loaded.page);
       setMeta(loaded);
-      setPage(loaded.page);
-      writeCachedPage(loaded.page);
+      setPage(nextPage);
+      writeCachedPage(nextPage);
       setLoadingPage(false);
       finishTransition();
     });
