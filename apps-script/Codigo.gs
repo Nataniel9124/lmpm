@@ -298,6 +298,15 @@ function exportBook_() {
 function exportSheet_(name, day) {
   var sheet = SpreadsheetApp.getActive().getSheetByName(name);
   if (!sheet) return JSON.stringify({ ok: false, error: "No existe la pestaña solicitada: " + name });
+  var cacheable = sheet.getName() === "ENVIOS INTERIOR" && Boolean(day);
+  var fingerprint = cacheable ? fastFingerprint_() : "";
+  var cacheKey = cacheable ? "day_" + Utilities.base64EncodeWebSafe(fingerprint + "|" + day).slice(0, 180) : "";
+  if (cacheable) {
+    try {
+      var cached = CacheService.getScriptCache().get(cacheKey);
+      if (cached) return cached;
+    } catch (error) {}
+  }
   var parts = ["--- Fingerprint: " + fastFingerprint_() + " ---", "--- Sheet: " + sheet.getName() + " ---"];
   if (sheet.getName() === "ENVIOS INTERIOR") {
     exportEnvios_(sheet, parts, day);
@@ -317,7 +326,11 @@ function exportSheet_(name, day) {
       parts.push(row.map(csvCell_).join(","));
     });
   }
-  return parts.join("\n");
+  var result = parts.join("\n");
+  if (cacheable && result.length < 95000) {
+    try { CacheService.getScriptCache().put(cacheKey, result, 300); } catch (error) {}
+  }
+  return result;
 }
 
 function readExportCache_() {

@@ -25,6 +25,9 @@ let supportsCompareAndSet = false;
 let lastError = "";
 let lastErrorAt = 0;
 let hydrating: Promise<void> | null = null;
+const TARGETED_CACHE_TTL = 5_000;
+const targetedCache = new Map<string, { at: number; result: { ok: true; text: string; version?: string } }>();
+const targetedReads = new Map<string, Promise<{ ok: true; text: string; version?: string } | { ok: false; error: string } | null>>();
 
 export function resetScriptCache(): void {
   readGen += 1;
@@ -39,6 +42,8 @@ export function resetScriptCache(): void {
   supportsCompareAndSet = false;
   lastError = "";
   lastErrorAt = 0;
+  targetedCache.clear();
+  targetedReads.clear();
 }
 
 export async function getScriptUrl(): Promise<string | null> {
@@ -163,6 +168,21 @@ export function cachedScriptText(): string {
 }
 
 export async function readScriptSheet(sheet: SheetId, day?: string): Promise<{ ok: true; text: string; version?: string } | { ok: false; error: string } | null> {
+  const targetedKey = `${sheet}|${day ?? ""}`;
+  const cachedTarget = targetedCache.get(targetedKey);
+  if (cachedTarget && Date.now() - cachedTarget.at < TARGETED_CACHE_TTL) return cachedTarget.result;
+  const inFlight = targetedReads.get(targetedKey);
+  if (inFlight) return inFlight;
+  const pending = readScriptSheetRemote(sheet, day, targetedKey);
+  targetedReads.set(targetedKey, pending);
+  try {
+    return await pending;
+  } finally {
+    targetedReads.delete(targetedKey);
+  }
+}
+
+async function readScriptSheetRemote(sheet: SheetId, day: string | undefined, targetedKey: string): Promise<{ ok: true; text: string; version?: string } | { ok: false; error: string } | null> {
   const url = await getScriptUrl();
   if (!url) return null;
   if (supportsSheetExport === null) {
@@ -190,7 +210,9 @@ export async function readScriptSheet(sheet: SheetId, day?: string): Promise<{ o
   }
   const nextFingerprint = result.text.match(/^--- Fingerprint: (.+) ---$/m)?.[1]?.trim();
   if (nextFingerprint && isNewerFingerprint(nextFingerprint, fingerprint)) fingerprint = nextFingerprint;
-  return { ok: true, text: result.text, version: nextFingerprint };
+  const answer = { ok: true as const, text: result.text, version: nextFingerprint };
+  targetedCache.set(targetedKey, { at: Date.now(), result: answer });
+  return answer;
 }
 
 function sheetNameForId(sheet: SheetId): string {
@@ -229,7 +251,10 @@ export async function pollScriptVersion(since?: string): Promise<{ changed: bool
     supportsSheetExport = parsed.sheetExport === 1;
     const next = String(parsed.fingerprint ?? "");
     if (!next) return { changed: false };
-    if (isNewerFingerprint(next, fingerprint)) fingerprint = next;
+    if (isNewerFingerprint(next, fingerprint)) {
+      fingerprint = next;
+      targetedCache.clear();
+    }
     return { changed: Boolean(since && next !== since && isNewerFingerprint(next, since)), version: next };
   } catch {
     return { changed: false };
