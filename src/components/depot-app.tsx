@@ -378,6 +378,11 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     }
   }, [finishTransition, sheetFn, summaryFn]);
 
+  const refreshWithNotifications = useCallback(async (fresh = false) => {
+    await syncNotificationSnapshot(fresh);
+    await refresh(fresh);
+  }, [refresh, syncNotificationSnapshot]);
+
   useEffect(() => () => {
     if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
     if (notificationToastTimerRef.current !== null) window.clearTimeout(notificationToastTimerRef.current);
@@ -659,7 +664,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                       setLimit(40);
                     }}
                     selectedDay={day}
-                    onRefresh={(fresh) => void refresh(Boolean(fresh))}
+                    onRefresh={(fresh) => void refreshWithNotifications(Boolean(fresh))}
                     onActivity={recordActivity}
                   />
                 </div>
@@ -701,7 +706,7 @@ function notificationText(item: AppNotification) {
 
 function NotificationPanel({ items, onRead }: { items: AppNotification[]; onRead: (id: string) => void }) {
   return (
-    <div className="fixed right-2 top-20 z-[60] max-h-[calc(100vh-6rem)] w-[min(22rem,calc(100vw-1rem))] overflow-y-auto rounded-2xl border border-line bg-card p-2 shadow-xl sm:right-4 sm:top-24">
+    <div className="fixed left-2 right-2 top-20 z-[60] max-h-[calc(100vh-6rem)] overflow-y-auto rounded-2xl border border-line bg-card p-2 shadow-xl sm:left-auto sm:right-4 sm:top-24 sm:w-[22rem]">
       <div className="flex items-center justify-between px-2 py-1">
         <p className="font-bold">Notificaciones</p>
         {items.length ? <span className="text-xs text-muted">Tocá para quitar</span> : null}
@@ -727,7 +732,7 @@ function NotificationPanel({ items, onRead }: { items: AppNotification[]; onRead
 function NotificationToast({ item }: { item: AppNotification }) {
   return (
     <div
-      className={`fixed bottom-4 right-4 z-50 max-w-[min(24rem,calc(100vw-2rem))] rounded-xl px-4 py-3 text-sm font-bold text-white shadow-lg ${item.kind === "cancelado" ? "bg-red-600" : "bg-deposito"}`}
+      className={`pointer-events-none fixed left-2 right-2 top-20 z-[60] mx-auto w-auto max-w-xl rounded-xl px-4 py-3 text-center text-sm font-bold text-white shadow-lg sm:left-4 sm:right-4 sm:top-24 ${item.kind === "cancelado" ? "bg-red-600" : "bg-deposito"}`}
       role="status"
       aria-live="polite"
     >
