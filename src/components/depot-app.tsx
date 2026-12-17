@@ -398,18 +398,30 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     }
     const gen = ++requestRef.current;
     let cancel = false;
-    if (pageRef.current?.sheet !== nav) {
-      const cached = readCachedPage(nav, nav === "envios" ? day : undefined);
-      if (cached) setPage(cached);
-      setLoadingPage(!cached);
+    const requestedDay = nav === "envios" ? day : undefined;
+    const cached = readCachedPage(nav, requestedDay);
+    if (cached) {
+      setPage(cached);
+      setLoadingPage(false);
+    } else if (nav === "envios" && pageRef.current?.day !== day) {
+      setPage(null);
+      setLoadingPage(true);
+    } else if (pageRef.current?.sheet !== nav) {
+      setPage(null);
+      setLoadingPage(true);
     }
     showTransition(nav === "envios" ? "Actualizando envíos…" : "Actualizando listado…");
-    void sheetFn({ data: { sheet: nav, day: nav === "envios" ? day : undefined } }).then((loaded) => {
+    void sheetFn({ data: { sheet: nav, day: requestedDay } }).then((loaded) => {
       if (cancel || gen !== requestRef.current) return;
       const nextPage = preserveEnvioDays(pageRef.current, loaded.page);
       setMeta(loaded);
       setPage(nextPage);
       writeCachedPage(nextPage);
+      setLoadingPage(false);
+      finishTransition();
+    }).catch(() => {
+      if (cancel || gen !== requestRef.current) return;
+      setMeta((value) => ({ ...value, pending: false, scriptError: "No se pudo cargar este día. Tocá el día nuevamente para reintentar." }));
       setLoadingPage(false);
       finishTransition();
     });
