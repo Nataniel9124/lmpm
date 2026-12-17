@@ -208,11 +208,11 @@ export async function loadSummary(fresh = false, wait = false): Promise<SummaryR
   return { ...metaOf(resolved.book, resolved), summary: summarize(resolved.book) };
 }
 
-export async function loadSheet(sheet: SheetId, day?: string): Promise<SheetResult> {
+export async function loadSheet(sheet: SheetId, day?: string, fresh = false): Promise<SheetResult> {
   const scriptSaved = Boolean(await getScriptUrl());
   let targetedSyncWarning: string | undefined;
   if (scriptSaved && sheet === "envios" && !day) {
-    const resolved = await resolveBook(false, true);
+    const resolved = await resolveBook(fresh, true);
     if (resolved.live && resolved.script) {
       return {
         ...metaOf(resolved.book, resolved),

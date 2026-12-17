@@ -16,10 +16,10 @@ export const fetchSummary = createServerFn({ method: "POST" })
   });
 
 export const fetchSheet = createServerFn({ method: "POST" })
-  .validator((input: { sheet: SheetId; day?: string }) => input)
+  .validator((input: { sheet: SheetId; day?: string; fresh?: boolean }) => input)
   .handler(async ({ data }): Promise<SheetResult> => {
     const { loadSheet } = await import("./workbook.server.ts");
-    return loadSheet(data.sheet, data.day);
+    return loadSheet(data.sheet, data.day, Boolean(data.fresh));
   });
 
 export const fetchPresence = createServerFn({ method: "POST" })

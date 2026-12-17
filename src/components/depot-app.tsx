@@ -2,6 +2,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
+  Bell,
   Boxes,
   CalendarClock,
   ExternalLink,
@@ -35,6 +36,13 @@ import type {
   SummaryResult,
   PresenceUser,
 } from "@/lib/workbook-types";
+import {
+  notificationDayLabel,
+  readNotifications,
+  syncNotifications as compareNotifications,
+  writeNotifications,
+  type AppNotification,
+} from "@/lib/notifications";
 
 type NavId = "tablero" | SheetId;
 type Mode = "deposito" | "oficina";
@@ -251,7 +259,12 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const [presenceInput, setPresenceInput] = useState("");
   const [presenceAction, setPresenceAction] = useState("cargando la hoja");
   const [presenceUsers, setPresenceUsers] = useState<PresenceUser[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>(() => readNotifications());
+  const [notificationToast, setNotificationToast] = useState<AppNotification | null>(null);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const presenceSession = useRef<string>("");
+  const notificationSnapshotRef = useRef<Envio[] | null>(null);
+  const notificationToastTimerRef = useRef<number | null>(null);
   const transitionTimerRef = useRef<number | null>(null);
   const navRef = useRef(nav);
   const dayRef = useRef(day);
@@ -304,6 +317,29 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     transitionTimerRef.current = window.setTimeout(() => setTransitionLabel(null), 180);
   }, []);
 
+  const syncNotificationSnapshot = useCallback(async (fresh = false) => {
+    try {
+      const loaded = await sheetFn({ data: { sheet: "envios", fresh } });
+      const nextRows = loaded.page.rows as Envio[];
+      const result = compareNotifications(notificationSnapshotRef.current, nextRows);
+      notificationSnapshotRef.current = nextRows;
+      if (result.baseline || result.notifications.length === 0) return;
+      setNotifications((current) => {
+        const existing = new Set(current.map((item) => item.id));
+        const added = result.notifications.filter((item) => !existing.has(item.id));
+        if (!added.length) return current;
+        const next = [...added, ...current].slice(0, 100);
+        writeNotifications(next);
+        return next;
+      });
+      setNotificationToast(result.notifications[0]);
+      if (notificationToastTimerRef.current !== null) window.clearTimeout(notificationToastTimerRef.current);
+      notificationToastTimerRef.current = window.setTimeout(() => setNotificationToast(null), 5200);
+    } catch {
+      // Las notificaciones son auxiliares; una falla no debe bloquear la carga de la hoja.
+    }
+  }, [sheetFn]);
+
   const refresh = useCallback(async (fresh = false) => {
     const gen = ++requestRef.current;
     const requestedDay = dayRef.current;
@@ -343,6 +379,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
 
   useEffect(() => () => {
     if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
+    if (notificationToastTimerRef.current !== null) window.clearTimeout(notificationToastTimerRef.current);
   }, []);
 
   useEffect(() => {
@@ -352,7 +389,10 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   useEffect(() => {
     let cancelled = false;
     void sheetFn({ data: { sheet: "envios" } }).then((loaded) => {
-      if (!cancelled) writeCachedPage(loaded.page);
+      if (!cancelled) {
+        writeCachedPage(loaded.page);
+        notificationSnapshotRef.current = loaded.page.rows as Envio[];
+      }
     }).catch(() => {
       // La precarga es opcional; la navegación normal sigue funcionando.
     });
@@ -380,7 +420,10 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
           syncVersionRef.current = result.version;
           setMeta((value) => ({ ...value, syncVersion: result.version }));
         }
-        if (result.changed) await refresh(false);
+        if (result.changed) {
+          await syncNotificationSnapshot(true);
+          await refresh(false);
+        }
         await new Promise((resolve) => window.setTimeout(resolve, 2800));
       }
     };
@@ -394,7 +437,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       window.clearTimeout(start);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [catchFn, refresh]);
+  }, [catchFn, refresh, syncNotificationSnapshot]);
 
   useRefetchWhenConnectorReady(meta.pending, refresh);
 
@@ -505,15 +548,33 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                 type="button"
                 onClick={() => {
                   setSyncing(true);
-                  void refresh(true).finally(() => setSyncing(false));
+                  void syncNotificationSnapshot(true).then(() => refresh(true)).finally(() => setSyncing(false));
                 }}
                 disabled={syncing}
-                className="inline-flex h-11 items-center gap-1 rounded-xl border border-line bg-card px-3 disabled:opacity-70"
+                className="inline-flex size-11 items-center justify-center rounded-xl border border-line bg-card disabled:opacity-70"
                 aria-label="Actualizar desde la hoja"
               >
                 <RefreshCw className={`size-5 ${syncing ? "animate-spin" : ""}`} />
-                <span className="hidden text-sm font-bold sm:inline">{syncing ? "Actualizando" : "Actualizar"}</span>
               </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setNotificationsOpen((value) => !value)}
+                  className="relative inline-flex size-11 items-center justify-center rounded-xl border border-line bg-card"
+                  aria-label="Notificaciones"
+                  aria-expanded={notificationsOpen}
+                >
+                  <Bell className="size-5" />
+                  {notifications.length > 0 ? <span className="absolute -right-1 -top-1 min-w-5 rounded-full bg-red-600 px-1 text-center text-xs font-bold text-white">{notifications.length > 99 ? "99+" : notifications.length}</span> : null}
+                </button>
+                {notificationsOpen ? <NotificationPanel items={notifications} onRead={(id) => {
+                  setNotifications((current) => {
+                    const next = current.filter((item) => item.id !== id);
+                    writeNotifications(next);
+                    return next;
+                  });
+                }} /> : null}
+              </div>
               <a
                 href={meta.fileUrl}
                 target="_blank"
@@ -536,6 +597,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
             {presenceName ? <p className="mt-1 truncate text-xs font-bold text-deposito">Sesión: {presenceName} · {presenceAction}</p> : null}
             {presenceUsers.length > 0 ? <p className="mt-1 truncate text-xs text-muted" aria-live="polite">{presenceUsers.map((user) => `${user.name}: ${user.action}`).join(" · ")}</p> : null}
           </header>
+          {notificationToast ? <NotificationToast item={notificationToast} /> : null}
           {meta.scriptError ? <p className="px-4 pt-3 text-sm text-alert">{meta.scriptError}</p> : null}
           {meta.loginUrl ? (
             <div className="px-4 pt-4">
@@ -622,6 +684,53 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
           </div>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function notificationText(item: AppNotification) {
+  const when = notificationDayLabel(item.day);
+  if (item.kind === "cancelado") {
+    const product = [item.sku, item.mueble].filter(Boolean).join(" — ") || "mueble sin descripción";
+    return `Cancelado: ${product}. Transporte ${item.trans || "sin transporte"} · ${when}.`;
+  }
+  const noun = item.count === 1 ? "pedido nuevo" : "pedidos nuevos";
+  return `Se cargaron ${item.count} ${noun} para ${item.trans || "sin transporte"} · ${when}.`;
+}
+
+function NotificationPanel({ items, onRead }: { items: AppNotification[]; onRead: (id: string) => void }) {
+  return (
+    <div className="absolute right-0 top-12 z-50 w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-line bg-card p-2 shadow-xl">
+      <div className="flex items-center justify-between px-2 py-1">
+        <p className="font-bold">Notificaciones</p>
+        {items.length ? <span className="text-xs text-muted">Tocá para quitar</span> : null}
+      </div>
+      {items.length ? (
+        <div className="flex max-h-80 flex-col gap-2 overflow-y-auto">
+          {items.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onRead(item.id)}
+              className={`rounded-xl px-3 py-2 text-left text-sm font-bold text-white ${item.kind === "cancelado" ? "bg-red-600" : "bg-deposito"}`}
+            >
+              {notificationText(item)}
+            </button>
+          ))}
+        </div>
+      ) : <p className="px-2 py-4 text-center text-sm text-muted">No hay notificaciones pendientes.</p>}
+    </div>
+  );
+}
+
+function NotificationToast({ item }: { item: AppNotification }) {
+  return (
+    <div
+      className={`fixed bottom-4 right-4 z-50 max-w-[min(24rem,calc(100vw-2rem))] rounded-xl px-4 py-3 text-sm font-bold text-white shadow-lg ${item.kind === "cancelado" ? "bg-red-600" : "bg-deposito"}`}
+      role="status"
+      aria-live="polite"
+    >
+      {notificationText(item)}
     </div>
   );
 }

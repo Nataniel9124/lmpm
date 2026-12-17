@@ -1,0 +1,158 @@
+import type { Envio } from "./workbook-types";
+
+export type NotificationKind = "nuevo" | "cancelado";
+
+export type AppNotification = {
+  id: string;
+  kind: NotificationKind;
+  day: string;
+  trans: string;
+  count: number;
+  sku?: string;
+  mueble?: string;
+  venta?: string;
+  createdAt: string;
+  read: boolean;
+};
+
+export type NotificationSync = {
+  baseline: boolean;
+  notifications: AppNotification[];
+};
+
+const STORAGE_KEY = "pys-notifications-v1";
+const CANCELLED_WORD = /\bCANCELAD[OA]\b/i;
+
+function clean(value: string | undefined | null) {
+  return String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleUpperCase("es-AR");
+}
+
+export function isCancelledEnvio(row: Pick<Envio, "mueble" | "marcaHoja">) {
+  return row.marcaHoja === "cancelado" || CANCELLED_WORD.test(row.mueble);
+}
+
+function skuFrom(mueble: string) {
+  return mueble.match(/\b(?:SKU\s*:\s*)?([A-Z]{2,}-\d+)\b/i)?.[1]?.toUpperCase() ?? "";
+}
+
+function furnitureName(mueble: string) {
+  return mueble
+    .replace(/^\s*SKU\s*:\s*[A-Z]{2,}-\d+\s*[-.:]?\s*/i, "")
+    .replace(/\s+\bCANCELAD[OA]\b(?:\s+POR\s+(?:EL|LA)\s+[^,;|]+)?\s*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function argentinaDay() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires" }).format(new Date());
+}
+
+export function notificationDayLabel(day: string) {
+  const date = day.match(/\b(\d{1,2})\s+DE\s+([A-Z]+)\b/i);
+  if (!date) return day || "Sin día";
+  const months: Record<string, number> = {
+    ENERO: 1, FEBRERO: 2, MARZO: 3, ABRIL: 4, MAYO: 5, JUNIO: 6,
+    JULIO: 7, AGOSTO: 8, SEPTIEMBRE: 9, OCTUBRE: 10, NOVIEMBRE: 11, DICIEMBRE: 12,
+  };
+  const year = new Date().getFullYear();
+  const candidate = `${year}-${String(months[clean(date[2])] ?? 0).padStart(2, "0")}-${String(Number(date[1])).padStart(2, "0")}`;
+  return candidate === argentinaDay() ? "Hoy" : `${date[1]}/${String(months[clean(date[2])] ?? "").padStart(2, "0")}`;
+}
+
+function rowComposite(row: Envio) {
+  return [row.day, row.cliente, row.mueble, row.trans].map(clean).join("|");
+}
+
+function identityMaps(rows: Envio[]) {
+  const sales = new Map<string, number>();
+  for (const row of rows) {
+    const sale = clean(row.venta);
+    if (sale) sales.set(sale, (sales.get(sale) ?? 0) + 1);
+  }
+  const map = new Map<Envio, string>();
+  for (const row of rows) {
+    const sale = clean(row.venta);
+    map.set(row, sale && sales.get(sale) === 1 ? `venta:${sale}` : `fila:${rowComposite(row)}`);
+  }
+  return map;
+}
+
+function eventId(kind: NotificationKind, row: Envio) {
+  return `${kind}|${row.day}|${row.trans}|${clean(row.venta)}|${clean(row.mueble)}`;
+}
+
+export function compareEnvioSnapshots(previous: Envio[], next: Envio[]): AppNotification[] {
+  const oldIds = identityMaps(previous);
+  const oldById = new Map([...oldIds].map(([row, id]) => [id, row]));
+  const nextIds = identityMaps(next);
+  const events: AppNotification[] = [];
+  const now = new Date().toISOString();
+
+  for (const row of next) {
+    const id = nextIds.get(row)!;
+    const old = oldById.get(id);
+    const wasCancelled = old ? isCancelledEnvio(old) : false;
+    const cancelled = isCancelledEnvio(row);
+    if (!old) {
+      if (cancelled) {
+        events.push({ id: eventId("cancelado", row), kind: "cancelado", day: row.day, trans: row.trans, count: 1, sku: skuFrom(row.mueble), mueble: furnitureName(row.mueble), venta: row.venta, createdAt: now, read: false });
+      } else {
+        events.push({ id: eventId("nuevo", row), kind: "nuevo", day: row.day, trans: row.trans, count: 1, createdAt: now, read: false });
+      }
+      continue;
+    }
+    if (!wasCancelled && cancelled) {
+      events.push({ id: eventId("cancelado", row), kind: "cancelado", day: row.day, trans: row.trans, count: 1, sku: skuFrom(row.mueble), mueble: furnitureName(row.mueble), venta: row.venta, createdAt: now, read: false });
+    }
+  }
+
+  return events;
+}
+
+export function groupNotifications(events: AppNotification[]) {
+  const grouped = new Map<string, AppNotification>();
+  for (const event of events) {
+    if (event.kind === "cancelado") {
+      grouped.set(event.id, event);
+      continue;
+    }
+    const key = `${event.kind}|${event.day}|${event.trans}`;
+    const current = grouped.get(key);
+    if (current) current.count += event.count;
+    else grouped.set(key, { ...event, id: key });
+  }
+  return [...grouped.values()];
+}
+
+function storageDay() {
+  return argentinaDay();
+}
+
+export function readNotifications(): AppNotification[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "null") as { day?: string; items?: AppNotification[] } | null;
+    return parsed?.day === storageDay() && Array.isArray(parsed.items) ? parsed.items : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeNotifications(items: AppNotification[]) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ day: storageDay(), items: items.slice(0, 100) }));
+  } catch {
+    // La aplicación sigue mostrando el aviso aunque el navegador bloquee localStorage.
+  }
+}
+
+export function syncNotifications(previous: Envio[] | null, next: Envio[]) : NotificationSync {
+  if (!previous) return { baseline: true, notifications: [] };
+  return { baseline: false, notifications: groupNotifications(compareEnvioSnapshots(previous, next)) };
+}
