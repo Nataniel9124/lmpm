@@ -246,7 +246,7 @@ export function EnviosBoard({
     if (onlyUntagged && row.tagged) return false;
     if (markFilter === "sin" && row.color) return false;
     if (markFilter !== "todos" && markFilter !== "sin" && row.color !== markFilter) return false;
-    return matchesLoose(query, [row.cliente, row.mueble, row.venta, row.trans, row.vuelta, row.estado, markById(row.color)?.label ?? ""]);
+    return matchesLoose(query, [row.cliente, row.mueble, row.trans]);
   }), [viewed, selectedSku, facet, ordering, onlyUntagged, markFilter, query]);
   const selectedRows = selectedSku
     ? filtered.filter((row) => skuKey(extractSku(row.mueble)) === selectedSku)
@@ -613,7 +613,7 @@ export function EnviosBoard({
             onClick={() => setTransportOpen((value) => !value)}
             className={`inline-flex min-h-11 items-center gap-2 rounded-full border px-4 py-2 text-sm font-bold transition-colors ${transportOpen ? "border-deposito bg-deposito-soft text-deposito" : "border-line bg-card"}`}
           >
-            Transportes
+            {transportLabel}
             <ChevronDown className={`size-4 transition-transform duration-200 ${transportOpen ? "rotate-180" : ""}`} />
           </button>
           <div className={`grid transition-[grid-template-rows,opacity,margin] duration-300 ease-out ${transportOpen ? "mt-2 grid-rows-[1fr] opacity-100" : "pointer-events-none m-0 grid-rows-[0fr] opacity-0"}`}>
@@ -669,10 +669,6 @@ export function EnviosBoard({
           </button>
         ) : null}
       </div>
-      {!selectedSku ? <p className="text-sm text-muted">
-        El listado sigue el orden de la hoja. Entre paréntesis, la cantidad de ventas de ese viaje.
-        {ordering ? " Ahora ves todos los viajes de este transporte, separados, para mover una venta de uno a otro." : packing ? " Ordenar abre el listado completo de este transporte." : ""}
-      </p> : null}
       </div>
 
       {!ready ? <p className="text-sm text-muted">Cargando este día…</p> : null}

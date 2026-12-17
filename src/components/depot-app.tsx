@@ -476,8 +476,8 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
             ) : page && page.sheet === nav ? (
               <div className="relative">
                 {transitionLabel ? (
-                  <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center" aria-live="polite">
-                    <div className="inline-flex items-center gap-2 rounded-full border border-deposito/30 bg-card/90 px-4 py-2 text-sm font-bold text-deposito shadow-md backdrop-blur">
+                  <div className="pointer-events-auto fixed inset-0 z-40 flex items-start justify-center bg-paper/35 pt-28 backdrop-blur-[1px]" aria-live="polite" role="status">
+                    <div className="inline-flex items-center gap-2 rounded-full border border-deposito/30 bg-card/95 px-4 py-2 text-sm font-bold text-deposito shadow-md backdrop-blur">
                       <RefreshCw className="size-4 animate-spin" aria-hidden="true" />
                       {transitionLabel}
                     </div>
@@ -492,7 +492,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                     limit={limit}
                     onQuery={setQuery}
                     onFacet={(value) => {
-                      showTransition("Actualizando transporte…");
+                      showTransition(page.sheet === "envios" ? "Actualizando transporte…" : "Actualizando filtro…");
                       setFacet(value);
                       window.setTimeout(finishTransition, 180);
                     }}
