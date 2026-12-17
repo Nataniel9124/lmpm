@@ -31,6 +31,7 @@ type ViewRow = {
   marcaHoja: string | null;
   etiquetadoHoja: boolean;
   resalte: string;
+  units: number;
   color: string | null;
   tagged: boolean;
   sheetRow: number;
@@ -184,6 +185,7 @@ export function EnviosBoard({
         marcaHoja: sheetColor,
         etiquetadoHoja: row.etiquetadoHoja,
         resalte: row.resalte,
+        units: quantityFromMueble(row.mueble),
         color: local ? local.color : sheetColor,
         tagged: local ? local.tagged : row.etiquetadoHoja,
         sheetRow: row.sheetRow,
@@ -220,15 +222,18 @@ export function EnviosBoard({
       }
     }
     return [...options.entries()]
-      .filter(([, item]) => item.units >= 2)
+      .filter(([, item]) => item.units >= 2 && item.missingUnits > 0)
       .sort((a, b) => b[1].units - a[1].units || a[1].sku.localeCompare(b[1].sku, "es"));
   }, [repeatedScope]);
 
   const repeatedCount = furnitureOptions.length;
 
   const selectedOption = furnitureOptions.find(([sku]) => sku === selectedSku)?.[1];
+  useEffect(() => {
+    if (selectedSku && !selectedOption) setSelectedSku("");
+  }, [selectedSku, selectedOption]);
 
-  const filtered = viewed.filter((row) => {
+  const filtered = useMemo(() => viewed.filter((row) => {
     if (selectedSku && skuKey(extractSku(row.mueble)) !== selectedSku) return false;
     if (facet !== "todos") {
       if (ordering) {
@@ -239,26 +244,18 @@ export function EnviosBoard({
     if (markFilter === "sin" && row.color) return false;
     if (markFilter !== "todos" && markFilter !== "sin" && row.color !== markFilter) return false;
     return matchesLoose(query, [row.cliente, row.mueble, row.venta, row.trans, row.vuelta, row.estado, markById(row.color)?.label ?? ""]);
-  });
+  }), [viewed, selectedSku, facet, ordering, onlyUntagged, markFilter, query]);
   const selectedRows = selectedSku
     ? filtered.filter((row) => skuKey(extractSku(row.mueble)) === selectedSku)
     : [];
-  const selectedUnits = selectedRows.reduce((total, row) => total + quantityFromMueble(row.mueble), 0);
-  const selectedStateCounts = MARKS.map((mark) => ({
-    ...mark,
-    units: selectedRows.reduce((total, row) => total + (row.color === mark.id ? quantityFromMueble(row.mueble) : 0), 0),
-  })).filter((mark) => mark.units > 0);
-  const selectedUnmarkedUnits = selectedRows.reduce((total, row) => total + (row.color ? 0 : quantityFromMueble(row.mueble)), 0);
-  const selectedTaggedUnits = selectedRows.reduce((total, row) => total + (row.tagged ? quantityFromMueble(row.mueble) : 0), 0);
-  const selectedUntaggedUnits = selectedUnits - selectedTaggedUnits;
-  const resultUnits = filtered.reduce((total, row) => total + quantityFromMueble(row.mueble), 0);
-  const taggedUnits = filtered.reduce((total, row) => total + (row.tagged ? quantityFromMueble(row.mueble) : 0), 0);
+  const resultUnits = filtered.reduce((total, row) => total + row.units, 0);
+  const taggedUnits = filtered.reduce((total, row) => total + (row.tagged ? row.units : 0), 0);
   const untaggedUnits = resultUnits - taggedUnits;
   const stateCounts = MARKS.map((mark) => ({
     ...mark,
-    units: filtered.reduce((total, row) => total + (row.color === mark.id ? quantityFromMueble(row.mueble) : 0), 0),
+    units: filtered.reduce((total, row) => total + (row.color === mark.id ? row.units : 0), 0),
   })).filter((mark) => mark.units > 0);
-  const unmarkedUnits = filtered.reduce((total, row) => total + (row.color ? 0 : quantityFromMueble(row.mueble)), 0);
+  const unmarkedUnits = filtered.reduce((total, row) => total + (row.color ? 0 : row.units), 0);
 
   const truck = facet === "todos" ? "" : facet.split(" · ")[0];
   const transportRows = !truck
@@ -432,6 +429,7 @@ export function EnviosBoard({
   }
 
   async function persist(row: ViewRow, color: string | null, tagged: boolean) {
+    if (isRetiro(row)) return;
     if (savingRef.current.has(row.key)) return;
     savingRef.current.add(row.key);
     setSavingKeys((current) => new Set(current).add(row.key));
@@ -489,6 +487,7 @@ export function EnviosBoard({
   }
 
   function open(row: ViewRow, element: HTMLElement) {
+    if (isRetiro(row)) return;
     anchorRef.current = element;
     setSelected(row.key);
     setPlace((value) => value + 1);
@@ -566,7 +565,7 @@ export function EnviosBoard({
         />
         <select value={markFilter} onChange={(event) => setMarkFilter(event.target.value)} className="min-h-11 rounded-xl border border-line bg-card px-3">
           <option value="todos">Todos los estados</option>
-          <option value="sin">Sin marcar</option>
+          <option value="sin">No separado</option>
           {MARKS.map((mark) => (
             <option key={mark.id} value={mark.id}>{mark.label}</option>
           ))}
@@ -582,19 +581,16 @@ export function EnviosBoard({
           }}
           className="min-h-11 max-w-full flex-1 rounded-xl border border-line bg-card px-3 font-bold"
         >
-          <option value="">Ver muebles repetidos ({repeatedCount})</option>
+          <option value="">Ver muebles repetidos para separar ({repeatedCount})</option>
           {furnitureOptions.map(([sku, item]) => {
             const mark = markById(item.mark);
             return (
               <option key={sku} value={sku} style={{ backgroundColor: mark?.sheet ?? "#ffffff", color: "#17202a" }}>
-                {item.sku} · {item.mueble} — {item.units} u · faltan {item.missingUnits} · {mark?.label ?? "Sin marcar"}
+                {item.sku} · {item.mueble} — {item.units} bultos · {mark?.label ?? "No separado"}
               </option>
             );
           })}
         </select>
-        <span className="min-h-11 inline-flex items-center rounded-xl bg-deposito-soft px-3 text-sm font-bold text-deposito">
-          {repeatedCount} repetidos · {facet === "todos" ? "Todos" : transportLabel}
-        </span>
       </div>
 
       <div className="flex flex-wrap gap-2">
@@ -618,24 +614,24 @@ export function EnviosBoard({
       </div>
 
       <div role="status" className="flex flex-wrap items-stretch gap-2 rounded-xl border border-line bg-card p-2 text-sm">
-        <div className="flex min-h-11 items-center rounded-lg bg-paper px-3"><strong className="mr-1">{filtered.length}</strong> pedidos visibles</div>
-        <div className="flex min-h-11 items-center rounded-lg bg-paper px-3"><strong className="mr-1">{resultUnits}</strong> unidades</div>
-        {stateCounts.map((state) => (
+        <div className="flex min-h-11 items-center rounded-lg bg-paper px-3"><strong className="mr-1">{filtered.length}</strong> Pedidos</div>
+        <div className="flex min-h-11 items-center rounded-lg bg-paper px-3"><strong className="mr-1">{resultUnits}</strong> Bultos</div>
+        {unmarkedUnits > 0 ? (
+          <div className="flex min-h-11 items-center gap-2 rounded-lg border border-line bg-card px-3">
+            <span className="size-3 shrink-0 rounded-sm bg-line" aria-hidden="true" />
+            <span>No separado</span>
+            <strong>{unmarkedUnits}</strong>
+          </div>
+        ) : null}
+        {untaggedUnits > 0 ? <div className="flex min-h-11 items-center rounded-lg bg-paper px-3"><strong className="mr-1">{untaggedUnits}</strong> Sin etiquetar</div> : null}
+        {taggedUnits > 0 ? <div className="flex min-h-11 items-center rounded-lg bg-deposito-soft px-3"><strong className="mr-1">{taggedUnits}</strong> Etiquetados</div> : null}
+        {[...stateCounts].sort((a, b) => (a.id === "separado" ? -1 : b.id === "separado" ? 1 : 0)).map((state) => (
           <div key={state.id} className={`flex min-h-11 items-center gap-2 rounded-lg px-3 ${state.soft}`}>
             <span className={`size-3 shrink-0 rounded-sm ${state.swatch}`} aria-hidden="true" />
             <span>{state.label}</span>
             <strong>{state.units}</strong>
           </div>
         ))}
-        {unmarkedUnits > 0 ? (
-          <div className="flex min-h-11 items-center gap-2 rounded-lg border border-line bg-card px-3">
-            <span className="size-3 shrink-0 rounded-sm bg-line" aria-hidden="true" />
-            <span>Sin marcar</span>
-            <strong>{unmarkedUnits}</strong>
-          </div>
-        ) : null}
-        {taggedUnits > 0 ? <div className="flex min-h-11 items-center rounded-lg bg-deposito-soft px-3"><strong className="mr-1">{taggedUnits}</strong> etiquetadas</div> : null}
-        {untaggedUnits > 0 ? <div className="flex min-h-11 items-center rounded-lg bg-paper px-3"><strong className="mr-1">{untaggedUnits}</strong> sin etiquetar</div> : null}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -645,32 +641,6 @@ export function EnviosBoard({
           </button>
         ) : null}
       </div>
-      {selectedSku && selectedOption ? (
-        <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-line bg-card p-3">
-          <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-            <p className="text-xs font-bold uppercase text-muted">Mueble seleccionado</p>
-              <p className="mt-1 break-words font-bold">{selectedOption.sku} · {selectedOption.mueble}</p>
-            </div>
-            <div className="shrink-0 rounded-xl bg-deposito-soft px-3 py-2 sm:text-right">
-              <p className="text-xs font-bold text-muted">Cantidad a separar</p>
-              <p className="text-2xl font-bold text-deposito">{selectedUnits} unidades</p>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {selectedStateCounts.map((state) => (
-              <span key={state.id} className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-bold ${state.soft}`}>
-                <span className={`size-2.5 rounded-sm ${state.swatch}`} aria-hidden="true" />
-                {state.label}: {state.units}
-              </span>
-            ))}
-            {selectedUnmarkedUnits > 0 ? (
-              <span className="inline-flex items-center rounded-md border border-line bg-card px-2 py-1 text-xs font-bold">Sin marcar: {selectedUnmarkedUnits}</span>
-            ) : null}
-          </div>
-          {selectedTaggedUnits > 0 || selectedUntaggedUnits > 0 ? <p className="text-xs text-muted">Etiquetadas {selectedTaggedUnits} · faltan {selectedUntaggedUnits}</p> : null}
-        </div>
-      ) : null}
       {!selectedSku ? <p className="text-sm text-muted">
         El listado sigue el orden de la hoja. Entre paréntesis, la cantidad de ventas de ese viaje.
         {ordering ? " Ahora ves todos los viajes de este transporte, separados, para mover una venta de uno a otro." : packing ? " Ordenar abre el listado completo de este transporte." : ""}
@@ -697,7 +667,7 @@ export function EnviosBoard({
                   open(row, event.currentTarget);
                 }
               }}
-              className={`relative cursor-pointer rounded-xl border border-line p-3 transition-colors ${mark?.soft ?? "bg-card"} ${selected === row.key ? "outline outline-2 outline-deposito" : "hover:brightness-95"}`}
+              className={`relative cursor-pointer rounded-xl border border-line p-3 transition-colors ${isRetiro(row) ? "bg-gray-500/40" : mark?.soft ?? "bg-card"} ${selected === row.key ? "outline outline-2 outline-deposito" : "hover:brightness-95"}`}
             >
               {ordering ? <DragGrip onPointerDown={(event) => startDrag(row, event)} /> : null}
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -711,6 +681,7 @@ export function EnviosBoard({
                       number={packNumbers.get(row.key) ?? 0}
                       done={rotulos.has(row.key)}
                       onToggle={() => toggleFlag(row.key, rotulos, setRotulos, ROTULO_KEY)}
+                      disabled={isRetiro(row)}
                     />
                   ) : null}
                   <Swatch id={row.color} />
@@ -721,7 +692,7 @@ export function EnviosBoard({
               <p className="mt-2 font-bold">{row.mueble}</p>
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
                 <span>{row.venta ? `Venta ${row.venta}` : "Sin venta"}</span>
-                <span className="font-bold text-deposito">{quantityFromMueble(row.mueble)} unidad{quantityFromMueble(row.mueble) === 1 ? "" : "es"}</span>
+                <span className="font-bold text-deposito">{row.units} bulto{row.units === 1 ? "" : "s"}</span>
               </div>
             </article>
               );
@@ -758,7 +729,7 @@ export function EnviosBoard({
                       <td colSpan={packing ? 6 : 5} className="px-3 py-2 text-sm font-bold">{band ? `${band} · ${row.trans}` : `Sin separar · ${row.trans}`}</td>
                     </tr>
                   ) : null}
-                  <tr data-envio={row.key} onClick={(event) => open(row, event.currentTarget)} className={`border-t border-line transition-colors ${held ? "bg-deposito-soft outline outline-2 outline-deposito" : "cursor-pointer"} ${lifted ? "border-dashed opacity-60" : ""} ${!held && row.color ? markById(row.color)?.soft : ""} ${selected === row.key && !held ? "outline outline-deposito" : ""}`}>
+                  <tr data-envio={row.key} onClick={(event) => open(row, event.currentTarget)} className={`border-t border-line transition-colors ${held ? "bg-deposito-soft outline outline-2 outline-deposito" : "cursor-pointer"} ${lifted ? "border-dashed opacity-60" : ""} ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : !held && row.color ? markById(row.color)?.soft : ""} ${selected === row.key && !held ? "outline outline-deposito" : ""}`}>
                     {packing ? (
                       <td className="relative px-3 py-2">
                         {ordering ? <DragGrip onPointerDown={(event) => startDrag(row, event)} /> : null}
@@ -766,6 +737,7 @@ export function EnviosBoard({
                           number={number ?? 0}
                           done={rotulos.has(row.key)}
                           onToggle={() => toggleFlag(row.key, rotulos, setRotulos, ROTULO_KEY)}
+                          disabled={isRetiro(row)}
                         />
                       </td>
                     ) : null}
@@ -797,7 +769,7 @@ export function EnviosBoard({
               {split ? <p className="rounded-xl bg-deposito-soft px-3 py-2 text-sm font-bold">{band ? `${band} · ${row.trans}` : `Sin separar · ${row.trans}`}</p> : null}
               <div className="relative">
               {ordering ? <DragGrip onPointerDown={(event) => startDrag(row, event)} /> : null}
-              <div data-envio={row.key} onClick={(event) => open(row, event.currentTarget)} className={`rounded-xl border p-3 text-left transition-colors ${held ? "border-deposito bg-deposito-soft" : "cursor-pointer border-line bg-card"} ${lifted ? "border-dashed opacity-60" : ""} ${!held ? mark?.soft ?? "" : ""}`}>
+              <div data-envio={row.key} onClick={(event) => open(row, event.currentTarget)} className={`rounded-xl border p-3 text-left transition-colors ${held ? "border-deposito bg-deposito-soft" : "cursor-pointer border-line bg-card"} ${lifted ? "border-dashed opacity-60" : ""} ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : !held ? mark?.soft ?? "" : ""}`}>
                 <span className={`mb-2 block h-2 w-16 rounded-sm ${mark?.swatch ?? "bg-line"}`} />
                 <div className="flex items-start justify-between gap-2">
                   <p className="font-bold">
@@ -807,6 +779,7 @@ export function EnviosBoard({
                           number={number}
                           done={rotulos.has(row.key)}
                           onToggle={() => toggleFlag(row.key, rotulos, setRotulos, ROTULO_KEY)}
+                          disabled={isRetiro(row)}
                         />
                       </span>
                     ) : null}
@@ -897,6 +870,15 @@ function DragGrip({ onPointerDown }: { onPointerDown: (event: ReactPointerEvent<
       className="absolute top-1/2 -left-4 z-10 h-8 w-1.5 -translate-y-1/2 touch-none cursor-grab rounded-full bg-muted active:bg-deposito"
     />
   );
+}
+
+function isRetiro(row: Pick<ViewRow, "cliente" | "mueble" | "venta" | "trans" | "estado">): boolean {
+  const text = [row.cliente, row.mueble, row.venta, row.trans, row.estado]
+    .join(" ")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLocaleLowerCase("es");
+  return /\b(?:retira|retirar|retiro)\b/.test(text) || /\bse\s+retira\b/.test(text) || /\bsolo\s+retiro\b/.test(text);
 }
 
 function matchesLoose(query: string, fields: string[]): boolean {
@@ -991,12 +973,13 @@ function TransportChip({
   );
 }
 
-function PackMark({ number, done, onToggle }: { number: number; done: boolean; onToggle: () => void }) {
+function PackMark({ number, done, onToggle, disabled = false }: { number: number; done: boolean; onToggle: () => void; disabled?: boolean }) {
   return (
     <span className="inline-flex items-center gap-1.5">
       <span className="grid h-7 min-w-7 place-items-center rounded-full bg-ink px-1.5 text-xs font-bold text-paper">{number}</span>
       <button
         type="button"
+        disabled={disabled}
         onClick={(event) => {
           event.stopPropagation();
           onToggle();
@@ -1004,7 +987,7 @@ function PackMark({ number, done, onToggle }: { number: number; done: boolean; o
         aria-label={done ? "Bulto rotulado" : "Marcar bulto rotulado"}
         aria-pressed={done}
         data-rotulo="true"
-        className={`grid size-7 place-items-center rounded-md border ${done ? "border-swatch-separado bg-swatch-separado text-ink" : "border-line bg-card text-transparent"}`}
+        className={`grid size-7 place-items-center rounded-md border disabled:cursor-not-allowed disabled:opacity-50 ${done ? "border-swatch-separado bg-swatch-separado text-ink" : "border-line bg-card text-transparent"}`}
       >
         <Check className="size-4" />
       </button>
@@ -1035,22 +1018,32 @@ function MuebleText({ text, marks }: { text: string; marks: string }) {
     })
     .filter((range) => Number.isFinite(range.from) && Number.isFinite(range.to) && range.to > range.from && range.from < value.length)
     .sort((a, b) => a.from - b.from);
-  if (!ranges.length) return <span className="whitespace-pre-wrap">{value}</span>;
-  const out: ReactNode[] = [];
-  let cursor = 0;
-  ranges.forEach((range, index) => {
-    const from = Math.max(range.from, cursor);
-    const to = Math.min(range.to, value.length);
-    if (to <= from) return;
-    if (from > cursor) out.push(value.slice(cursor, from));
-    out.push(
-      <strong key={`${from}-${index}`} className="rounded bg-swatch-bajar px-0.5 font-black">
-        {value.slice(from, to)}
-      </strong>,
-    );
-    cursor = to;
+  const multipliers = [...value.matchAll(/\b\d{1,4}\s*[xX]\b|\b[xX]\s*\d{1,4}\b/g)].map((match) => ({
+    from: match.index ?? 0,
+    to: (match.index ?? 0) + match[0].length,
+  }));
+  if (!ranges.length && !multipliers.length) return <span className="whitespace-pre-wrap">{value}</span>;
+  const points = new Set([0, value.length]);
+  [...ranges, ...multipliers].forEach((range) => {
+    points.add(Math.max(0, range.from));
+    points.add(Math.min(value.length, range.to));
   });
-  if (cursor < value.length) out.push(value.slice(cursor));
+  const sortedPoints = [...points].sort((a, b) => a - b);
+  const out: ReactNode[] = [];
+  for (let index = 0; index < sortedPoints.length - 1; index += 1) {
+    const from = sortedPoints[index];
+    const to = sortedPoints[index + 1];
+    if (to <= from) continue;
+    const multiplier = multipliers.some((range) => range.from <= from && to <= range.to);
+    const extra = ranges.some((range) => range.from <= from && to <= range.to);
+    if (multiplier) {
+      out.push(<strong key={`${from}-${index}`} className="font-black text-red-600">{value.slice(from, to)}</strong>);
+    } else if (extra) {
+      out.push(<strong key={`${from}-${index}`} className="rounded bg-purple-200 px-0.5 font-bold text-purple-900">{value.slice(from, to)}</strong>);
+    } else {
+      out.push(value.slice(from, to));
+    }
+  }
   return <span className="whitespace-pre-wrap">{out}</span>;
 }
 

@@ -1,4 +1,4 @@
-const FILLER = new Set(["SKU", "DE", "DEL", "LA", "EL", "LOS", "LAS", "Y", "CON", "A", "AL", "EN", "POR", "PARA", "UN", "UNA"]);
+const FILLER = new Set(["SKU", "DE", "DEL", "LA", "EL", "LOS", "LAS", "Y", "CON", "A", "AL", "EN", "POR", "PARA", "UN", "UNA", "SOLO", "RETIRA", "RETIRAR", "RETIRO", "SE"]);
 const TOKEN = /[0-9A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+(?:[.][0-9A-Za-z]+)*/g;
 const SKU = /\b[A-Za-z]{2,}[-_][A-Za-z0-9]+\b/g;
 
@@ -37,6 +37,7 @@ export function extraMark(text: string, catalog: NameCatalog): string {
   const extra = parts.map((part, index) => {
     const inSku = skus.some(([from, to]) => part.from >= from && part.to <= to);
     if (inSku) return false;
+    if (FILLER.has(part.norm) || isQuantity(part.norm, parts[index + 1]?.norm, parts[index + 2]?.norm) || ["ARMADO", "ARMADA", "ARMADOS"].includes(part.norm)) return false;
     const line = text.lastIndexOf("\n", part.from - 1) + 1;
     if (qtyLines.has(line) && !isKnown(part.norm, known)) return true;
     if (pieza > 0 && part.from < pieza) return true;
@@ -107,7 +108,7 @@ function isExtra(token: string, next: string | undefined, after: string | undefi
   if (/^[A-Z]{2,}-[A-Z0-9]+$/.test(token)) return false;
   const quantity = isQuantity(token, next, after);
   const armed = token === "ARMADO" || token === "ARMADA" || token === "ARMADOS";
-  if (quantity || armed) return true;
+  if (quantity || armed || token === "RETIRA" || token === "RETIRAR" || token === "RETIRO") return false;
   if (!known || isKnown(token, known)) return false;
   return true;
 }

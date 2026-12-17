@@ -17,30 +17,42 @@ export function skuKey(value: string): string {
 export function extractSku(value: string): string {
   const text = clean(value);
   const match = /\b(?:SKU\s*[:]?\s*)?([A-Za-z]{2,}[-_][A-Za-z0-9]+)\b/i.exec(text);
-  return match?.[1] ? clean(match[1]).replace(/_/g, "-") : "";
+  if (match?.[1]) return clean(match[1]).replace(/_/g, "-");
+  const special = /\b(?:C160BL|OR[-_]?3122|LIBE\s*(?:30|40)\s*(?:BL|N))\b/i.exec(text);
+  return special?.[0] ? clean(special[0]).replace(/_/g, "-").replace(/\s+/g, "") : "";
+}
+
+const BULTO_RULES: Array<{ match: RegExp; bultos: number }> = [
+  { match: /PLACARD\s+ART\.?\s*26\s+PACK/i, bultos: 2 },
+  { match: /\bC160BL\b/i, bultos: 2 },
+  { match: /BOX\s+BENETHON\s+1\s*PL\b/i, bultos: 2 },
+  { match: /BOX\s+BENETHON\s+2\s*PL\b/i, bultos: 2 },
+  { match: /BOX\s+BENETHON\s+1\s*\/\s*2\s*PL\s*100\s*X\s*200/i, bultos: 2 },
+  { match: /BOX\s+BENETHON\s+1\s*\/\s*2\s+200\s*X\s*200/i, bultos: 4 },
+  { match: /\bOR[-_]?3122\b/i, bultos: 3 },
+  { match: /\bLIBE\s*30\s*(?:BL|N)\b/i, bultos: 2 },
+  { match: /\bLIBE\s*40\s*(?:BL|N)\b/i, bultos: 2 },
+];
+
+export function bultosForMueble(value: string): number {
+  const text = clean(value);
+  return BULTO_RULES.find((rule) => rule.match.test(text))?.bultos ?? 1;
+}
+
+export function multiplierFromMueble(value: string): number {
+  const text = clean(value);
+  const match = /(?:^|\s)(\d{1,4})\s*[xX](?=\s|$|[,.;)])|(?:^|\s)[xX]\s*(\d{1,4})(?=\s|$|[,.;)])/.exec(text);
+  const quantity = Number(match?.[1] ?? match?.[2] ?? 1);
+  return Number.isFinite(quantity) && quantity > 0 ? quantity : 1;
 }
 
 export function quantityFromMueble(value: string): number {
   const text = clean(value);
   if (!text) return 0;
 
-  const leading = /^\s*(\d{1,4})\s*[xX]\b/i.exec(text);
-  if (leading) {
-    const quantity = Number(leading[1]);
-    return Number.isFinite(quantity) && quantity > 0 ? quantity : 0;
-  }
-
-  const skuMatch = /\b[A-Za-z]{2,}[-_][A-Za-z0-9]+\b/i.exec(text);
-  if (skuMatch) {
-    const remainder = text.slice((skuMatch.index ?? 0) + skuMatch[0].length);
-    const afterSku = /^\s*(?:[-|:|]\s*)?(\d{1,4})\s*[xX]\b/i.exec(remainder);
-    if (afterSku) {
-      const quantity = Number(afterSku[1]);
-      return Number.isFinite(quantity) && quantity > 0 ? quantity : 0;
-    }
-  }
-
-  return extractSku(text) ? 1 : 0;
+  const bultos = bultosForMueble(text);
+  const multiplier = multiplierFromMueble(text);
+  return (extractSku(text) || multiplier > 1 || bultos > 1 ? multiplier : 0) * bultos;
 }
 
 export function armadoFechaTimestamp(value: string, now = new Date()): number {
