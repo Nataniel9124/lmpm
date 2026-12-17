@@ -232,6 +232,8 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const [only, setOnly] = useState(true);
   const [limit, setLimit] = useState(40);
   const [syncing, setSyncing] = useState(false);
+  const [transitionLabel, setTransitionLabel] = useState<string | null>(null);
+  const transitionTimerRef = useRef<number | null>(null);
   const navRef = useRef(nav);
   const dayRef = useRef(day);
   const pageRef = useRef(page);
@@ -239,6 +241,16 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   navRef.current = nav;
   dayRef.current = day;
   pageRef.current = page;
+
+  const showTransition = useCallback((label: string) => {
+    if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
+    setTransitionLabel(label);
+  }, []);
+
+  const finishTransition = useCallback(() => {
+    if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
+    transitionTimerRef.current = window.setTimeout(() => setTransitionLabel(null), 180);
+  }, []);
 
   const refresh = useCallback(async (fresh = false) => {
     const gen = ++requestRef.current;
@@ -255,6 +267,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
         setPage(loaded.page);
         writeCachedPage(loaded.page);
         setLoadingPage(false);
+        finishTransition();
         return;
       }
       const next = await summaryFn({ data: { fresh, wait: true } });
@@ -262,6 +275,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       setMeta(next);
       setSummary(next.summary);
       writeCachedSummary(next);
+      finishTransition();
     } catch {
       if (gen !== requestRef.current) return;
       setMeta((value) => ({
@@ -270,8 +284,13 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
         scriptError: "La conexión se cortó antes de recibir la hoja. Tocá Actualizar.",
       }));
       setLoadingPage(false);
+      finishTransition();
     }
-  }, [sheetFn, summaryFn]);
+  }, [finishTransition, sheetFn, summaryFn]);
+
+  useEffect(() => () => {
+    if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
+  }, []);
 
   useEffect(() => {
     void refresh();
@@ -331,17 +350,19 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       if (cached) setPage(cached);
       setLoadingPage(!cached);
     }
+    showTransition(nav === "envios" ? "Actualizando envíos…" : "Actualizando listado…");
     void sheetFn({ data: { sheet: nav, day: nav === "envios" ? day : undefined } }).then((loaded) => {
       if (cancel || gen !== requestRef.current) return;
       setMeta(loaded);
       setPage(loaded.page);
       writeCachedPage(loaded.page);
       setLoadingPage(false);
+      finishTransition();
     });
     return () => {
       cancel = true;
     };
-  }, [day, nav, refresh, sheetFn]);
+  }, [day, finishTransition, nav, refresh, sheetFn, showTransition]);
 
   function openNav(next: NavId) {
     setNav(next);
@@ -453,24 +474,41 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
             ) : loadingPage && (!page || page.sheet !== nav) ? (
               <p className="text-sm text-muted">Cargando este listado…</p>
             ) : page && page.sheet === nav ? (
-              <SheetBody
-                page={page}
-                query={query}
-                facet={facet}
-                only={only}
-                limit={limit}
-                onQuery={setQuery}
-                onFacet={setFacet}
-                onOnly={setOnly}
-                onMore={() => setLimit((value) => value + 40)}
-                onDay={(next) => {
-                  setDay(next);
-                  setFacet("todos");
-                  setLimit(40);
-                }}
-                selectedDay={day}
-                onRefresh={(fresh) => void refresh(Boolean(fresh))}
-              />
+              <div className="relative">
+                {transitionLabel ? (
+                  <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center" aria-live="polite">
+                    <div className="inline-flex items-center gap-2 rounded-full border border-deposito/30 bg-card/90 px-4 py-2 text-sm font-bold text-deposito shadow-md backdrop-blur">
+                      <RefreshCw className="size-4 animate-spin" aria-hidden="true" />
+                      {transitionLabel}
+                    </div>
+                  </div>
+                ) : null}
+                <div className={`transition-opacity duration-200 ${transitionLabel ? "opacity-55" : "opacity-100"}`}>
+                  <SheetBody
+                    page={page}
+                    query={query}
+                    facet={facet}
+                    only={only}
+                    limit={limit}
+                    onQuery={setQuery}
+                    onFacet={(value) => {
+                      showTransition("Actualizando transporte…");
+                      setFacet(value);
+                      window.setTimeout(finishTransition, 180);
+                    }}
+                    onOnly={setOnly}
+                    onMore={() => setLimit((value) => value + 40)}
+                    onDay={(next) => {
+                      showTransition("Actualizando día…");
+                      setDay(next);
+                      setFacet("todos");
+                      setLimit(40);
+                    }}
+                    selectedDay={day}
+                    onRefresh={(fresh) => void refresh(Boolean(fresh))}
+                  />
+                </div>
+              </div>
             ) : null}
           </main>
         </div>

@@ -259,6 +259,16 @@ function exportSheet_(name) {
   var parts = ["--- Fingerprint: " + fastFingerprint_() + " ---", "--- Sheet: " + sheet.getName() + " ---"];
   if (sheet.getName() === "ENVIOS INTERIOR") {
     exportEnvios_(sheet, parts);
+    // El catálogo es la única dependencia adicional de Depósito: se usa para
+    // reconocer SKU, muebles repetidos y texto extra sin descargar Oficina.
+    var prices = SpreadsheetApp.getActive().getSheetByName("LISTA DE PRECIOS");
+    if (prices) {
+      parts.push("--- Sheet: LISTA DE PRECIOS ---");
+      prices.getDataRange().getDisplayValues().forEach(function (row) {
+        if (!row.some(function (cell) { return String(cell).trim(); })) return;
+        parts.push(row.map(csvCell_).join(","));
+      });
+    }
   } else {
     sheet.getDataRange().getDisplayValues().forEach(function (row) {
       if (!row.some(function (cell) { return String(cell).trim(); })) return;

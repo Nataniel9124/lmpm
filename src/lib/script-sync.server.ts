@@ -145,7 +145,10 @@ export async function readScriptSheet(sheet: SheetId): Promise<{ ok: true; text:
   const result = await pull(`${url}?sheet=${encodeURIComponent(sheetNameForId(sheet))}`);
   if (!result.ok) return result;
   const markers = [...result.text.matchAll(/^--- Sheet: (.*) ---$/gm)];
-  if (markers.length !== 1 || markers[0]?.[1]?.trim() !== sheetNameForId(sheet)) {
+  const names = markers.map((marker) => marker[1]?.trim() ?? "");
+  const expected = sheetNameForId(sheet);
+  const validDependency = sheet === "envios" && names.length === 2 && names.includes("LISTA DE PRECIOS");
+  if (!names.includes(expected) || (names.length !== 1 && !validDependency)) {
     return { ok: false, error: "Apps Script aún no ofrece lectura por pestaña. Publicá la nueva versión para activar la sincronización rápida." };
   }
   const nextFingerprint = result.text.match(/^--- Fingerprint: (.+) ---$/m)?.[1]?.trim();
