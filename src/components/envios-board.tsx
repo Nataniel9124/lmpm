@@ -1,10 +1,10 @@
 import { useServerFn } from "@tanstack/react-start";
 import { Fragment, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
-import { ChevronLeft, ChevronRight, ChevronUp, Check } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check } from "lucide-react";
 import { clearOverride, saveOverride } from "@/lib/overrides.functions";
 import { moveEnvio, paintEnvio } from "@/lib/workbook.functions";
 import { MARKS, envioKey, markById, type SheetOverride } from "@/lib/marks";
-import { extractSku, quantityFromMueble, skuKey, transporteVista } from "@/lib/parse-workbook";
+import { extractSku, mueblesFromMueble, quantityFromMueble, skuKey, transporteVista } from "@/lib/parse-workbook";
 import type { Envio, SheetPayload } from "@/lib/workbook-types";
 
 const ROTULO_KEY = "pys-rotulado";
@@ -32,6 +32,7 @@ type ViewRow = {
   etiquetadoHoja: boolean;
   resalte: string;
   units: number;
+  muebles: number;
   color: string | null;
   tagged: boolean;
   sheetRow: number;
@@ -81,6 +82,7 @@ export function EnviosBoard({
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const [markFilter, setMarkFilter] = useState("todos");
   const [onlyUntagged, setOnlyUntagged] = useState(false);
+  const [transportOpen, setTransportOpen] = useState(false);
   const [selectedSku, setSelectedSku] = useState("");
   const [rotulos, setRotulos] = useState<Set<string>>(new Set());
   const [despachos, setDespachos] = useState<Set<string>>(new Set());
@@ -186,6 +188,7 @@ export function EnviosBoard({
         etiquetadoHoja: row.etiquetadoHoja,
         resalte: row.resalte,
         units: quantityFromMueble(row.mueble),
+        muebles: mueblesFromMueble(row.mueble),
         color: local ? local.color : sheetColor,
         tagged: local ? local.tagged : row.etiquetadoHoja,
         sheetRow: row.sheetRow,
@@ -204,7 +207,7 @@ export function EnviosBoard({
       const originalSku = extractSku(row.mueble);
       const sku = skuKey(originalSku);
       if (!sku) continue;
-      const units = quantityFromMueble(row.mueble);
+        const units = mueblesFromMueble(row.mueble);
       const current = options.get(sku);
       if (current) {
         current.units += units;
@@ -249,13 +252,13 @@ export function EnviosBoard({
     ? filtered.filter((row) => skuKey(extractSku(row.mueble)) === selectedSku)
     : [];
   const resultUnits = filtered.reduce((total, row) => total + row.units, 0);
-  const taggedUnits = filtered.reduce((total, row) => total + (row.tagged ? row.units : 0), 0);
-  const untaggedUnits = resultUnits - taggedUnits;
+  const taggedUnits = filtered.filter((row) => row.tagged).length;
+  const untaggedUnits = filtered.length - taggedUnits;
   const stateCounts = MARKS.map((mark) => ({
     ...mark,
-    units: filtered.reduce((total, row) => total + (row.color === mark.id ? row.units : 0), 0),
+    units: filtered.filter((row) => row.color === mark.id).length,
   })).filter((mark) => mark.units > 0);
-  const unmarkedUnits = filtered.reduce((total, row) => total + (row.color ? 0 : row.units), 0);
+  const unmarkedUnits = filtered.filter((row) => !row.color).length;
 
   const truck = facet === "todos" ? "" : facet.split(" · ")[0];
   const transportRows = !truck
@@ -586,31 +589,56 @@ export function EnviosBoard({
             const mark = markById(item.mark);
             return (
               <option key={sku} value={sku} style={{ backgroundColor: mark?.sheet ?? "#ffffff", color: "#17202a" }}>
-                {item.sku} · {item.mueble} — {item.units} bultos · {mark?.label ?? "No separado"}
+                {item.sku} · {item.mueble} — {item.units} mueble{item.units === 1 ? "" : "s"} · {mark?.label ?? "No separado"}
               </option>
             );
           })}
         </select>
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex items-start gap-2">
         <TransportChip
           active={facet === "todos"}
           label="Todos"
           count={(page.total ?? 0)}
-          onClick={() => onFacet("todos")}
+          onClick={() => {
+            setTransportOpen(false);
+            onFacet("todos");
+          }}
         />
-        {(page.facets ?? []).map((item) => (
-          <TransportChip
-            key={item.id}
-            active={facet === item.id}
-            label={item.label}
-            count={item.count}
-            done={despachos.has(`${chosen}|${item.id}`)}
-            onClick={() => onFacet(item.id)}
-            onDone={() => toggleFlag(`${chosen}|${item.id}`, despachos, setDespachos, DESPACHO_KEY)}
-          />
-        ))}
+        <div className="relative min-w-0 flex-1">
+          <button
+            type="button"
+            aria-expanded={transportOpen}
+            onClick={() => setTransportOpen((value) => !value)}
+            className={`inline-flex min-h-11 items-center gap-2 rounded-full border px-4 py-2 text-sm font-bold transition-colors ${transportOpen ? "border-deposito bg-deposito-soft text-deposito" : "border-line bg-card"}`}
+          >
+            Transportes
+            <ChevronDown className={`size-4 transition-transform duration-200 ${transportOpen ? "rotate-180" : ""}`} />
+          </button>
+          <div className={`grid transition-[grid-template-rows,opacity,margin] duration-300 ease-out ${transportOpen ? "mt-2 grid-rows-[1fr] opacity-100" : "pointer-events-none m-0 grid-rows-[0fr] opacity-0"}`}>
+            <div className="min-h-0 overflow-hidden">
+              <div className="max-h-64 overflow-y-auto rounded-2xl border border-line/70 bg-card/75 p-2 shadow-sm backdrop-blur-sm">
+                <div className="flex flex-wrap gap-2">
+                  {(page.facets ?? []).map((item) => (
+                    <TransportChip
+                      key={item.id}
+                      active={facet === item.id}
+                      label={item.label}
+                      count={item.count}
+                      done={despachos.has(`${chosen}|${item.id}`)}
+                      onClick={() => {
+                        setTransportOpen(false);
+                        onFacet(item.id);
+                      }}
+                      onDone={() => toggleFlag(`${chosen}|${item.id}`, despachos, setDespachos, DESPACHO_KEY)}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div role="status" className="flex flex-wrap items-stretch gap-2 rounded-xl border border-line bg-card p-2 text-sm">
@@ -1022,9 +1050,14 @@ function MuebleText({ text, marks }: { text: string; marks: string }) {
     from: match.index ?? 0,
     to: (match.index ?? 0) + match[0].length,
   }));
-  if (!ranges.length && !multipliers.length) return <span className="whitespace-pre-wrap">{value}</span>;
+  const dimensions = [...value.matchAll(/\b\d{2,4}\s*[xX]\s*\d{2,4}\b/g)].map((match) => ({
+    from: match.index ?? 0,
+    to: (match.index ?? 0) + match[0].length,
+  }));
+  const validMultipliers = multipliers.filter((range) => !dimensions.some((dimension) => range.from >= dimension.from && range.to <= dimension.to));
+  if (!ranges.length && !validMultipliers.length) return <span className="whitespace-pre-wrap">{value}</span>;
   const points = new Set([0, value.length]);
-  [...ranges, ...multipliers].forEach((range) => {
+  [...ranges, ...validMultipliers].forEach((range) => {
     points.add(Math.max(0, range.from));
     points.add(Math.min(value.length, range.to));
   });
@@ -1034,7 +1067,7 @@ function MuebleText({ text, marks }: { text: string; marks: string }) {
     const from = sortedPoints[index];
     const to = sortedPoints[index + 1];
     if (to <= from) continue;
-    const multiplier = multipliers.some((range) => range.from <= from && to <= range.to);
+    const multiplier = validMultipliers.some((range) => range.from <= from && to <= range.to);
     const extra = ranges.some((range) => range.from <= from && to <= range.to);
     if (multiplier) {
       out.push(<strong key={`${from}-${index}`} className="font-black text-red-600">{value.slice(from, to)}</strong>);

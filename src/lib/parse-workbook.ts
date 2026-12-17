@@ -41,18 +41,33 @@ export function bultosForMueble(value: string): number {
 
 export function multiplierFromMueble(value: string): number {
   const text = clean(value);
-  const match = /(?:^|\s)(\d{1,4})\s*[xX](?=\s|$|[,.;)])|(?:^|\s)[xX]\s*(\d{1,4})(?=\s|$|[,.;)])/.exec(text);
+  const dimensions = [...text.matchAll(/\b\d{2,4}\s*[xX]\s*\d{2,4}\b/g)].map((match) => ({
+    from: match.index ?? 0,
+    to: (match.index ?? 0) + match[0].length,
+  }));
+  const candidates = [...text.matchAll(/(?:^|\s)(\d{1,4})\s*[xX](?=\s|$|[,.;)])|(?:^|\s)[xX]\s*(\d{1,4})(?=\s|$|[,.;)])/g)];
+  const match = candidates.find((candidate) => {
+    const from = (candidate.index ?? 0) + candidate[0].indexOf(candidate[1] ?? candidate[2] ?? "");
+    const to = from + candidate[0].length;
+    return !dimensions.some((dimension) => from < dimension.to && to > dimension.from);
+  });
   const quantity = Number(match?.[1] ?? match?.[2] ?? 1);
   return Number.isFinite(quantity) && quantity > 0 ? quantity : 1;
+}
+
+export function mueblesFromMueble(value: string): number {
+  const text = clean(value);
+  if (!text) return 0;
+  const bultos = bultosForMueble(text);
+  const multiplier = multiplierFromMueble(text);
+  return extractSku(text) || multiplier > 1 || bultos > 1 ? multiplier : 0;
 }
 
 export function quantityFromMueble(value: string): number {
   const text = clean(value);
   if (!text) return 0;
 
-  const bultos = bultosForMueble(text);
-  const multiplier = multiplierFromMueble(text);
-  return (extractSku(text) || multiplier > 1 || bultos > 1 ? multiplier : 0) * bultos;
+  return mueblesFromMueble(text) * bultosForMueble(text);
 }
 
 export function armadoFechaTimestamp(value: string, now = new Date()): number {

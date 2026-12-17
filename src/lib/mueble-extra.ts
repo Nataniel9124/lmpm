@@ -37,6 +37,8 @@ export function extraMark(text: string, catalog: NameCatalog): string {
   const extra = parts.map((part, index) => {
     const inSku = skus.some(([from, to]) => part.from >= from && part.to <= to);
     if (inSku) return false;
+    if (/^\d{2,4}$/.test(part.norm) && parts[index + 1]?.norm === "X" && /^\d{2,4}$/.test(parts[index + 2]?.norm ?? "")) return false;
+    if (part.norm === "X" && /^\d{2,4}$/.test(parts[index - 1]?.norm ?? "") && /^\d{2,4}$/.test(parts[index + 1]?.norm ?? "")) return false;
     if (FILLER.has(part.norm) || isQuantity(part.norm, parts[index + 1]?.norm, parts[index + 2]?.norm) || ["ARMADO", "ARMADA", "ARMADOS"].includes(part.norm)) return false;
     const line = text.lastIndexOf("\n", part.from - 1) + 1;
     if (qtyLines.has(line) && !isKnown(part.norm, known)) return true;
