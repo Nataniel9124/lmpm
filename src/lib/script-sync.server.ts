@@ -6,7 +6,7 @@ import type { PresenceUser, SheetId } from "./workbook-types.ts";
 
 const KEY = "apps_script_url";
 const CACHE_KEY = "apps_script_export";
-const DEFAULT_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbx-BSk2wV0WIG_8EGfWc-8Bo7ykPCwCXIGXnD9H--MRZH1PTH1fnsA4KKCSosE76OFomA/exec";
+const DEFAULT_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxrQ_z3P1n9_HXSwRVVtUovLC705ieSZRSevmJnF1MG21hSYLwlfhi3sgV-LEF-WPfMug/exec";
 const FILE = "/tmp/precios-apps-script-url.txt";
 const CACHE_FILE = "/tmp/precios-live-export.txt";
 
