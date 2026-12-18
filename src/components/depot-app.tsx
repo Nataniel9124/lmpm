@@ -49,15 +49,8 @@ type Mode = "deposito" | "oficina";
 
 const NAV: { id: SheetId; name: string; group: Mode; hidden?: boolean }[] = [
   { id: "envios", name: "ENVIOS INTERIOR", group: "deposito" },
-  { id: "stock", name: "RECUENTO DE STOCK", group: "deposito" },
   { id: "armados", name: "MUEBLES ARMADOS", group: "deposito" },
-  { id: "flex", name: "ENVIOS FLEX", group: "deposito" },
-  { id: "devoluciones", name: "DEVOLUCIONES SINIESTROS", group: "deposito" },
   { id: "precios", name: "LISTA DE PRECIOS", group: "oficina" },
-  { id: "reclamar", name: "RECLAMAR", group: "oficina" },
-  { id: "historico", name: "HISTORICO-DEV-SIN", group: "oficina", hidden: true },
-  { id: "reserva", name: "RESERVA DE STOCK", group: "oficina", hidden: true },
-  { id: "claveles", name: "CLAVELES", group: "oficina", hidden: true },
 ];
 
 const ICONS: Record<SheetId, typeof Truck> = {
@@ -427,8 +420,13 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
           setMeta((value) => ({ ...value, syncVersion: result.version }));
         }
         if (result.changed) {
+          const currentDay = dayRef.current;
+          const affectsVisiblePage = result.events?.some((event) =>
+            navRef.current !== "envios" || !event.day || event.day === currentDay,
+          ) ?? false;
+          if (affectsVisiblePage) await refresh(false);
           await syncNotificationSnapshot(true);
-          await refresh(false);
+          if (!affectsVisiblePage) await refresh(false);
         }
         await new Promise((resolve) => window.setTimeout(resolve, 2800));
       }
@@ -840,15 +838,10 @@ function Tablero({
     mode === "deposito"
       ? [
           { id: "envios" as const, label: "Envíos de hoy", value: summary.counts.enviosUltimoDia, hint: titleDay(summary.ultimoDia) },
-          { id: "stock" as const, label: "Stock con diferencia", value: summary.counts.diferencias, hint: `${summary.counts.stock} productos contados` },
-          { id: "devoluciones" as const, label: "Devoluciones abiertas", value: summary.counts.abiertas, hint: "Sin reintegrar" },
           { id: "armados" as const, label: "Armados sin entregar", value: summary.counts.armadosPendientes, hint: `${summary.counts.armados} en la hoja` },
         ]
       : [
           { id: "precios" as const, label: "Precios cargados", value: summary.counts.precios, hint: "Lista local" },
-          { id: "reclamar" as const, label: "Para reclamar", value: summary.counts.reclamar, hint: "Hoja RECLAMAR" },
-          { id: "historico" as const, label: "Histórico", value: summary.counts.historico, hint: "Casos cerrados" },
-          { id: "reserva" as const, label: "Reservas", value: summary.counts.reserva, hint: "Filas con producto" },
         ];
   return (
     <div className="flex flex-col gap-4">

@@ -15,6 +15,9 @@ function doGet(e) {
     if (e && e.parameter && e.parameter.tail === "1") {
       return ContentService.createTextOutput(JSON.stringify(tail_())).setMimeType(ContentService.MimeType.JSON);
     }
+    if (e && e.parameter && e.parameter.events === "1") {
+      return ContentService.createTextOutput(JSON.stringify(changeFeed_(String(e.parameter.since || "")))).setMimeType(ContentService.MimeType.JSON);
+    }
     if (e && e.parameter && e.parameter.presence === "1") {
       return ContentService.createTextOutput(JSON.stringify(readPresence_())).setMimeType(ContentService.MimeType.JSON);
     }
@@ -170,31 +173,55 @@ function instalar() {
 
 function marcarCambio(e) {
   var props = PropertiesService.getScriptProperties();
-  props.setProperty("version", String(new Date().getTime()));
+  var revision = String(new Date().getTime());
+  props.setProperty("version", revision);
   invalidarCache_();
   if (!e || !e.range) return;
   var range = e.range;
   var sheet = range.getSheet();
-  if (sheet.getName() !== "ENVIOS INTERIOR") {
-    props.setProperty("events", "[]");
-    return;
-  }
+  if (sheet.getName() !== "ENVIOS INTERIOR") return;
   var height = Math.min(range.getNumRows(), 8);
   var start = range.getRow();
   var values = sheet.getRange(start, 1, height, 5).getDisplayValues();
   var fonts = sheet.getRange(start, 1, height, 2).getFontColors();
   var backs = sheet.getRange(start, 1, height, 2).getBackgrounds();
+  var days = dayLabelsUntil_(sheet, start + height - 1);
   var events = readEvents_();
   for (var i = 0; i < values.length; i++) {
     events.push({
+      id: revision + "-" + (start + i),
+      revision: revision,
       row: start + i,
+      day: days[start + i] || "",
+      trans: values[i][2] || "",
       values: values[i],
       mark: paintHex_(fonts[i][1], backs[i][1]),
       name: paintHex_(fonts[i][0], backs[i][0]),
     });
   }
-  while (events.length > 20) events.shift();
+  while (events.length > 100) events.shift();
   props.setProperty("events", JSON.stringify(events));
+}
+
+function dayLabelsUntil_(sheet, endRow) {
+  var values = sheet.getRange(1, 1, Math.max(1, endRow), Math.min(3, sheet.getLastColumn())).getDisplayValues();
+  var labels = {};
+  var current = "";
+  values.forEach(function (row, index) {
+    var found = exportDayKey_(row.join(" "));
+    if (found) current = found;
+    if (current) labels[index + 1] = current;
+  });
+  return labels;
+}
+
+function changeFeed_(since) {
+  var current = String(PropertiesService.getScriptProperties().getProperty("version") || "");
+  var sinceRevision = String(since || "").split("|")[0];
+  var events = readEvents_().filter(function (event) {
+    return !sinceRevision || String(event.revision || "") > sinceRevision;
+  });
+  return { ok: true, fingerprint: fastFingerprint_(), version: current, events: events, complete: Boolean(!since || events.length > 0) };
 }
 
 function readEvents_() {
@@ -278,20 +305,20 @@ function fingerprint_() {
 
 function exportBook_() {
   var parts = ["--- Fingerprint: " + fastFingerprint_() + " ---"];
-  SpreadsheetApp.getActive()
-    .getSheets()
-    .forEach(function (sheet) {
-      parts.push("--- Sheet: " + sheet.getName() + " ---");
-      if (sheet.getName() === "ENVIOS INTERIOR") {
-        exportEnvios_(sheet, parts);
-        return;
-      }
-      var rows = sheet.getDataRange().getDisplayValues();
-      rows.forEach(function (row) {
-        if (!row.some(function (cell) { return String(cell).trim(); })) return;
-        parts.push(row.map(csvCell_).join(","));
-      });
+  ["ENVIOS INTERIOR", "LISTA DE PRECIOS", "MUEBLES ARMADOS"].forEach(function (name) {
+    var sheet = SpreadsheetApp.getActive().getSheetByName(name);
+    if (!sheet) return;
+    parts.push("--- Sheet: " + name + " ---");
+    if (name === "ENVIOS INTERIOR") {
+      exportEnvios_(sheet, parts);
+      return;
+    }
+    var rows = sheet.getDataRange().getDisplayValues();
+    rows.forEach(function (row) {
+      if (!row.some(function (cell) { return String(cell).trim(); })) return;
+      parts.push(row.map(csvCell_).join(","));
     });
+  });
   return writeExportCache_(parts.join("\n"));
 }
 
@@ -382,44 +409,85 @@ function exportDayKey_(value) {
 }
 
 function exportEnvios_(sheet, parts, day) {
-  var height = Math.max(sheet.getLastRow(), 1);
+  var fullHeight = Math.max(sheet.getLastRow(), 1);
   var width = Math.max(5, Math.min(sheet.getLastColumn(), 8));
-  var values = sheet.getRange(1, 1, height, width).getDisplayValues();
-  var colorFrom = Math.max(1, height - 699);
-  var colorRows = height - colorFrom + 1;
+  var selectedDay = exportDayKey_(day || "");
+  var readStart = 1;
+  var readHeight = fullHeight;
+  if (selectedDay) {
+    var range = dayRange_(sheet, selectedDay, fullHeight);
+    if (range) {
+      readStart = range.start;
+      readHeight = range.end - range.start + 1;
+    }
+  }
+  var values = sheet.getRange(readStart, 1, readHeight, width).getDisplayValues();
+  var readEnd = readStart + readHeight - 1;
+  var colorFrom = Math.max(readStart, fullHeight - 699);
+  var colorEnd = Math.min(readEnd, fullHeight);
+  var colorRows = colorEnd >= colorFrom ? colorEnd - colorFrom + 1 : 0;
   var fonts = [];
   var backs = [];
-  try {
-    fonts = sheet.getRange(colorFrom, 1, colorRows, 2).getFontColors();
-    backs = sheet.getRange(colorFrom, 1, colorRows, 2).getBackgrounds();
-  } catch (error) {
-    fonts = [];
-    backs = [];
+  if (colorRows > 0) {
+    try {
+      fonts = sheet.getRange(colorFrom, 1, colorRows, 2).getFontColors();
+      backs = sheet.getRange(colorFrom, 1, colorRows, 2).getBackgrounds();
+    } catch (error) {
+      fonts = [];
+      backs = [];
+    }
   }
-  var richStart = Math.max(colorFrom, height - 159);
+  var richStart = Math.max(readStart, fullHeight - 159);
+  var richEnd = Math.min(readEnd, fullHeight);
   var richValues = [];
-  try {
-    richValues = sheet.getRange(richStart, 2, height - richStart + 1, 1).getRichTextValues();
-  } catch (error) {
-    richValues = [];
+  if (richEnd >= richStart) {
+    try {
+      richValues = sheet.getRange(richStart, 2, richEnd - richStart + 1, 1).getRichTextValues();
+    } catch (error) {
+      richValues = [];
+    }
   }
-  var selectedDay = exportDayKey_(day || "");
-  var currentDay = "";
   values.forEach(function (row, index) {
     if (!row.some(function (cell) { return String(cell).trim(); })) return;
-    var rowDay = exportDayKey_(row[0] + " " + row[1] + " " + row[2]);
-    if (rowDay) currentDay = rowDay;
-    if (selectedDay && currentDay !== selectedDay) return;
     var cells = row.map(csvCell_);
-    var colorIndex = index + 1 - colorFrom;
+    var sheetRow = readStart + index;
+    var colorIndex = sheetRow - colorFrom;
     var mark = colorIndex >= 0 && fonts[colorIndex] ? paintHex_(fonts[colorIndex][1], backs[colorIndex][1]) : "";
     var name = colorIndex >= 0 && fonts[colorIndex] ? paintHex_(fonts[colorIndex][0], backs[colorIndex][0]) : "";
-    var richIndex = index + 1 - richStart;
+    var richIndex = sheetRow - richStart;
     var hint = richIndex >= 0 && richValues[richIndex] ? highlightSpans_(richValues[richIndex][0]) : "";
     if (mark || name || hint) cells.push(csvCell_("@@COLOR:m=" + (mark || "") + ";n=" + (name || "") + (hint ? ";h=" + hint : "")));
-    cells.push(csvCell_("@@ROW:" + (index + 1)));
+    cells.push(csvCell_("@@ROW:" + sheetRow));
     parts.push(cells.join(","));
   });
+}
+
+function dayRange_(sheet, selectedDay, height) {
+  var fingerprint = fastFingerprint_();
+  var key = "day_ranges_" + Utilities.base64EncodeWebSafe(fingerprint).slice(0, 100);
+  var cached = null;
+  try {
+    cached = CacheService.getScriptCache().get(key);
+    if (cached) {
+      var parsed = JSON.parse(cached);
+      if (parsed && parsed[selectedDay]) return parsed[selectedDay];
+    }
+  } catch (error) {}
+
+  var markers = sheet.getRange(1, 1, height, Math.min(3, sheet.getLastColumn())).getDisplayValues();
+  var ranges = {};
+  var current = "";
+  var start = 0;
+  for (var i = 0; i < markers.length; i++) {
+    var rowDay = exportDayKey_(markers[i].join(" "));
+    if (!rowDay) continue;
+    if (current && start) ranges[current] = { start: start, end: i };
+    current = rowDay;
+    start = i + 1;
+  }
+  if (current && start) ranges[current] = { start: start, end: height };
+  try { CacheService.getScriptCache().put(key, JSON.stringify(ranges), 300); } catch (error) {}
+  return ranges[selectedDay] || null;
 }
 
 function highlightSpans_(rich) {
@@ -544,18 +612,21 @@ function pintarEnvio_(data) {
   }
   if (found < 0) return { ok: false, conflict: true, error: "El envío cambió o fue eliminado. Actualizá la vista antes de editar." };
 
-  if (data.expectedColor !== undefined || data.expectedTagged !== undefined) {
-    var currentPaint = envioPaintState_(sheet, found);
-    if (currentPaint.color !== (data.expectedColor || null) || currentPaint.tagged !== (data.expectedTagged === true)) {
-      return { ok: false, conflict: true, error: "Otro usuario cambió el estado de este envío. Se conservó su cambio; actualizá y revisá la fila." };
-    }
-  }
-
+  var previousPaint = envioPaintState_(sheet, found);
   sheet.getRange(found, 2).setFontColor(data.muebleColor || null);
   sheet.getRange(found, 1).setFontColor(data.nombreColor || null);
+  SpreadsheetApp.flush();
+  var nextPaint = envioPaintState_(sheet, found);
   marcarCambio();
+  registrarEventoFila_(sheet, found, previousPaint, nextPaint);
   invalidarCache_();
-  return { ok: true, row: found };
+  return {
+    ok: true,
+    row: found,
+    overwritten: Boolean(data.expectedColor !== undefined && previousPaint.color !== (data.expectedColor || null)),
+    color: nextPaint.color || null,
+    tagged: nextPaint.tagged === true,
+  };
   } finally {
     try { lock.releaseLock(); } catch (error) {}
   }
@@ -567,6 +638,31 @@ function envioIdentityMatches_(row, data, cliente, mueble, trans, venta) {
   var sameTrans = norm_(row[2] || "SIN TRANSPORTE") === (trans || "SIN TRANSPORTE");
   var sameVenta = venta ? compact_(row[4]) === venta : true;
   return sameClient && sameMueble && sameTrans && sameVenta;
+}
+
+function registrarEventoFila_(sheet, row, previousPaint, nextPaint) {
+  var props = PropertiesService.getScriptProperties();
+  var revision = String(props.getProperty("version") || new Date().getTime());
+  var values = sheet.getRange(row, 1, 1, 5).getDisplayValues()[0];
+  var fonts = sheet.getRange(row, 1, 1, 2).getFontColors()[0];
+  var backs = sheet.getRange(row, 1, 1, 2).getBackgrounds()[0];
+  var days = dayLabelsUntil_(sheet, row);
+  var events = readEvents_();
+  events.push({
+    id: revision + "-paint-" + row,
+    revision: revision,
+    row: row,
+    day: days[row] || "",
+    trans: values[2] || "",
+    values: values,
+    mark: paintHex_(fonts[1], backs[1]),
+    name: paintHex_(fonts[0], backs[0]),
+    beforeColor: previousPaint && previousPaint.color ? previousPaint.color : null,
+    afterColor: nextPaint && nextPaint.color ? nextPaint.color : null,
+    kind: nextPaint && nextPaint.color === "cancelado" && (!previousPaint || previousPaint.color !== "cancelado") ? "cancelado" : "estado",
+  });
+  while (events.length > 100) events.shift();
+  props.setProperty("events", JSON.stringify(events));
 }
 
 function markIdFromHex_(hex) {

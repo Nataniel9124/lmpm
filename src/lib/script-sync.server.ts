@@ -239,23 +239,50 @@ function isNewerFingerprint(next: string, current: string): boolean {
   return true;
 }
 
-export async function pollScriptVersion(since?: string): Promise<{ changed: boolean; version?: string }> {
+export type IncrementalEvent = FastRow & {
+  id?: string;
+  revision?: string;
+  day?: string;
+  trans?: string;
+  kind?: string;
+  beforeColor?: string | null;
+  afterColor?: string | null;
+};
+
+export async function pollScriptVersion(since?: string): Promise<{ changed: boolean; version?: string; events?: IncrementalEvent[] }> {
   const url = await getScriptUrl();
   if (!url || checking || reading || Date.now() - lastPollAt < 1_800) return { changed: false };
   checking = true;
   lastPollAt = Date.now();
   try {
-    const ping = await pull(`${url}?ping=1`);
-    if (!ping.ok) return { changed: false };
-    const parsed = JSON.parse(ping.text) as { fingerprint?: unknown; sheetExport?: number };
-    supportsSheetExport = parsed.sheetExport === 1;
+    const feed = await pull(`${url}?events=1${since ? `&since=${encodeURIComponent(since)}` : ""}`);
+    if (!feed.ok) return { changed: false };
+    const parsed = JSON.parse(feed.text) as { fingerprint?: unknown; version?: unknown; sheetExport?: number; events?: IncrementalEvent[] };
+    if (!parsed.fingerprint) {
+      const ping = await pull(`${url}?ping=1`);
+      if (!ping.ok) return { changed: false };
+      const legacy = JSON.parse(ping.text) as { fingerprint?: unknown; sheetExport?: number };
+      supportsSheetExport = legacy.sheetExport === 1;
+      const legacyVersion = String(legacy.fingerprint ?? "");
+      if (!legacyVersion) return { changed: false };
+      if (isNewerFingerprint(legacyVersion, fingerprint)) {
+        fingerprint = legacyVersion;
+        targetedCache.clear();
+      }
+      return { changed: Boolean(since && legacyVersion !== since && isNewerFingerprint(legacyVersion, since)), version: legacyVersion, events: [] };
+    }
+    supportsSheetExport = true;
     const next = String(parsed.fingerprint ?? "");
     if (!next) return { changed: false };
     if (isNewerFingerprint(next, fingerprint)) {
       fingerprint = next;
       targetedCache.clear();
     }
-    return { changed: Boolean(since && next !== since && isNewerFingerprint(next, since)), version: next };
+    return {
+      changed: Boolean(since && next !== since && isNewerFingerprint(next, since)),
+      version: next,
+      events: Array.isArray(parsed.events) ? parsed.events : [],
+    };
   } catch {
     return { changed: false };
   } finally {

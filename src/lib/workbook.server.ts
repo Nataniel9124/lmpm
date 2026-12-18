@@ -1,7 +1,7 @@
 import { parseExport } from "./parse-workbook.ts";
 import { onNetlify } from "./env.server.ts";
 import { querySheet, summarize } from "./query-workbook.ts";
-import { readScriptSheet, readScriptText, resetScriptCache, getScriptUrl, pollScriptVersion } from "./script-sync.server.ts";
+import { readScriptSheet, readScriptText, resetScriptCache, getScriptUrl, pollScriptVersion, type IncrementalEvent } from "./script-sync.server.ts";
 import type { Envio, SheetId, SheetResult, SummaryResult, Workbook } from "./workbook-types.ts";
 
 const FILE_ID = "1TPVXZE6Q7GqOoXARpoX5h8OhkHND1R1WeFsKp2f9i70";
@@ -169,7 +169,7 @@ async function resolveBook(fresh = false, wait = false): Promise<{
   };
 }
 
-export async function catchUp(since?: string): Promise<{ changed: boolean; version?: string }> {
+export async function catchUp(since?: string): Promise<{ changed: boolean; version?: string; events?: IncrementalEvent[] }> {
   return pollScriptVersion(since);
 }
 
