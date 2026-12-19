@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { redirectToLoginIfRequired, useRefetchWhenConnectorReady } from "@/lib/app-data";
-import { catchUpSheet, fetchEnvioSnapshot, fetchPresence, fetchSheet, fetchSummary, sendPresence, updateArmado } from "@/lib/workbook.functions";
+import { catchUpSheet, fetchPresence, fetchSheet, fetchSummary, sendPresence, updateArmado } from "@/lib/workbook.functions";
 import { EnviosBoard } from "@/components/envios-board";
 import { armadoFechaTimestamp, isOpenCaso, laneOf, stockHasDiff } from "@/lib/parse-workbook";
 import type {
@@ -36,13 +36,7 @@ import type {
   SummaryResult,
   PresenceUser,
 } from "@/lib/workbook-types";
-import {
-  notificationDayLabel,
-  readNotifications,
-  syncNotifications as compareNotifications,
-  writeNotifications,
-  type AppNotification,
-} from "@/lib/notifications";
+import { notificationDayLabel, readNotifications, writeNotifications, type AppNotification } from "@/lib/notifications";
 
 type NavId = "tablero" | SheetId;
 type Mode = "deposito" | "oficina";
@@ -217,21 +211,9 @@ function writeCachedPage(page: SheetPayload) {
   }
 }
 
-function preserveEnvioDays(previous: SheetPayload | null, next: SheetPayload): SheetPayload {
-  if (next.sheet !== "envios" || previous?.sheet !== "envios" || !previous.days?.length || !next.day) return next;
-  return {
-    ...next,
-    days: previous.days.map((item) => ({
-      ...item,
-      count: item.id === next.day ? next.total : item.count,
-    })),
-  };
-}
-
 export function DepotApp({ initial }: { initial: SummaryResult }) {
   const summaryFn = useServerFn(fetchSummary);
   const sheetFn = useServerFn(fetchSheet);
-  const snapshotFn = useServerFn(fetchEnvioSnapshot);
   const catchFn = useServerFn(catchUpSheet);
   const presenceFn = useServerFn(fetchPresence);
   const sendPresenceFn = useServerFn(sendPresence);
@@ -257,7 +239,6 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const [notificationToast, setNotificationToast] = useState<AppNotification | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const presenceSession = useRef<string>("");
-  const notificationSnapshotRef = useRef<Envio[] | null>(null);
   const notificationToastTimerRef = useRef<number | null>(null);
   const transitionTimerRef = useRef<number | null>(null);
   const navRef = useRef(nav);
@@ -311,29 +292,6 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     transitionTimerRef.current = window.setTimeout(() => setTransitionLabel(null), 180);
   }, []);
 
-  const syncNotificationSnapshot = useCallback(async (fresh = false) => {
-    try {
-      const loaded = await snapshotFn({ data: { fresh } });
-      const nextRows = loaded.rows;
-      const result = compareNotifications(notificationSnapshotRef.current, nextRows);
-      notificationSnapshotRef.current = nextRows;
-      if (result.baseline || result.notifications.length === 0) return;
-      setNotifications((current) => {
-        const existing = new Set(current.map((item) => item.id));
-        const added = result.notifications.filter((item) => !existing.has(item.id));
-        if (!added.length) return current;
-        const next = [...added, ...current].slice(0, 100);
-        writeNotifications(next);
-        return next;
-      });
-      setNotificationToast(result.notifications[0]);
-      if (notificationToastTimerRef.current !== null) window.clearTimeout(notificationToastTimerRef.current);
-      notificationToastTimerRef.current = window.setTimeout(() => setNotificationToast(null), 5200);
-    } catch {
-      // Las notificaciones son auxiliares; una falla no debe bloquear la carga de la hoja.
-    }
-  }, [snapshotFn]);
-
   const refresh = useCallback(async (fresh = false) => {
     const gen = ++requestRef.current;
     const requestedDay = dayRef.current;
@@ -345,7 +303,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
           data: { sheet: current, day: current === "envios" ? requestedDay : undefined },
         });
         if (gen !== requestRef.current) return;
-        const nextPage = preserveEnvioDays(pageRef.current, loaded.page);
+        const nextPage = loaded.page;
         setMeta(loaded);
         setPage(nextPage);
         writeCachedPage(nextPage);
@@ -371,11 +329,6 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     }
   }, [finishTransition, sheetFn, summaryFn]);
 
-  const refreshWithNotifications = useCallback(async (fresh = false) => {
-    await syncNotificationSnapshot(fresh);
-    await refresh(fresh);
-  }, [refresh, syncNotificationSnapshot]);
-
   useEffect(() => () => {
     if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
     if (notificationToastTimerRef.current !== null) window.clearTimeout(notificationToastTimerRef.current);
@@ -384,21 +337,6 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void Promise.all([sheetFn({ data: { sheet: "envios" } }), snapshotFn({ data: {} })]).then(([pageLoaded, snapshotLoaded]) => {
-      if (!cancelled) {
-        writeCachedPage(pageLoaded.page);
-        notificationSnapshotRef.current = snapshotLoaded.rows;
-      }
-    }).catch(() => {
-      // La precarga es opcional; la navegación normal sigue funcionando.
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [sheetFn, snapshotFn]);
 
   const pendingRef = useRef(meta.pending);
   pendingRef.current = meta.pending;
@@ -424,9 +362,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
           const affectsVisiblePage = result.events?.some((event) =>
             navRef.current !== "envios" || !event.day || event.day === currentDay,
           ) ?? false;
-          if (affectsVisiblePage) await refresh(false);
-          await syncNotificationSnapshot(true);
-          if (!affectsVisiblePage) await refresh(false);
+          if (affectsVisiblePage) await refresh(true);
         }
         await new Promise((resolve) => window.setTimeout(resolve, 2800));
       }
@@ -441,7 +377,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       window.clearTimeout(start);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [catchFn, refresh, syncNotificationSnapshot]);
+  }, [catchFn, refresh]);
 
   useRefetchWhenConnectorReady(meta.pending, refresh);
 
@@ -458,7 +394,10 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     const gen = ++requestRef.current;
     let cancel = false;
     const requestedDay = nav === "envios" ? day : undefined;
-    const cached = readCachedPage(nav, requestedDay);
+    // Envíos es la operación crítica: no mostramos una copia local antigua como
+    // si fuera el estado confirmado de Google Sheets. Las demás pestañas pueden
+    // seguir usando caché para una navegación rápida.
+    const cached = nav === "envios" ? null : readCachedPage(nav, requestedDay);
     if (cached) {
       setPage(cached);
       setLoadingPage(false);
@@ -473,7 +412,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     else showTransition(nav === "envios" ? "Actualizando envíos…" : "Actualizando listado…");
     void sheetFn({ data: { sheet: nav, day: requestedDay } }).then((loaded) => {
       if (cancel || gen !== requestRef.current) return;
-      const nextPage = preserveEnvioDays(pageRef.current, loaded.page);
+      const nextPage = loaded.page;
       setMeta(loaded);
       setPage(nextPage);
       writeCachedPage(nextPage);
@@ -552,7 +491,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                 type="button"
                 onClick={() => {
                   setSyncing(true);
-                  void syncNotificationSnapshot(true).then(() => refresh(true)).finally(() => setSyncing(false));
+                  void refresh(true).finally(() => setSyncing(false));
                 }}
                 disabled={syncing}
                 className="inline-flex size-11 items-center justify-center rounded-xl border border-line bg-card disabled:opacity-70"
@@ -661,7 +600,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                       setLimit(40);
                     }}
                     selectedDay={day}
-                    onRefresh={(fresh) => void refreshWithNotifications(Boolean(fresh))}
+                    onRefresh={(fresh) => void refresh(Boolean(fresh))}
                     onActivity={recordActivity}
                   />
                 </div>

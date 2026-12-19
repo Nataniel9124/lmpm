@@ -1,4 +1,4 @@
-import { parseExport } from "./parse-workbook.ts";
+import { parseExport, todaySheetDay } from "./parse-workbook.ts";
 import { onNetlify } from "./env.server.ts";
 import { querySheet, summarize } from "./query-workbook.ts";
 import { readScriptDays, readScriptSheet, readScriptText, resetScriptCache, getScriptUrl, pollScriptVersion, type IncrementalEvent } from "./script-sync.server.ts";
@@ -217,23 +217,21 @@ export async function loadEnvioSnapshot(fresh = false): Promise<{ rows: Envio[];
 export async function loadSheet(sheet: SheetId, day?: string, fresh = false): Promise<SheetResult> {
   const scriptSaved = Boolean(await getScriptUrl());
   let targetedSyncWarning: string | undefined;
-  if (scriptSaved && sheet === "envios" && !day) {
-    const resolved = await resolveBook(fresh, true);
-    if (resolved.live && resolved.script) {
-      return {
-        ...metaOf(resolved.book, resolved),
-        page: querySheet(resolved.book, sheet),
-      };
+  let requestedDay = day;
+  if (scriptSaved && sheet === "envios" && !requestedDay) {
+    const index = await readScriptDays(fresh);
+    if (index?.ok && index.days.length) {
+      requestedDay = todaySheetDay(index.days.map((item) => item.id));
     }
   }
   if (scriptSaved) {
-    const sheetText = await readScriptSheet(sheet, day);
+    const sheetText = await readScriptSheet(sheet, requestedDay);
     if (sheetText?.ok) {
       const book = parseExport(sheetText.text);
       book.source = "live";
       book.note = "Pestaña sincronizada desde Apps Script.";
       book.updatedAt = new Date().toISOString();
-      const page = querySheet(book, sheet, day);
+      const page = querySheet(book, sheet, requestedDay);
       if (sheet === "envios") {
         const index = await readScriptDays(fresh);
         if (index?.ok) page.days = index.days.map((item) => ({ id: item.id, label: item.label, count: item.count }));
