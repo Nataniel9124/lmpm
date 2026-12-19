@@ -5,6 +5,8 @@
  * Si ya había una implementación, hay que publicar una nueva para que entre este código.
  * Después, en el editor, elegir la función instalar y pulsar Ejecutar una vez.
  */
+var ENVIO_SHEET_NAME_ = "ENVÍOS INTERIOR DIC";
+
 function doGet(e) {
   try {
     if (e && e.parameter && e.parameter.ping === "1") {
@@ -96,8 +98,8 @@ function moverEnvio_(data) {
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(10000);
-    var sheet = SpreadsheetApp.getActive().getSheetByName("ENVIOS INTERIOR");
-    if (!sheet) return { ok: false, error: "No está la hoja ENVIOS INTERIOR." };
+    var sheet = SpreadsheetApp.getActive().getSheetByName(ENVIO_SHEET_NAME_);
+    if (!sheet) return { ok: false, error: "No está la hoja " + ENVIO_SHEET_NAME_ + "." };
     var from = Number(data.from);
     var want = Number(data.to);
     var last = sheet.getLastRow();
@@ -182,7 +184,7 @@ function marcarCambio(e) {
   if (!e || !e.range) return;
   var range = e.range;
   var sheet = range.getSheet();
-  if (sheet.getName() !== "ENVIOS INTERIOR") return;
+  if (sheet.getName() !== ENVIO_SHEET_NAME_) return;
   var height = Math.min(range.getNumRows(), 8);
   var start = range.getRow();
   var values = sheet.getRange(start, 1, height, 5).getDisplayValues();
@@ -254,7 +256,7 @@ function fastFingerprint_() {
   } catch (error) {
     version = "";
   }
-  var sheet = SpreadsheetApp.getActive().getSheetByName("ENVIOS INTERIOR");
+  var sheet = SpreadsheetApp.getActive().getSheetByName(ENVIO_SHEET_NAME_);
   if (!sheet) return version || "0";
   var last = sheet.getLastRow();
   var sample = last > 0 ? sheet.getRange(last, 1, 1, 5).getDisplayValues()[0].join("|") : "";
@@ -265,7 +267,7 @@ function fastFingerprint_() {
 }
 
 function tail_() {
-  var sheet = SpreadsheetApp.getActive().getSheetByName("ENVIOS INTERIOR");
+  var sheet = SpreadsheetApp.getActive().getSheetByName(ENVIO_SHEET_NAME_);
   var rows = [];
   if (sheet && sheet.getLastRow() > 0) {
     var last = sheet.getLastRow();
@@ -309,7 +311,7 @@ function fingerprint_() {
 function exportBook_() {
   var parts = ["--- Fingerprint: " + fastFingerprint_() + " ---"];
   ["ENVIOS INTERIOR", "LISTA DE PRECIOS", "MUEBLES ARMADOS"].forEach(function (name) {
-    var sheet = SpreadsheetApp.getActive().getSheetByName(name);
+    var sheet = SpreadsheetApp.getActive().getSheetByName(name === "ENVIOS INTERIOR" ? ENVIO_SHEET_NAME_ : name);
     if (!sheet) return;
     parts.push("--- Sheet: " + name + " ---");
     if (name === "ENVIOS INTERIOR") {
@@ -326,9 +328,9 @@ function exportBook_() {
 }
 
 function exportSheet_(name, day) {
-  var sheet = SpreadsheetApp.getActive().getSheetByName(name);
+  var sheet = SpreadsheetApp.getActive().getSheetByName(name === "ENVIOS INTERIOR" ? ENVIO_SHEET_NAME_ : name);
   if (!sheet) return JSON.stringify({ ok: false, error: "No existe la pestaña solicitada: " + name });
-  var cacheable = sheet.getName() === "ENVIOS INTERIOR" && Boolean(day);
+  var cacheable = sheet.getName() === ENVIO_SHEET_NAME_ && Boolean(day);
   var fingerprint = cacheable ? fastFingerprint_() : "";
   var cacheKey = cacheable
     ? "day_" + Utilities.base64EncodeWebSafe(String(day)).slice(0, 80) + "_fp_" + Utilities.base64EncodeWebSafe(fingerprint).slice(0, 80)
@@ -339,8 +341,9 @@ function exportSheet_(name, day) {
       if (cached) return cached;
     } catch (error) {}
   }
-  var parts = ["--- Fingerprint: " + fastFingerprint_() + " ---", "--- Sheet: " + sheet.getName() + " ---"];
-  if (sheet.getName() === "ENVIOS INTERIOR") {
+  var logicalName = name === "ENVIOS INTERIOR" ? "ENVIOS INTERIOR" : sheet.getName();
+  var parts = ["--- Fingerprint: " + fastFingerprint_() + " ---", "--- Sheet: " + logicalName + " ---"];
+  if (sheet.getName() === ENVIO_SHEET_NAME_) {
     exportEnvios_(sheet, parts, day);
     // El catálogo es la única dependencia adicional de Depósito: se usa para
     // reconocer SKU, muebles repetidos y texto extra sin descargar Oficina.
@@ -500,8 +503,8 @@ function dayRange_(sheet, selectedDay, height) {
 }
 
 function dayIndex_() {
-  var sheet = SpreadsheetApp.getActive().getSheetByName("ENVIOS INTERIOR");
-  if (!sheet) return { ok: false, error: "No está la hoja ENVIOS INTERIOR." };
+  var sheet = SpreadsheetApp.getActive().getSheetByName(ENVIO_SHEET_NAME_);
+  if (!sheet) return { ok: false, error: "No está la hoja " + ENVIO_SHEET_NAME_ + "." };
   var height = Math.max(sheet.getLastRow(), 1);
   var markers = sheet.getRange(1, 1, height, Math.min(5, sheet.getLastColumn())).getDisplayValues();
   var ranges = {};
@@ -628,8 +631,8 @@ function pintarEnvio_(data) {
     return { ok: false, error: "Hay otra sincronización en curso. Probá de nuevo." };
   }
   try {
-  var sheet = SpreadsheetApp.getActive().getSheetByName("ENVIOS INTERIOR");
-  if (!sheet) return { ok: false, error: "No está la hoja ENVIOS INTERIOR." };
+  var sheet = SpreadsheetApp.getActive().getSheetByName(ENVIO_SHEET_NAME_);
+  if (!sheet) return { ok: false, error: "No está la hoja " + ENVIO_SHEET_NAME_ + "." };
   var last = sheet.getLastRow();
   if (last < 2) return { ok: false, error: "La hoja de envíos está vacía." };
   var venta = compact_(data.venta);
