@@ -1,7 +1,7 @@
 import { parseExport } from "./parse-workbook.ts";
 import { onNetlify } from "./env.server.ts";
 import { querySheet, summarize } from "./query-workbook.ts";
-import { readScriptSheet, readScriptText, resetScriptCache, getScriptUrl, pollScriptVersion, type IncrementalEvent } from "./script-sync.server.ts";
+import { readScriptDays, readScriptSheet, readScriptText, resetScriptCache, getScriptUrl, pollScriptVersion, type IncrementalEvent } from "./script-sync.server.ts";
 import type { Envio, SheetId, SheetResult, SummaryResult, Workbook } from "./workbook-types.ts";
 
 const FILE_ID = "1TPVXZE6Q7GqOoXARpoX5h8OhkHND1R1WeFsKp2f9i70";
@@ -233,9 +233,14 @@ export async function loadSheet(sheet: SheetId, day?: string, fresh = false): Pr
       book.source = "live";
       book.note = "Pestaña sincronizada desde Apps Script.";
       book.updatedAt = new Date().toISOString();
+      const page = querySheet(book, sheet, day);
+      if (sheet === "envios") {
+        const index = await readScriptDays(fresh);
+        if (index?.ok) page.days = index.days.map((item) => ({ id: item.id, label: item.label, count: item.count }));
+      }
       return {
         ...metaOf(book, { pending: false, live: true, script: true, syncVersion: sheetText.version }),
-        page: querySheet(book, sheet, day),
+        page,
       };
     }
     if (sheetText?.error.includes("aún no ofrece lectura por pestaña")) {

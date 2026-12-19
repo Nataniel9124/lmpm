@@ -4,7 +4,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check } from "lucide
 import { clearOverride, saveOverride } from "@/lib/overrides.functions";
 import { moveEnvio, paintEnvio } from "@/lib/workbook.functions";
 import { MARKS, envioKey, markById, type SheetOverride } from "@/lib/marks";
-import { dayStamp, extractSku, mueblesFromMueble, quantityFromMueble, skuKey, transporteVista } from "@/lib/parse-workbook";
+import { dayStamp, extractSku, mueblesFromMueble, quantityFromMueble, skuKey, todaySheetDay, transporteVista } from "@/lib/parse-workbook";
 import type { Envio, SheetPayload } from "@/lib/workbook-types";
 
 const ROTULO_KEY = "pys-rotulado";
@@ -13,12 +13,14 @@ const DESPACHO_KEY = "pys-despacho";
 function latestWorkWeek(days: { id: string; label: string; count: number }[]) {
   const dated = days
     .map((item) => ({ item, stamp: dayStamp(item.id) }))
-    .filter((entry) => entry.stamp > 0);
+    .filter((entry) => entry.stamp > 0)
+    .sort((a, b) => a.stamp - b.stamp);
   if (!dated.length) return days.slice(-6);
-  const latest = dated.reduce((max, entry) => Math.max(max, entry.stamp), 0);
-  const year = Math.floor(latest / 10000);
-  const month = Math.floor((latest % 10000) / 100) - 1;
-  const date = new Date(Date.UTC(year, month, latest % 100));
+  const anchor = dayStamp(todaySheetDay(dated.map((entry) => entry.item.id)));
+  const anchorEntry = dated.find((entry) => entry.stamp === anchor) ?? dated.at(-1)!;
+  const year = Math.floor(anchorEntry.stamp / 10000);
+  const month = Math.floor((anchorEntry.stamp % 10000) / 100) - 1;
+  const date = new Date(Date.UTC(year, month, anchorEntry.stamp % 100));
   const weekday = date.getUTCDay();
   const mondayOffset = weekday === 0 ? 6 : weekday - 1;
   const monday = new Date(date);

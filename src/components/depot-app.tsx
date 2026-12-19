@@ -591,7 +591,6 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
               · {stamp(meta.updatedAt)}
               {syncing ? " · actualizando…" : meta.pending ? " · conectando…" : ""}
             </p>
-            {presenceName ? <p className="mt-1 truncate text-xs font-bold text-deposito">Sesión: {presenceName} · {presenceAction}</p> : null}
             {presenceUsers.length > 0 ? <p className="mt-1 truncate text-xs text-muted" aria-live="polite">{presenceUsers.map((user) => `${user.name}: ${user.action}`).join(" · ")}</p> : null}
           </header>
           {notificationsOpen ? <NotificationPanel items={notifications} onRead={(id) => {

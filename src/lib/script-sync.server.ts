@@ -6,7 +6,7 @@ import type { PresenceUser, SheetId } from "./workbook-types.ts";
 
 const KEY = "apps_script_url";
 const CACHE_KEY = "apps_script_export";
-const DEFAULT_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxrQ_z3P1n9_HXSwRVVtUovLC705ieSZRSevmJnF1MG21hSYLwlfhi3sgV-LEF-WPfMug/exec";
+const DEFAULT_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwyPG6aJN_sOdJdR_HaJ4fK6KbpMH5wPPHa1cL-tEu72yqkneQVzTVay87eURXxlT5lnA/exec";
 const FILE = "/tmp/precios-apps-script-url.txt";
 const CACHE_FILE = "/tmp/precios-live-export.txt";
 
@@ -44,6 +44,8 @@ export function resetScriptCache(): void {
   lastErrorAt = 0;
   targetedCache.clear();
   targetedReads.clear();
+  dayIndexCache = null;
+  dayIndexRead = null;
 }
 
 export async function getScriptUrl(): Promise<string | null> {
@@ -63,6 +65,33 @@ export async function getScriptUrl(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+
+export type ScriptDay = { id: string; label: string; count: number; startRow?: number; endRow?: number };
+let dayIndexCache: { at: number; days: ScriptDay[]; version?: string } | null = null;
+let dayIndexRead: Promise<{ ok: true; days: ScriptDay[]; version?: string } | { ok: false; error: string } | null> | null = null;
+
+export async function readScriptDays(fresh = false): Promise<{ ok: true; days: ScriptDay[]; version?: string } | { ok: false; error: string } | null> {
+  if (!fresh && dayIndexCache && Date.now() - dayIndexCache.at < 8_000) return { ok: true, days: dayIndexCache.days, version: dayIndexCache.version };
+  if (dayIndexRead) return dayIndexRead;
+  dayIndexRead = (async () => {
+    const url = await getScriptUrl();
+    if (!url) return null;
+    const result = await pull(`${url}?days=1`);
+    if (!result.ok) return result;
+    try {
+      const parsed = JSON.parse(result.text) as { ok?: boolean; error?: string; fingerprint?: unknown; days?: unknown };
+      if (parsed.ok !== true || !Array.isArray(parsed.days)) return { ok: false as const, error: parsed.error || "Apps Script no devolvió el índice de días." };
+      const days = parsed.days.filter((item): item is ScriptDay => Boolean(item && typeof item === "object" && typeof (item as ScriptDay).id === "string" && typeof (item as ScriptDay).count === "number"));
+      const answer = { ok: true as const, days, version: typeof parsed.fingerprint === "string" ? parsed.fingerprint : undefined };
+      dayIndexCache = { at: Date.now(), days, version: answer.version };
+      return answer;
+    } catch {
+      return { ok: false as const, error: "Apps Script devolvió un índice de días inválido." };
+    }
+  })().finally(() => { dayIndexRead = null; });
+  return dayIndexRead;
 }
 
 export async function readPresence(): Promise<PresenceUser[]> {

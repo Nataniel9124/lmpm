@@ -21,6 +21,9 @@ function doGet(e) {
     if (e && e.parameter && e.parameter.presence === "1") {
       return ContentService.createTextOutput(JSON.stringify(readPresence_())).setMimeType(ContentService.MimeType.JSON);
     }
+    if (e && e.parameter && e.parameter.days === "1") {
+      return ContentService.createTextOutput(JSON.stringify(dayIndex_())).setMimeType(ContentService.MimeType.JSON);
+    }
     if (e && e.parameter && e.parameter.sheet) {
       return ContentService.createTextOutput(exportSheet_(String(e.parameter.sheet), String(e.parameter.day || ""))).setMimeType(ContentService.MimeType.TEXT);
     }
@@ -481,13 +484,54 @@ function dayRange_(sheet, selectedDay, height) {
   for (var i = 0; i < markers.length; i++) {
     var rowDay = exportDayKey_(markers[i].join(" "));
     if (!rowDay) continue;
-    if (current && start) ranges[current] = { start: start, end: i };
+    if (current && start) {
+      if (!ranges[current]) ranges[current] = { start: start, end: i };
+      else ranges[current].end = i;
+    }
     current = rowDay;
     start = i + 1;
   }
-  if (current && start) ranges[current] = { start: start, end: height };
+  if (current && start) {
+    if (!ranges[current]) ranges[current] = { start: start, end: height };
+    else ranges[current].end = height;
+  }
   try { CacheService.getScriptCache().put(key, JSON.stringify(ranges), 300); } catch (error) {}
   return ranges[selectedDay] || null;
+}
+
+function dayIndex_() {
+  var sheet = SpreadsheetApp.getActive().getSheetByName("ENVIOS INTERIOR");
+  if (!sheet) return { ok: false, error: "No está la hoja ENVIOS INTERIOR." };
+  var height = Math.max(sheet.getLastRow(), 1);
+  var markers = sheet.getRange(1, 1, height, Math.min(5, sheet.getLastColumn())).getDisplayValues();
+  var ranges = {};
+  var current = "";
+  var start = 0;
+  for (var i = 0; i < markers.length; i++) {
+    var found = exportDayKey_(markers[i].join(" "));
+    if (!found) continue;
+    if (current && start) {
+      if (!ranges[current]) ranges[current] = { start: start, end: i, count: 0 };
+      else ranges[current].end = i;
+    }
+    current = found;
+    start = i + 1;
+  }
+  if (current && start) {
+    if (!ranges[current]) ranges[current] = { start: start, end: height, count: 0 };
+    else ranges[current].end = height;
+  }
+  Object.keys(ranges).forEach(function (day) {
+    var range = ranges[day];
+    for (var row = range.start; row <= range.end; row++) {
+      var values = markers[row - 1] || [];
+      if (String(values[0] || "").trim() && !exportDayKey_(values.join(" "))) range.count++;
+    }
+  });
+  var days = Object.keys(ranges).map(function (day) {
+    return { id: day, label: day, startRow: ranges[day].start, endRow: ranges[day].end, count: ranges[day].count };
+  });
+  return { ok: true, fingerprint: fastFingerprint_(), days: days };
 }
 
 function highlightSpans_(rich) {
