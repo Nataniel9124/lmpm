@@ -504,16 +504,38 @@ export function EnviosBoard({
           attempts: 0,
           error: null,
         });
+        const updatedBy = typeof window !== "undefined"
+          ? window.localStorage.getItem("pys-presence-name")?.slice(0, 80) || "usuario"
+          : "usuario";
+        const livePublished = await firebase.publishLiveState({
+          stateId: operationId,
+          rowKey: row.key,
+          sheetRow: row.sheetRow,
+          day: row.source.day,
+          cliente: row.cliente,
+          mueble: row.mueble,
+          trans: row.trans,
+          venta: row.venta,
+          color,
+          tagged,
+          status: "pendiente",
+          updatedBy,
+        });
         const published = await firebase.publishOperation(operation);
-        return { firebase, published };
+        return { firebase, published, livePublished };
       })
       .catch(() => null);
+    const updateRemote = (result: Awaited<typeof firebaseOperation>, status: "procesando" | "confirmado" | "fallido", error: string | null = null) => {
+      if (!result) return;
+      const updates: Promise<unknown>[] = [];
+      if (result.published) updates.push(result.firebase.updateOperationStatus(operationId, status, { error }));
+      if (result.livePublished) updates.push(result.firebase.updateLiveState(operationId, status));
+      void Promise.all(updates).catch(() => undefined);
+    };
     void (async () => {
       try {
         const painted = await syncQueueRef.current.enqueue(async () => {
-        void firebaseOperation.then((result) => result?.published
-          ? result.firebase.updateOperationStatus(operationId, "procesando")
-          : undefined).catch(() => undefined);
+        void firebaseOperation.then((result) => updateRemote(result, "procesando"));
         return processOperation({
           data: {
             operationId,
@@ -531,9 +553,7 @@ export function EnviosBoard({
         });
         if (painted.operationId !== operationId) throw new Error("La hoja devolvió una confirmación de operación distinta.");
         if (!painted.ok) {
-        void firebaseOperation.then((result) => result?.published
-          ? result.firebase.updateOperationStatus(operationId, "fallido", { error: painted.error })
-          : undefined).catch(() => undefined);
+        void firebaseOperation.then((result) => updateRemote(result, "fallido", painted.error));
         setPending((current) => {
           const restored = { ...current };
           delete restored[row.key];
@@ -545,9 +565,7 @@ export function EnviosBoard({
         onRefresh(true);
           return;
         }
-        void firebaseOperation.then((result) => result?.published
-        ? result.firebase.updateOperationStatus(operationId, "confirmado", { error: null })
-        : undefined).catch(() => undefined);
+        void firebaseOperation.then((result) => updateRemote(result, "confirmado"));
         try {
           await save({ data: next });
         } catch {
@@ -555,9 +573,7 @@ export function EnviosBoard({
         }
         onRefresh(true);
       } catch {
-      void firebaseOperation.then((result) => result?.published
-        ? result.firebase.updateOperationStatus(operationId, "fallido", { error: "No se pudo guardar el cambio en Apps Script." })
-        : undefined).catch(() => undefined);
+      void firebaseOperation.then((result) => updateRemote(result, "fallido", "No se pudo guardar el cambio en Apps Script."));
       setPending((current) => {
         const restored = { ...current };
         delete restored[row.key];

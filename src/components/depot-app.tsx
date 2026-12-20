@@ -534,15 +534,12 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     let unsubscribe: () => void = () => undefined;
     void import("@/lib/firebase-sync").then((firebase) => {
       if (stopped) return;
-      unsubscribe = firebase.listenOperations((operations) => {
+      const liveDay = pageRef.current?.day ?? dayRef.current ?? "";
+      unsubscribe = firebase.listenLiveStates(liveDay, (states) => {
         if (stopped) return;
-        const visible = operations.filter((operation) =>
-          operation.day === (pageRef.current?.day ?? dayRef.current) &&
-          (operation.status === "pendiente" || operation.status === "procesando" || operation.status === "fallido"),
-        );
-        if (visible.some((operation) => operation.status === "fallido")) {
+        const visible = states.filter((state) => state.day === (pageRef.current?.day ?? dayRef.current));
+        if (visible.some((state) => state.status === "fallido")) {
           void refresh(true);
-          return;
         }
         if (navRef.current !== "envios" || !visible.length) return;
         setPage((current) => {
@@ -550,13 +547,13 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
           let changed = false;
           const rows = current.rows.map((row) => {
             const envio = row as Envio;
-            const operation = visible.find((item) => item.sheetRow === envio.sheetRow);
-            if (!operation) return row;
+            const state = visible.find((item) => item.sheetRow === envio.sheetRow);
+            if (!state) return row;
             changed = true;
             return {
               ...envio,
-              marcaHoja: operation.color,
-              etiquetadoHoja: operation.tagged,
+              marcaHoja: state.color,
+              etiquetadoHoja: state.tagged,
             };
           });
           return changed ? { ...current, rows } : current;
@@ -567,7 +564,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       stopped = true;
       unsubscribe();
     };
-  }, [presenceName, refresh]);
+  }, [day, page?.day, presenceName, refresh]);
 
   useRefetchWhenConnectorReady(meta.pending, refresh);
 

@@ -39,6 +39,33 @@ service cloud.firestore {
         && request.resource.data.venta == resource.data.venta;
     }
 
+    function validLiveState(stateId) {
+      return request.resource.data.stateId == stateId
+        && shortString(request.resource.data, 'stateId', 240)
+        && shortString(request.resource.data, 'rowKey', 240)
+        && request.resource.data.sheetRow is int
+        && shortString(request.resource.data, 'day', 80)
+        && shortString(request.resource.data, 'cliente', 160)
+        && shortString(request.resource.data, 'mueble', 1000)
+        && shortString(request.resource.data, 'trans', 160)
+        && shortString(request.resource.data, 'venta', 120)
+        && (request.resource.data.color == null || shortString(request.resource.data, 'color', 80))
+        && request.resource.data.tagged is bool
+        && request.resource.data.status in ['pendiente', 'procesando', 'confirmado', 'fallido']
+        && shortString(request.resource.data, 'updatedBy', 80);
+    }
+
+    function liveStateImmutableFieldsUnchanged() {
+      return request.resource.data.stateId == resource.data.stateId
+        && request.resource.data.rowKey == resource.data.rowKey
+        && request.resource.data.sheetRow == resource.data.sheetRow
+        && request.resource.data.day == resource.data.day
+        && request.resource.data.cliente == resource.data.cliente
+        && request.resource.data.mueble == resource.data.mueble
+        && request.resource.data.trans == resource.data.trans
+        && request.resource.data.venta == resource.data.venta;
+    }
+
     function validPresence(sessionId) {
       return request.resource.data.sessionId == sessionId
         && shortString(request.resource.data, 'sessionId', 160)
@@ -84,6 +111,15 @@ service cloud.firestore {
       allow update: if signedIn()
         && validOperation(operationId)
         && operationImmutableFieldsUnchanged();
+      allow delete: if false;
+    }
+
+    match /lmpm_live_state/{stateId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && validLiveState(stateId);
+      allow update: if signedIn()
+        && validLiveState(stateId)
+        && liveStateImmutableFieldsUnchanged();
       allow delete: if false;
     }
 

@@ -37,6 +37,24 @@ export type SyncOperation = {
   updatedAt?: unknown;
 };
 
+export type LiveStateStatus = "pendiente" | "procesando" | "confirmado" | "fallido";
+
+export type LiveState = {
+  stateId: string;
+  rowKey: string;
+  sheetRow: number;
+  day: string;
+  cliente: string;
+  mueble: string;
+  trans: string;
+  venta: string;
+  color: string | null;
+  tagged: boolean;
+  status: LiveStateStatus;
+  updatedBy: string;
+  updatedAt?: unknown;
+};
+
 export type PresenceAction =
   | "viendo un transporte"
   | "viendo muebles repetidos"
@@ -68,6 +86,7 @@ export type FirebaseNotification = {
 };
 
 const OPERATIONS_COLLECTION = "lmpm_operations";
+const LIVE_STATE_COLLECTION = "lmpm_live_state";
 const PRESENCE_COLLECTION = "lmpm_presence";
 const NOTIFICATIONS_COLLECTION = "lmpm_notifications";
 
@@ -155,6 +174,36 @@ export async function updateOperationStatus(
   return true;
 }
 
+export async function publishLiveState(state: Omit<LiveState, "updatedAt">, db?: Firestore): Promise<boolean> {
+  const resolvedDb = await resolveDb(db);
+  if (!resolvedDb) return false;
+  const normalized = createLiveState(state);
+  await setDoc(doc(resolvedDb, LIVE_STATE_COLLECTION, normalized.stateId), { ...normalized, updatedAt: serverTimestamp() });
+  return true;
+}
+
+export function createLiveState(input: Omit<LiveState, "updatedAt">): Omit<LiveState, "updatedAt"> {
+  return {
+    ...input,
+    stateId: clean(input.stateId),
+    rowKey: clean(input.rowKey),
+    day: clean(input.day),
+    cliente: clean(input.cliente),
+    mueble: clean(input.mueble),
+    trans: clean(input.trans),
+    venta: clean(input.venta),
+    color: input.color?.trim() || null,
+    updatedBy: clean(input.updatedBy).slice(0, 80) || "usuario",
+  };
+}
+
+export async function updateLiveState(stateId: string, status: LiveStateStatus, db?: Firestore): Promise<boolean> {
+  const resolvedDb = await resolveDb(db);
+  if (!resolvedDb) return false;
+  await updateDoc(doc(resolvedDb, LIVE_STATE_COLLECTION, stateId), { status, updatedAt: serverTimestamp() });
+  return true;
+}
+
 export function listenOperation(
   operationId: string,
   listener: (operation: SyncOperation | null) => void,
@@ -186,6 +235,30 @@ export function listenOperations(
     unsubscribe = onSnapshot(
       query(collection(resolvedDb, OPERATIONS_COLLECTION), limit(200)),
       (snapshot) => listener(snapshot.docs.map((item) => item.data() as SyncOperation)),
+      (error) => onError?.(error),
+    );
+  }).catch((error) => onError?.(error));
+  return () => {
+    stopped = true;
+    unsubscribe();
+  };
+}
+
+export function listenLiveStates(
+  day: string,
+  listener: (states: LiveState[]) => void,
+  onError?: (error: unknown) => void,
+  db?: Firestore,
+): Unsubscribe {
+  let stopped = false;
+  let unsubscribe: Unsubscribe = () => undefined;
+  void resolveDb(db).then((resolvedDb) => {
+    if (stopped || !resolvedDb || !day) return;
+    unsubscribe = onSnapshot(
+      query(collection(resolvedDb, LIVE_STATE_COLLECTION), where("day", "==", day), limit(500)),
+      (snapshot) => {
+        if (!stopped) listener(snapshot.docs.map((item) => item.data() as LiveState));
+      },
       (error) => onError?.(error),
     );
   }).catch((error) => onError?.(error));
