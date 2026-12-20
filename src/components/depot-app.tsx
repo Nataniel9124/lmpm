@@ -21,6 +21,7 @@ import {
 import { redirectToLoginIfRequired, useRefetchWhenConnectorReady } from "@/lib/app-data";
 import { catchUpSheet, fetchPresence, fetchSheet, fetchSummary, sendPresence, updateArmado } from "@/lib/workbook.functions";
 import { EnviosBoard } from "@/components/envios-board";
+import { envioKey } from "@/lib/marks";
 import { armadoFechaTimestamp, isOpenCaso, laneOf, stockHasDiff } from "@/lib/parse-workbook";
 import type {
   Armado,
@@ -535,13 +536,14 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     if (!presenceName) return;
     let stopped = false;
     let unsubscribe: () => void = () => undefined;
+    const liveDay = day ?? page?.day ?? "";
+    if (!liveDay) return;
     void import("@/lib/firebase-sync").then((firebase) => {
       if (stopped) return;
-      const liveDay = dayRef.current ?? pageRef.current?.day ?? "";
       unsubscribe = firebase.listenLiveStates(liveDay, (states) => {
         if (stopped) return;
         const visible = states.filter((state) => {
-          if (state.day !== (dayRef.current ?? pageRef.current?.day)) return false;
+          if (state.day !== liveDay) return false;
           const previousRevision = liveRevisionRef.current.get(state.rowKey) ?? 0;
           const revision = state.revision ?? 0;
           if (revision < previousRevision) return false;
@@ -555,9 +557,11 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
         setPage((current) => {
           if (!current || current.sheet !== "envios") return current;
           let changed = false;
+          const byRowKey = new Map(visible.map((state) => [state.rowKey, state]));
           const rows = current.rows.map((row) => {
             const envio = row as Envio;
-            const state = visible.find((item) => item.sheetRow === envio.sheetRow);
+            const state = byRowKey.get(envioKey(envio))
+              ?? visible.find((item) => item.sheetRow === envio.sheetRow);
             if (!state) return row;
             changed = true;
             return {
