@@ -174,6 +174,27 @@ export function listenOperation(
   };
 }
 
+export function listenOperations(
+  listener: (operations: SyncOperation[]) => void,
+  onError?: (error: unknown) => void,
+  db?: Firestore,
+): Unsubscribe {
+  let stopped = false;
+  let unsubscribe: Unsubscribe = () => undefined;
+  void resolveDb(db).then((resolvedDb) => {
+    if (stopped || !resolvedDb) return;
+    unsubscribe = onSnapshot(
+      query(collection(resolvedDb, OPERATIONS_COLLECTION), limit(200)),
+      (snapshot) => listener(snapshot.docs.map((item) => item.data() as SyncOperation)),
+      (error) => onError?.(error),
+    );
+  }).catch((error) => onError?.(error));
+  return () => {
+    stopped = true;
+    unsubscribe();
+  };
+}
+
 export async function publishPresence(
   presence: FirebasePresence,
   db?: Firestore,

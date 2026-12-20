@@ -528,6 +528,47 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     };
   }, [catchFn, refresh]);
 
+  useEffect(() => {
+    if (!presenceName) return;
+    let stopped = false;
+    let unsubscribe: () => void = () => undefined;
+    void import("@/lib/firebase-sync").then((firebase) => {
+      if (stopped) return;
+      unsubscribe = firebase.listenOperations((operations) => {
+        if (stopped) return;
+        const visible = operations.filter((operation) =>
+          operation.day === (pageRef.current?.day ?? dayRef.current) &&
+          (operation.status === "pendiente" || operation.status === "procesando" || operation.status === "fallido"),
+        );
+        if (visible.some((operation) => operation.status === "fallido")) {
+          void refresh(true);
+          return;
+        }
+        if (navRef.current !== "envios" || !visible.length) return;
+        setPage((current) => {
+          if (!current || current.sheet !== "envios") return current;
+          let changed = false;
+          const rows = current.rows.map((row) => {
+            const envio = row as Envio;
+            const operation = visible.find((item) => item.sheetRow === envio.sheetRow);
+            if (!operation) return row;
+            changed = true;
+            return {
+              ...envio,
+              marcaHoja: operation.color,
+              etiquetadoHoja: operation.tagged,
+            };
+          });
+          return changed ? { ...current, rows } : current;
+        });
+      }, () => undefined);
+    }).catch(() => undefined);
+    return () => {
+      stopped = true;
+      unsubscribe();
+    };
+  }, [presenceName, refresh]);
+
   useRefetchWhenConnectorReady(meta.pending, refresh);
 
   useEffect(() => {

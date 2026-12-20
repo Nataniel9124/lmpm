@@ -475,7 +475,7 @@ export function EnviosBoard({
     }));
   }
 
-  async function persist(row: ViewRow, color: string | null, tagged: boolean) {
+  function persist(row: ViewRow, color: string | null, tagged: boolean) {
     if (isRetiro(row)) return;
     onActivity("haciendo un cambio de estado");
     if (savingRef.current.has(row.key)) return;
@@ -508,8 +508,9 @@ export function EnviosBoard({
         return { firebase, published };
       })
       .catch(() => null);
-    try {
-      const painted = await syncQueueRef.current.enqueue(async () => {
+    void (async () => {
+      try {
+        const painted = await syncQueueRef.current.enqueue(async () => {
         void firebaseOperation.then((result) => result?.published
           ? result.firebase.updateOperationStatus(operationId, "procesando")
           : undefined).catch(() => undefined);
@@ -527,11 +528,9 @@ export function EnviosBoard({
             expectedTagged: row.etiquetadoHoja,
           },
         });
-      });
-      if (painted.operationId !== operationId) {
-        throw new Error("La hoja devolvió una confirmación de operación distinta.");
-      }
-      if (!painted.ok) {
+        });
+        if (painted.operationId !== operationId) throw new Error("La hoja devolvió una confirmación de operación distinta.");
+        if (!painted.ok) {
         void firebaseOperation.then((result) => result?.published
           ? result.firebase.updateOperationStatus(operationId, "fallido", { error: painted.error })
           : undefined).catch(() => undefined);
@@ -544,18 +543,18 @@ export function EnviosBoard({
           ? "Otro usuario actualizó este envío. Se recargó el estado actual; revisalo antes de volver a editar."
           : painted.error);
         onRefresh(true);
-        return;
-      }
-      void firebaseOperation.then((result) => result?.published
+          return;
+        }
+        void firebaseOperation.then((result) => result?.published
         ? result.firebase.updateOperationStatus(operationId, "confirmado", { error: null })
         : undefined).catch(() => undefined);
-      try {
-        await save({ data: next });
+        try {
+          await save({ data: next });
+        } catch {
+          setNotice("El cambio se guardó en la hoja, pero no se pudo actualizar el respaldo local.");
+        }
+        onRefresh(true);
       } catch {
-        setNotice("El cambio se guardó en la hoja, pero no se pudo actualizar el respaldo local.");
-      }
-      onRefresh(true);
-    } catch {
       void firebaseOperation.then((result) => result?.published
         ? result.firebase.updateOperationStatus(operationId, "fallido", { error: "No se pudo guardar el cambio en Apps Script." })
         : undefined).catch(() => undefined);
@@ -565,15 +564,17 @@ export function EnviosBoard({
         return restored;
       });
       setNotice("No se pudo guardar el cambio. Se restauró el estado leído de la hoja.");
-      onRefresh(true);
-    } finally {
-      savingRef.current.delete(row.key);
-      setSavingKeys((current) => {
-        const nextKeys = new Set(current);
-        nextKeys.delete(row.key);
-        return nextKeys;
-      });
-    }
+        onRefresh(true);
+      } finally {
+        onActivity("inactivo");
+        savingRef.current.delete(row.key);
+        setSavingKeys((current) => {
+          const nextKeys = new Set(current);
+          nextKeys.delete(row.key);
+          return nextKeys;
+        });
+      }
+    })();
   }
 
   function open(row: ViewRow, element: HTMLElement) {
