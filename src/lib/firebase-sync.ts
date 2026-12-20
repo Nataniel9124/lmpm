@@ -52,6 +52,7 @@ export type LiveState = {
   tagged: boolean;
   status: LiveStateStatus;
   updatedBy: string;
+  originSessionId?: string;
   revision?: number;
   updatedAt?: unknown;
 };
@@ -84,6 +85,7 @@ export type FirebaseNotification = {
   createdAt: string;
   read: boolean;
   storageDay: string;
+  originSessionId?: string;
 };
 
 const OPERATIONS_COLLECTION = "lmpm_operations";
@@ -196,6 +198,7 @@ export function createLiveState(input: Omit<LiveState, "updatedAt">): Omit<LiveS
     color: input.color?.trim() || null,
     updatedBy: clean(input.updatedBy).slice(0, 80) || "usuario",
   };
+  if (input.originSessionId) normalized.originSessionId = clean(input.originSessionId).slice(0, 160);
   if (Number.isInteger(input.revision) && (input.revision ?? 0) >= 0) normalized.revision = input.revision;
   return normalized;
 }
@@ -329,6 +332,7 @@ function normalizeNotification(value: DocumentData): FirebaseNotification | null
     createdAt: typeof value.createdAt === "string" ? value.createdAt : new Date().toISOString(),
     read: value.read === true,
     storageDay: typeof value.storageDay === "string" ? value.storageDay : currentStorageDay(),
+    originSessionId: typeof value.originSessionId === "string" ? value.originSessionId : undefined,
   };
 }
 

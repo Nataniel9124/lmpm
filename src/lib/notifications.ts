@@ -13,6 +13,7 @@ export type AppNotification = {
   venta?: string;
   createdAt: string;
   read: boolean;
+  originSessionId?: string;
 };
 
 export type NotificationSync = {
@@ -84,6 +85,10 @@ function identityMaps(rows: Envio[]) {
 
 function eventId(kind: NotificationKind, row: Envio) {
   return `${kind}|${row.day}|${row.trans}|${clean(row.venta)}|${clean(row.mueble)}`;
+}
+
+export function notificationEventId(kind: NotificationKind, row: Envio) {
+  return eventId(kind, row);
 }
 
 export function compareEnvioSnapshots(previous: Envio[], next: Envio[]): AppNotification[] {

@@ -37,7 +37,7 @@ import type {
   SummaryResult,
   PresenceUser,
 } from "@/lib/workbook-types";
-import { notificationDayLabel, readNotifications, syncNotifications, writeNotifications, type AppNotification } from "@/lib/notifications";
+import { notificationDayLabel, notificationEventId, readNotifications, syncNotifications, writeNotifications, type AppNotification } from "@/lib/notifications";
 
 type NavId = "tablero" | SheetId;
 type Mode = "deposito" | "oficina";
@@ -96,6 +96,15 @@ function matches(query: string, parts: Array<string | undefined>) {
   const needle = query.trim().toLocaleLowerCase("es");
   if (!needle) return true;
   return parts.join(" ").toLocaleLowerCase("es").includes(needle);
+}
+
+function normalizedIdentity(value: string | null | undefined) {
+  return String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleUpperCase("es-AR");
 }
 
 function Pill({ tone, children }: { tone: "deposito" | "oficina" | "alerta" | "cerrado"; children: string }) {
@@ -251,6 +260,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const presenceSession = useRef<string>("");
   const notificationToastTimerRef = useRef<number | null>(null);
   const notificationSnapshotsRef = useRef(new Map<string, Envio[]>());
+  const notificationOriginsRef = useRef(new Map<string, string>());
   const liveRevisionRef = useRef(new Map<string, number>());
   const firebasePresenceFailedRef = useRef(false);
   const transitionTimerRef = useRef<number | null>(null);
@@ -287,12 +297,16 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     if (result.baseline || result.notifications.length === 0) return;
 
     void import("@/lib/firebase-sync").then((firebase) => {
-      return Promise.all(result.notifications.map((item) => firebase.publishNotification(item)));
+      return Promise.all(result.notifications.map((item) => {
+        const row = nextRows.find((candidate) => notificationEventId(item.kind, candidate) === item.id);
+        const originSessionId = row ? notificationOriginsRef.current.get(envioKey(row)) : undefined;
+        return firebase.publishNotification(originSessionId ? { ...item, originSessionId } : item);
+      }));
     }).catch((error) => console.error("No se pudieron publicar notificaciones en Firebase", error));
 
     setNotifications((current) => {
       const known = new Set(current.map((item) => item.id));
-      const fresh = result.notifications.filter((item) => !known.has(item.id));
+      const fresh = result.notifications.filter((item) => !known.has(item.id) && !notificationOriginsRef.current.has(item.id));
       if (fresh.length === 0) return current;
       const next = [...fresh, ...current].slice(0, 100);
       writeNotifications(next);
@@ -392,9 +406,10 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
           sku: item.sku,
           mueble: item.mueble,
           venta: item.venta,
-          createdAt: item.createdAt,
-          read: item.read,
-        } satisfies AppNotification));
+            createdAt: item.createdAt,
+            read: item.read,
+            originSessionId: item.originSessionId,
+          } satisfies AppNotification));
         let fresh: AppNotification[] = [];
         setNotifications((current) => {
           const known = new Set(current.map((item) => item.id));
@@ -544,6 +559,10 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
         if (stopped) return;
         const visible = states.filter((state) => {
           if (state.day !== liveDay) return false;
+          if (state.originSessionId === presenceSession.current && state.color === "cancelado") {
+            notificationOriginsRef.current.set(state.rowKey, presenceSession.current);
+            notificationOriginsRef.current.set(notificationEventId("cancelado", state as unknown as Envio), presenceSession.current);
+          }
           const previousRevision = liveRevisionRef.current.get(state.rowKey) ?? 0;
           const revision = state.revision ?? 0;
           if (revision < previousRevision) return false;
@@ -555,14 +574,16 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
         }
         if (navRef.current !== "envios" || !visible.length) return;
         setPage((current) => {
-          if (!current || current.sheet !== "envios") return current;
+          if (!current || current.sheet !== "envios" || current.day !== liveDay || navRef.current !== "envios") return current;
           let changed = false;
           const byRowKey = new Map(visible.map((state) => [state.rowKey, state]));
           const rows = current.rows.map((row) => {
             const envio = row as Envio;
-            const state = byRowKey.get(envioKey(envio))
-              ?? visible.find((item) => item.sheetRow === envio.sheetRow);
-            if (!state) return row;
+            const state = byRowKey.get(envioKey(envio));
+            if (!state || state.day !== envio.day || normalizedIdentity(state.trans) !== normalizedIdentity(envio.trans)
+              || normalizedIdentity(state.cliente) !== normalizedIdentity(envio.cliente)
+              || normalizedIdentity(state.mueble) !== normalizedIdentity(envio.mueble)
+              || normalizedIdentity(state.venta) !== normalizedIdentity(envio.venta)) return row;
             changed = true;
             return {
               ...envio,

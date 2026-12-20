@@ -208,6 +208,11 @@ export function EnviosBoard({
   }, [chosen]);
 
   useEffect(() => {
+    setPending({});
+    liveRevisionRef.current.clear();
+  }, [chosen]);
+
+  useEffect(() => {
     setSelected(null);
   }, [selectedSku]);
 
@@ -516,6 +521,9 @@ export function EnviosBoard({
         const updatedBy = typeof window !== "undefined"
           ? window.localStorage.getItem("pys-presence-name")?.slice(0, 80) || "usuario"
           : "usuario";
+        const originSessionId = typeof window !== "undefined"
+          ? window.sessionStorage.getItem("pys-presence-session")?.slice(0, 160) || undefined
+          : undefined;
         const livePublished = await firebase.publishLiveState({
           stateId: operationId,
           rowKey: row.key,
@@ -529,6 +537,7 @@ export function EnviosBoard({
           tagged,
           status: "pendiente",
           updatedBy,
+          originSessionId,
           revision,
         });
         const published = await firebase.publishOperation(operation);
