@@ -258,9 +258,16 @@ export function listenLiveStates(
   void resolveDb(db).then((resolvedDb) => {
     if (stopped || !resolvedDb || !day) return;
     unsubscribe = onSnapshot(
-      query(collection(resolvedDb, LIVE_STATE_COLLECTION), where("day", "==", day), limit(500)),
+      query(collection(resolvedDb, LIVE_STATE_COLLECTION), where("day", "==", day)),
       (snapshot) => {
-        if (!stopped) listener(snapshot.docs.map((item) => item.data() as LiveState));
+        if (stopped) return;
+        const latest = new Map<string, LiveState>();
+        for (const item of snapshot.docs) {
+          const state = item.data() as LiveState;
+          const previous = latest.get(state.rowKey);
+          if (!previous || (state.revision ?? 0) >= (previous.revision ?? 0)) latest.set(state.rowKey, state);
+        }
+        listener([...latest.values()]);
       },
       (error) => onError?.(error),
     );

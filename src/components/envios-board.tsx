@@ -126,7 +126,6 @@ export function EnviosBoard({
   const [selected, setSelected] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [savingKeys, setSavingKeys] = useState<Set<string>>(new Set());
-  const savingRef = useRef(new Set<string>());
   const syncQueueRef = useRef(createSyncQueue());
   const [place, setPlace] = useState(0);
   const anchorRef = useRef<HTMLElement | null>(null);
@@ -470,17 +469,23 @@ export function EnviosBoard({
   const active = viewed.find((row) => row.key === selected) ?? null;
 
   function remember(row: ViewRow, color: string | null, tagged: boolean) {
-    setPending((current) => ({
-      ...current,
-      [row.key]: { color, tagged, baseColor: row.marcaHoja, baseTagged: row.etiquetadoHoja },
-    }));
+    setPending((current) => {
+      const previous = current[row.key];
+      return {
+        ...current,
+        [row.key]: {
+          color,
+          tagged,
+          baseColor: previous?.baseColor ?? row.marcaHoja,
+          baseTagged: previous?.baseTagged ?? row.etiquetadoHoja,
+        },
+      };
+    });
   }
 
   function persist(row: ViewRow, color: string | null, tagged: boolean) {
     if (isRetiro(row)) return;
     onActivity("haciendo un cambio de estado");
-    if (savingRef.current.has(row.key)) return;
-    savingRef.current.add(row.key);
     setSavingKeys((current) => new Set(current).add(row.key));
     remember(row, color, tagged);
     setNotice(null);
@@ -488,7 +493,7 @@ export function EnviosBoard({
     const revision = Math.max(Date.now() * 1000, previousRevision + 1);
     liveRevisionRef.current.set(row.key, revision);
     const next = { ...blankOverride(row.key, color), nota: tagged ? "etiquetado" : null, cliente: row.cliente, mueble: row.mueble, trans: row.trans, venta: row.venta };
-    const operationId = `${row.key}|ROW:${row.sheetRow}`;
+    const operationId = `${row.key}|ROW:${row.sheetRow}|REV:${revision}`;
     const firebaseOperation = import("@/lib/firebase-sync")
       .then(async (firebase) => {
         const operation = firebase.createOperation({
@@ -502,8 +507,8 @@ export function EnviosBoard({
           venta: row.venta,
           color,
           tagged,
-          expectedColor: row.marcaHoja,
-          expectedTagged: row.etiquetadoHoja,
+          expectedColor: row.color,
+          expectedTagged: row.tagged,
           status: "pendiente",
           attempts: 0,
           error: null,
@@ -593,7 +598,6 @@ export function EnviosBoard({
         onRefresh(true);
       } finally {
         onActivity("inactivo");
-        savingRef.current.delete(row.key);
         setSavingKeys((current) => {
           const nextKeys = new Set(current);
           nextKeys.delete(row.key);
