@@ -52,6 +52,7 @@ export type LiveState = {
   tagged: boolean;
   status: LiveStateStatus;
   updatedBy: string;
+  revision?: number;
   updatedAt?: unknown;
 };
 
@@ -183,7 +184,7 @@ export async function publishLiveState(state: Omit<LiveState, "updatedAt">, db?:
 }
 
 export function createLiveState(input: Omit<LiveState, "updatedAt">): Omit<LiveState, "updatedAt"> {
-  return {
+  const normalized: Omit<LiveState, "updatedAt"> = {
     ...input,
     stateId: clean(input.stateId),
     rowKey: clean(input.rowKey),
@@ -195,6 +196,8 @@ export function createLiveState(input: Omit<LiveState, "updatedAt">): Omit<LiveS
     color: input.color?.trim() || null,
     updatedBy: clean(input.updatedBy).slice(0, 80) || "usuario",
   };
+  if (Number.isInteger(input.revision) && (input.revision ?? 0) >= 0) normalized.revision = input.revision;
+  return normalized;
 }
 
 export async function updateLiveState(stateId: string, status: LiveStateStatus, db?: Firestore): Promise<boolean> {

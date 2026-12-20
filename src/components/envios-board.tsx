@@ -138,6 +138,7 @@ export function EnviosBoard({
   const sheetRows = useRef(new Map<string, number>());
   const movesLeft = useRef(0);
   const moveQueue = useRef(Promise.resolve());
+  const liveRevisionRef = useRef(new Map<string, number>());
 
   const rail = useMemo(() => latestWorkWeek(page.days ?? []), [page.days]);
   const chosen = selectedDay || page.day || "";
@@ -483,6 +484,9 @@ export function EnviosBoard({
     setSavingKeys((current) => new Set(current).add(row.key));
     remember(row, color, tagged);
     setNotice(null);
+    const previousRevision = liveRevisionRef.current.get(row.key) ?? 0;
+    const revision = Math.max(Date.now() * 1000, previousRevision + 1);
+    liveRevisionRef.current.set(row.key, revision);
     const next = { ...blankOverride(row.key, color), nota: tagged ? "etiquetado" : null, cliente: row.cliente, mueble: row.mueble, trans: row.trans, venta: row.venta };
     const operationId = `${row.key}|ROW:${row.sheetRow}`;
     const firebaseOperation = import("@/lib/firebase-sync")
@@ -520,17 +524,23 @@ export function EnviosBoard({
           tagged,
           status: "pendiente",
           updatedBy,
+          revision,
         });
         const published = await firebase.publishOperation(operation);
         return { firebase, published, livePublished };
       })
-      .catch(() => null);
+      .catch((error) => {
+        console.error("No se pudo publicar el estado vivo en Firebase", error);
+        return null;
+      });
     const updateRemote = (result: Awaited<typeof firebaseOperation>, status: "procesando" | "confirmado" | "fallido", error: string | null = null) => {
       if (!result) return;
       const updates: Promise<unknown>[] = [];
       if (result.published) updates.push(result.firebase.updateOperationStatus(operationId, status, { error }));
       if (result.livePublished) updates.push(result.firebase.updateLiveState(operationId, status));
-      void Promise.all(updates).catch(() => undefined);
+      void Promise.all(updates).catch((error) => {
+        console.error("No se pudo actualizar el estado de sincronización en Firebase", error);
+      });
     };
     void (async () => {
       try {

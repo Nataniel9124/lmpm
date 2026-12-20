@@ -250,6 +250,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const presenceSession = useRef<string>("");
   const notificationToastTimerRef = useRef<number | null>(null);
   const notificationSnapshotsRef = useRef(new Map<string, Envio[]>());
+  const liveRevisionRef = useRef(new Map<string, number>());
   const firebasePresenceFailedRef = useRef(false);
   const transitionTimerRef = useRef<number | null>(null);
   const navRef = useRef(nav);
@@ -286,7 +287,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
 
     void import("@/lib/firebase-sync").then((firebase) => {
       return Promise.all(result.notifications.map((item) => firebase.publishNotification(item)));
-    }).catch(() => undefined);
+    }).catch((error) => console.error("No se pudieron publicar notificaciones en Firebase", error));
 
     setNotifications((current) => {
       const known = new Set(current.map((item) => item.id));
@@ -408,8 +409,10 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
           if (notificationToastTimerRef.current !== null) window.clearTimeout(notificationToastTimerRef.current);
           notificationToastTimerRef.current = window.setTimeout(() => setNotificationToast(null), 5000);
         }
-      }, () => undefined);
-    }).catch(() => undefined);
+      }, (error) => {
+        console.error("No se pudo escuchar las notificaciones de Firebase", error);
+      });
+    }).catch((error) => console.error("No se pudo iniciar el listener de notificaciones", error));
     return () => {
       stopped = true;
       unsubscribe();
@@ -534,10 +537,17 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     let unsubscribe: () => void = () => undefined;
     void import("@/lib/firebase-sync").then((firebase) => {
       if (stopped) return;
-      const liveDay = pageRef.current?.day ?? dayRef.current ?? "";
+      const liveDay = dayRef.current ?? pageRef.current?.day ?? "";
       unsubscribe = firebase.listenLiveStates(liveDay, (states) => {
         if (stopped) return;
-        const visible = states.filter((state) => state.day === (pageRef.current?.day ?? dayRef.current));
+        const visible = states.filter((state) => {
+          if (state.day !== (dayRef.current ?? pageRef.current?.day)) return false;
+          const previousRevision = liveRevisionRef.current.get(state.rowKey) ?? 0;
+          const revision = state.revision ?? 0;
+          if (revision < previousRevision) return false;
+          liveRevisionRef.current.set(state.rowKey, revision);
+          return true;
+        });
         if (visible.some((state) => state.status === "fallido")) {
           void refresh(true);
         }
@@ -558,8 +568,10 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
           });
           return changed ? { ...current, rows } : current;
         });
-      }, () => undefined);
-    }).catch(() => undefined);
+      }, (error) => {
+        console.error("No se pudo escuchar lmpm_live_state en Firebase", error);
+      });
+    }).catch((error) => console.error("No se pudo iniciar lmpm_live_state", error));
     return () => {
       stopped = true;
       unsubscribe();
@@ -788,6 +800,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                     onOnly={setOnly}
                     onMore={() => setLimit((value) => value + 40)}
                     onDay={(next) => {
+                      showTransition("Actualizando día…");
                       setDay(next);
                       setFacet("todos");
                       setLimit(40);
