@@ -2,10 +2,11 @@ import { useServerFn } from "@tanstack/react-start";
 import { Fragment, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check } from "lucide-react";
 import { clearOverride, saveOverride } from "@/lib/overrides.functions";
-import { moveEnvio, paintEnvio } from "@/lib/workbook.functions";
+import { moveEnvio, processSyncOperation } from "@/lib/workbook.functions";
 import { MARKS, envioKey, markById, type SheetOverride } from "@/lib/marks";
 import { dayStamp, extractSku, mueblesFromMueble, quantityFromMueble, skuKey, todaySheetDay, transporteVista } from "@/lib/parse-workbook";
 import type { Envio, SheetPayload } from "@/lib/workbook-types";
+import { createSyncQueue } from "@/lib/sync-queue";
 
 const ROTULO_KEY = "pys-rotulado";
 const DESPACHO_KEY = "pys-despacho";
@@ -107,7 +108,7 @@ export function EnviosBoard({
 }) {
   const save = useServerFn(saveOverride);
   const clear = useServerFn(clearOverride);
-  const paintSheet = useServerFn(paintEnvio);
+  const processOperation = useServerFn(processSyncOperation);
   const moveSheet = useServerFn(moveEnvio);
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const [markFilter, setMarkFilter] = useState("todos");
@@ -126,6 +127,7 @@ export function EnviosBoard({
   const [notice, setNotice] = useState<string | null>(null);
   const [savingKeys, setSavingKeys] = useState<Set<string>>(new Set());
   const savingRef = useRef(new Set<string>());
+  const syncQueueRef = useRef(createSyncQueue());
   const [place, setPlace] = useState(0);
   const anchorRef = useRef<HTMLElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
@@ -173,6 +175,18 @@ export function EnviosBoard({
         if (!local) continue;
         const sheetColor = row.marcaHoja ?? null;
         const sheetTagged = row.etiquetadoHoja;
+        void import("@/lib/firebase-sync").then((firebase) => {
+          const result = firebase.reconcileLocalOperation({
+            desiredColor: local.color,
+            desiredTagged: local.tagged,
+            baseColor: local.baseColor,
+            baseTagged: local.baseTagged,
+            actualColor: sheetColor,
+            actualTagged: sheetTagged,
+          });
+          if (!result) return;
+          return firebase.updateOperationStatus(`${key}|ROW:${row.sheetRow}`, result.status, result.status === "fallido" ? { error: result.error } : { error: null });
+        }).catch(() => undefined);
         const caughtUp = sheetColor === local.color && sheetTagged === local.tagged;
         const moved = sheetColor !== local.baseColor || sheetTagged !== local.baseTagged;
         if (caughtUp || moved) {
@@ -470,10 +484,14 @@ export function EnviosBoard({
     remember(row, color, tagged);
     setNotice(null);
     const next = { ...blankOverride(row.key, color), nota: tagged ? "etiquetado" : null, cliente: row.cliente, mueble: row.mueble, trans: row.trans, venta: row.venta };
-    try {
-      const painted = await paintSheet({
-        data: {
-          row: row.sheetRow,
+    const operationId = `${row.key}|ROW:${row.sheetRow}`;
+    const firebaseOperation = import("@/lib/firebase-sync")
+      .then(async (firebase) => {
+        const operation = firebase.createOperation({
+          operationId,
+          rowKey: row.key,
+          sheetRow: row.sheetRow,
+          day: row.source.day,
           cliente: row.cliente,
           mueble: row.mueble,
           trans: row.trans,
@@ -482,9 +500,41 @@ export function EnviosBoard({
           tagged,
           expectedColor: row.marcaHoja,
           expectedTagged: row.etiquetadoHoja,
-        },
+          status: "pendiente",
+          attempts: 0,
+          error: null,
+        });
+        const published = await firebase.publishOperation(operation);
+        return { firebase, published };
+      })
+      .catch(() => null);
+    try {
+      const painted = await syncQueueRef.current.enqueue(async () => {
+        void firebaseOperation.then((result) => result?.published
+          ? result.firebase.updateOperationStatus(operationId, "procesando")
+          : undefined).catch(() => undefined);
+        return processOperation({
+          data: {
+            operationId,
+            row: row.sheetRow,
+            cliente: row.cliente,
+            mueble: row.mueble,
+            trans: row.trans,
+            venta: row.venta,
+            color,
+            tagged,
+            expectedColor: row.marcaHoja,
+            expectedTagged: row.etiquetadoHoja,
+          },
+        });
       });
+      if (painted.operationId !== operationId) {
+        throw new Error("La hoja devolvió una confirmación de operación distinta.");
+      }
       if (!painted.ok) {
+        void firebaseOperation.then((result) => result?.published
+          ? result.firebase.updateOperationStatus(operationId, "fallido", { error: painted.error })
+          : undefined).catch(() => undefined);
         setPending((current) => {
           const restored = { ...current };
           delete restored[row.key];
@@ -496,6 +546,9 @@ export function EnviosBoard({
         onRefresh(true);
         return;
       }
+      void firebaseOperation.then((result) => result?.published
+        ? result.firebase.updateOperationStatus(operationId, "confirmado", { error: null })
+        : undefined).catch(() => undefined);
       try {
         await save({ data: next });
       } catch {
@@ -503,6 +556,9 @@ export function EnviosBoard({
       }
       onRefresh(true);
     } catch {
+      void firebaseOperation.then((result) => result?.published
+        ? result.firebase.updateOperationStatus(operationId, "fallido", { error: "No se pudo guardar el cambio en Apps Script." })
+        : undefined).catch(() => undefined);
       setPending((current) => {
         const restored = { ...current };
         delete restored[row.key];

@@ -196,10 +196,10 @@ export function cachedScriptText(): string {
   return textCache;
 }
 
-export async function readScriptSheet(sheet: SheetId, day?: string): Promise<{ ok: true; text: string; version?: string } | { ok: false; error: string } | null> {
+export async function readScriptSheet(sheet: SheetId, day?: string, fresh = false): Promise<{ ok: true; text: string; version?: string } | { ok: false; error: string } | null> {
   const targetedKey = `${sheet}|${day ?? ""}`;
   const cachedTarget = targetedCache.get(targetedKey);
-  if (cachedTarget && Date.now() - cachedTarget.at < TARGETED_CACHE_TTL) return cachedTarget.result;
+  if (!fresh && cachedTarget && Date.now() - cachedTarget.at < TARGETED_CACHE_TTL) return cachedTarget.result;
   const inFlight = targetedReads.get(targetedKey);
   if (inFlight) return inFlight;
   const pending = readScriptSheetRemote(sheet, day, targetedKey);
@@ -543,7 +543,7 @@ export type SheetPaint = {
   expectedTagged?: boolean;
 };
 
-type ScriptResult = { ok: true; row?: number } | { ok: false; error: string; conflict?: boolean };
+type ScriptResult = { ok: true; row?: number; operationId?: string; overwritten?: boolean; color?: string | null; tagged?: boolean } | { ok: false; error: string; conflict?: boolean; operationId?: string };
 
 export async function moveSheetRow(from: number, to: number): Promise<{ ok: true } | { ok: false; error: string }> {
   const url = await getScriptUrl();
@@ -669,9 +669,9 @@ function readPaintResult(text: string): ScriptResult {
   const end = trimmed.lastIndexOf("}");
   if (start >= 0 && end > start) {
     try {
-      const parsed = JSON.parse(trimmed.slice(start, end + 1)) as { ok?: boolean; row?: number; conflict?: boolean; error?: string };
-      if (parsed.ok) return { ok: true, row: parsed.row };
-      if (parsed.ok === false) return { ok: false, error: parsed.error || "No se pudo pintar la fila.", conflict: parsed.conflict === true };
+      const parsed = JSON.parse(trimmed.slice(start, end + 1)) as { ok?: boolean; row?: number; conflict?: boolean; error?: string; operationId?: string; overwritten?: boolean; color?: string | null; tagged?: boolean };
+      if (parsed.ok) return { ok: true, row: parsed.row, operationId: parsed.operationId, overwritten: parsed.overwritten, color: parsed.color, tagged: parsed.tagged };
+      if (parsed.ok === false) return { ok: false, error: parsed.error || "No se pudo pintar la fila.", conflict: parsed.conflict === true, operationId: parsed.operationId };
     } catch {
       // Google sometimes wraps the real answer in HTML after the script already ran.
     }

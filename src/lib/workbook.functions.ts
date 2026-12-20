@@ -80,6 +80,28 @@ export const paintEnvio = createServerFn({ method: "POST" })
     return paintSheetRow(data);
   });
 
+export const processSyncOperation = createServerFn({ method: "POST" })
+  .validator((input: {
+    operationId: string;
+    row?: number;
+    cliente: string;
+    mueble: string;
+    trans: string;
+    venta: string;
+    color: string | null;
+    tagged: boolean;
+    expectedColor?: string | null;
+    expectedTagged?: boolean;
+  }) => {
+    if (!input.operationId.trim()) throw new Error("operationId es obligatorio");
+    return input;
+  })
+  .handler(async ({ data }) => {
+    const { paintSheetRow } = await import("./script-sync.server.ts");
+    const result = await paintSheetRow(data);
+    return { ...result, operationId: data.operationId };
+  });
+
 export const updateArmado = createServerFn({ method: "POST" })
   .validator((input: { row: number; venta: string; sku: string; mueble: string; separado: string; estado: string }) => input)
   .handler(async ({ data }) => {

@@ -1,0 +1,109 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function shortString(data, field, maxLength) {
+      return data[field] is string && data[field].size() <= maxLength;
+    }
+
+    function validOperation(operationId) {
+      return request.resource.data.operationId == operationId
+        && shortString(request.resource.data, 'operationId', 240)
+        && shortString(request.resource.data, 'rowKey', 240)
+        && request.resource.data.sheetRow is int
+        && shortString(request.resource.data, 'day', 80)
+        && shortString(request.resource.data, 'cliente', 160)
+        && shortString(request.resource.data, 'mueble', 1000)
+        && shortString(request.resource.data, 'trans', 160)
+        && shortString(request.resource.data, 'venta', 120)
+        && request.resource.data.status in ['pendiente', 'procesando', 'confirmado', 'fallido']
+        && request.resource.data.attempts is int
+        && request.resource.data.attempts >= 0
+        && request.resource.data.attempts <= 20
+        && request.resource.data.tagged is bool
+        && request.resource.data.expectedTagged is bool;
+    }
+
+    function operationImmutableFieldsUnchanged() {
+      return request.resource.data.operationId == resource.data.operationId
+        && request.resource.data.rowKey == resource.data.rowKey
+        && request.resource.data.sheetRow == resource.data.sheetRow
+        && request.resource.data.day == resource.data.day
+        && request.resource.data.cliente == resource.data.cliente
+        && request.resource.data.mueble == resource.data.mueble
+        && request.resource.data.trans == resource.data.trans
+        && request.resource.data.venta == resource.data.venta;
+    }
+
+    function validPresence(sessionId) {
+      return request.resource.data.sessionId == sessionId
+        && shortString(request.resource.data, 'sessionId', 160)
+        && shortString(request.resource.data, 'name', 80)
+        && request.resource.data.action in [
+          'viendo un transporte',
+          'viendo muebles repetidos',
+          'haciendo un cambio de estado',
+          'confirmando rotulación',
+          'inactivo'
+        ]
+        && shortString(request.resource.data, 'day', 80)
+        && (request.resource.data.transport == null || shortString(request.resource.data, 'transport', 160));
+    }
+
+    function validNotification(notificationId) {
+      return request.resource.data.id == notificationId
+        && shortString(request.resource.data, 'id', 400)
+        && request.resource.data.kind in ['nuevo', 'cancelado']
+        && shortString(request.resource.data, 'day', 80)
+        && shortString(request.resource.data, 'trans', 160)
+        && request.resource.data.count is int
+        && request.resource.data.count >= 1
+        && request.resource.data.count <= 100
+        && shortString(request.resource.data, 'storageDay', 20)
+        && request.resource.data.read is bool
+        && shortString(request.resource.data, 'createdAt', 80);
+    }
+
+    function notificationImmutableFieldsUnchanged() {
+      return request.resource.data.id == resource.data.id
+        && request.resource.data.kind == resource.data.kind
+        && request.resource.data.day == resource.data.day
+        && request.resource.data.trans == resource.data.trans
+        && request.resource.data.count == resource.data.count
+        && request.resource.data.storageDay == resource.data.storageDay
+        && request.resource.data.createdAt == resource.data.createdAt;
+    }
+
+    match /lmpm_operations/{operationId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && validOperation(operationId);
+      allow update: if signedIn()
+        && validOperation(operationId)
+        && operationImmutableFieldsUnchanged();
+      allow delete: if false;
+    }
+
+    match /lmpm_presence/{sessionId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && validPresence(sessionId);
+      allow delete: if signedIn() && resource.data.sessionId == sessionId;
+    }
+
+    match /lmpm_notifications/{notificationId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && validNotification(notificationId);
+      allow update: if signedIn()
+        && validNotification(notificationId)
+        && notificationImmutableFieldsUnchanged();
+      allow delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

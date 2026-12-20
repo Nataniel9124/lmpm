@@ -1,0 +1,289 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  type DocumentData,
+  type Firestore,
+  type Unsubscribe,
+} from "firebase/firestore";
+import { envioKey } from "./marks.ts";
+
+export type SyncOperationStatus = "pendiente" | "procesando" | "confirmado" | "fallido";
+
+export type SyncOperation = {
+  operationId: string;
+  rowKey: string;
+  sheetRow: number;
+  day: string;
+  cliente: string;
+  mueble: string;
+  trans: string;
+  venta: string;
+  color: string | null;
+  tagged: boolean;
+  expectedColor: string | null;
+  expectedTagged: boolean;
+  status: SyncOperationStatus;
+  attempts: number;
+  error: string | null;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+};
+
+export type PresenceAction =
+  | "viendo un transporte"
+  | "viendo muebles repetidos"
+  | "haciendo un cambio de estado"
+  | "confirmando rotulación"
+  | "inactivo";
+
+export type FirebasePresence = {
+  sessionId: string;
+  name: string;
+  action: PresenceAction;
+  day: string;
+  transport: string | null;
+  updatedAt?: unknown;
+};
+
+export type FirebaseNotification = {
+  id: string;
+  kind: "nuevo" | "cancelado";
+  day: string;
+  trans: string;
+  count: number;
+  sku?: string;
+  mueble?: string;
+  venta?: string;
+  createdAt: string;
+  read: boolean;
+  storageDay: string;
+};
+
+const OPERATIONS_COLLECTION = "lmpm_operations";
+const PRESENCE_COLLECTION = "lmpm_presence";
+const NOTIFICATIONS_COLLECTION = "lmpm_notifications";
+
+function clean(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+function currentStorageDay(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires" }).format(new Date());
+}
+
+async function resolveDb(db?: Firestore): Promise<Firestore | null> {
+  if (db) return db;
+  const { ensureFirebaseAuth, getFirebaseDb } = await import("./firebase.runtime.ts");
+  const resolvedDb = getFirebaseDb();
+  if (!resolvedDb || !(await ensureFirebaseAuth())) return null;
+  return resolvedDb;
+}
+
+export function operationIdForEnvio(row: {
+  day: string;
+  cliente: string;
+  mueble: string;
+  trans: string;
+  venta: string;
+  sheetRow: number;
+}): string {
+  return `${envioKey(row)}|ROW:${row.sheetRow}`;
+}
+
+export function createOperation(input: Omit<SyncOperation, "createdAt" | "updatedAt">): SyncOperation {
+  return {
+    ...input,
+    operationId: clean(input.operationId),
+    rowKey: clean(input.rowKey),
+    cliente: clean(input.cliente),
+    mueble: clean(input.mueble),
+    trans: clean(input.trans),
+    venta: clean(input.venta),
+    error: input.error?.trim() ? clean(input.error) : null,
+  };
+}
+
+export function reconcileLocalOperation(input: {
+  desiredColor: string | null;
+  desiredTagged: boolean;
+  baseColor: string | null;
+  baseTagged: boolean;
+  actualColor: string | null;
+  actualTagged: boolean;
+}): { status: "confirmado" } | { status: "fallido"; error: string } | null {
+  if (input.actualColor === input.desiredColor && input.actualTagged === input.desiredTagged) {
+    return { status: "confirmado" };
+  }
+  if (input.actualColor !== input.baseColor || input.actualTagged !== input.baseTagged) {
+    return { status: "fallido", error: "Google Sheets fue modificado por otro usuario." };
+  }
+  return null;
+}
+
+export async function publishOperation(operation: SyncOperation, db?: Firestore): Promise<boolean> {
+  const resolvedDb = await resolveDb(db);
+  if (!resolvedDb) return false;
+  await setDoc(doc(resolvedDb, OPERATIONS_COLLECTION, operation.operationId), {
+    ...operation,
+    updatedAt: serverTimestamp(),
+    createdAt: serverTimestamp(),
+  });
+  return true;
+}
+
+export async function updateOperationStatus(
+  operationId: string,
+  status: SyncOperationStatus,
+  patch: Partial<Pick<SyncOperation, "attempts" | "error">> = {},
+  db?: Firestore,
+): Promise<boolean> {
+  const resolvedDb = await resolveDb(db);
+  if (!resolvedDb) return false;
+  await updateDoc(doc(resolvedDb, OPERATIONS_COLLECTION, operationId), {
+    status,
+    ...patch,
+    updatedAt: serverTimestamp(),
+  });
+  return true;
+}
+
+export function listenOperation(
+  operationId: string,
+  listener: (operation: SyncOperation | null) => void,
+  db?: Firestore,
+): Unsubscribe {
+  let stopped = false;
+  let unsubscribe: Unsubscribe = () => undefined;
+  void resolveDb(db).then((resolvedDb) => {
+    if (stopped || !resolvedDb) return;
+    unsubscribe = onSnapshot(doc(resolvedDb, OPERATIONS_COLLECTION, operationId), (snapshot) => {
+      listener(snapshot.exists() ? snapshot.data() as SyncOperation : null);
+    });
+  });
+  return () => {
+    stopped = true;
+    unsubscribe();
+  };
+}
+
+export async function publishPresence(
+  presence: FirebasePresence,
+  db?: Firestore,
+): Promise<boolean> {
+  const resolvedDb = await resolveDb(db);
+  if (!resolvedDb) return false;
+  await setDoc(doc(resolvedDb, PRESENCE_COLLECTION, presence.sessionId), {
+    ...presence,
+    updatedAt: serverTimestamp(),
+  });
+  return true;
+}
+
+export async function removePresence(sessionId: string, db?: Firestore): Promise<boolean> {
+  const resolvedDb = await resolveDb(db);
+  if (!resolvedDb) return false;
+  await deleteDoc(doc(resolvedDb, PRESENCE_COLLECTION, sessionId));
+  return true;
+}
+
+export async function publishNotification(
+  notification: Omit<FirebaseNotification, "storageDay"> & { storageDay?: string },
+  db?: Firestore,
+): Promise<boolean> {
+  const resolvedDb = await resolveDb(db);
+  if (!resolvedDb) return false;
+  const storageDay = notification.storageDay ?? currentStorageDay();
+  await setDoc(doc(resolvedDb, NOTIFICATIONS_COLLECTION, notification.id), {
+    ...notification,
+    storageDay,
+  }, { merge: true });
+  return true;
+}
+
+function normalizeNotification(value: DocumentData): FirebaseNotification | null {
+  if (typeof value.id !== "string" || typeof value.kind !== "string" || typeof value.day !== "string" || typeof value.trans !== "string") {
+    return null;
+  }
+  if (value.kind !== "nuevo" && value.kind !== "cancelado") return null;
+  return {
+    id: value.id,
+    kind: value.kind,
+    day: value.day,
+    trans: value.trans,
+    count: typeof value.count === "number" && Number.isFinite(value.count) ? value.count : 1,
+    sku: typeof value.sku === "string" ? value.sku : undefined,
+    mueble: typeof value.mueble === "string" ? value.mueble : undefined,
+    venta: typeof value.venta === "string" ? value.venta : undefined,
+    createdAt: typeof value.createdAt === "string" ? value.createdAt : new Date().toISOString(),
+    read: value.read === true,
+    storageDay: typeof value.storageDay === "string" ? value.storageDay : currentStorageDay(),
+  };
+}
+
+export function listenNotifications(
+  listener: (notifications: FirebaseNotification[], initial: boolean) => void,
+  onError?: (error: unknown) => void,
+  db?: Firestore,
+): Unsubscribe {
+  let stopped = false;
+  let unsubscribe: Unsubscribe = () => undefined;
+  void resolveDb(db).then((resolvedDb) => {
+    if (stopped || !resolvedDb) return;
+    const notificationsQuery = query(
+      collection(resolvedDb, NOTIFICATIONS_COLLECTION),
+      where("storageDay", "==", currentStorageDay()),
+      limit(100),
+    );
+    let initial = true;
+    unsubscribe = onSnapshot(
+      notificationsQuery,
+      (snapshot) => {
+        const items = snapshot.docs
+          .map((item) => normalizeNotification(item.data()))
+          .filter((item): item is FirebaseNotification => item !== null);
+        listener(items, initial);
+        initial = false;
+      },
+      (error) => onError?.(error),
+    );
+  }).catch((error) => onError?.(error));
+  return () => {
+    stopped = true;
+    unsubscribe();
+  };
+}
+
+export function listenPresence(
+  listener: (users: FirebasePresence[]) => void,
+  onError?: (error: unknown) => void,
+  db?: Firestore,
+): Unsubscribe {
+  let stopped = false;
+  let unsubscribe: Unsubscribe = () => undefined;
+  void resolveDb(db).then((resolvedDb) => {
+    if (stopped || !resolvedDb) return;
+    unsubscribe = onSnapshot(
+      collection(resolvedDb, PRESENCE_COLLECTION),
+      (snapshot) => {
+        listener(snapshot.docs.map((item) => item.data() as FirebasePresence));
+      },
+      (error) => onError?.(error),
+    );
+  }).catch((error) => onError?.(error));
+  return () => {
+    stopped = true;
+    unsubscribe();
+  };
+}
+
+export function isDocumentData(value: unknown): value is DocumentData {
+  return typeof value === "object" && value !== null;
+}

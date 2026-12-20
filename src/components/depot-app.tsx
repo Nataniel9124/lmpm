@@ -36,7 +36,7 @@ import type {
   SummaryResult,
   PresenceUser,
 } from "@/lib/workbook-types";
-import { notificationDayLabel, readNotifications, writeNotifications, type AppNotification } from "@/lib/notifications";
+import { notificationDayLabel, readNotifications, syncNotifications, writeNotifications, type AppNotification } from "@/lib/notifications";
 
 type NavId = "tablero" | SheetId;
 type Mode = "deposito" | "oficina";
@@ -81,6 +81,14 @@ function stamp(iso: string) {
     hour: "2-digit",
     minute: "2-digit",
   }).format(date);
+}
+
+function presenceTimestamp(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "object" && value !== null && "toMillis" in value && typeof value.toMillis === "function") {
+    return value.toMillis();
+  }
+  return Date.now();
 }
 
 function matches(query: string, parts: Array<string | undefined>) {
@@ -233,6 +241,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const [transitionLabel, setTransitionLabel] = useState<string | null>(null);
   const [presenceName, setPresenceName] = useState<string | null>(null);
   const [presenceInput, setPresenceInput] = useState("");
+  const [editingPresence, setEditingPresence] = useState(false);
   const [presenceAction, setPresenceAction] = useState("cargando la hoja");
   const [presenceUsers, setPresenceUsers] = useState<PresenceUser[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>(() => readNotifications());
@@ -240,6 +249,8 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const presenceSession = useRef<string>("");
   const notificationToastTimerRef = useRef<number | null>(null);
+  const notificationSnapshotsRef = useRef(new Map<string, Envio[]>());
+  const firebasePresenceFailedRef = useRef(false);
   const transitionTimerRef = useRef<number | null>(null);
   const navRef = useRef(nav);
   const dayRef = useRef(day);
@@ -250,8 +261,12 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   pageRef.current = page;
 
   useEffect(() => {
-    const saved = window.sessionStorage.getItem("pys-presence-name");
-    if (saved) setPresenceName(saved);
+    const saved = window.localStorage.getItem("pys-presence-name") || window.sessionStorage.getItem("pys-presence-name");
+    if (saved) {
+      setPresenceName(saved);
+      setPresenceInput(saved);
+      window.localStorage.setItem("pys-presence-name", saved);
+    }
     const existing = window.sessionStorage.getItem("pys-presence-session");
     const session = existing || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     presenceSession.current = session;
@@ -260,10 +275,55 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
 
   const recordActivity = useCallback((action: string) => setPresenceAction(action), []);
 
+  const consumeNotifications = useCallback((nextPage: SheetPayload) => {
+    if (nextPage.sheet !== "envios") return;
+    const dayKey = nextPage.day ?? "";
+    const nextRows = nextPage.rows as Envio[];
+    const previousRows = notificationSnapshotsRef.current.get(dayKey) ?? null;
+    notificationSnapshotsRef.current.set(dayKey, nextRows);
+    const result = syncNotifications(previousRows, nextRows);
+    if (result.baseline || result.notifications.length === 0) return;
+
+    void import("@/lib/firebase-sync").then((firebase) => {
+      return Promise.all(result.notifications.map((item) => firebase.publishNotification(item)));
+    }).catch(() => undefined);
+
+    setNotifications((current) => {
+      const known = new Set(current.map((item) => item.id));
+      const fresh = result.notifications.filter((item) => !known.has(item.id));
+      if (fresh.length === 0) return current;
+      const next = [...fresh, ...current].slice(0, 100);
+      writeNotifications(next);
+      return next;
+    });
+
+    const first = result.notifications[0];
+    setNotificationToast(first);
+    if (notificationToastTimerRef.current !== null) window.clearTimeout(notificationToastTimerRef.current);
+    notificationToastTimerRef.current = window.setTimeout(() => setNotificationToast(null), 5000);
+  }, []);
+
   useEffect(() => {
     if (!presenceName) return;
     let stopped = false;
     const beat = async () => {
+      if (!firebasePresenceFailedRef.current) {
+        try {
+          const firebase = await import("@/lib/firebase-sync");
+          const published = await firebase.publishPresence({
+            sessionId: presenceSession.current,
+            name: presenceName,
+            action: presenceAction as "viendo un transporte" | "viendo muebles repetidos" | "haciendo un cambio de estado" | "confirmando rotulación" | "inactivo",
+            day: dayRef.current ?? "",
+            transport: facet === "todos" ? null : facet,
+          });
+          if (published) {
+            return;
+          }
+        } catch {
+          firebasePresenceFailedRef.current = true;
+        }
+      }
       const result = await sendPresenceFn({ data: { sessionId: presenceSession.current, name: presenceName, action: presenceAction } });
       if (stopped) return;
       if (!result.ok) return;
@@ -272,14 +332,102 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     };
     void beat();
     const timer = window.setInterval(() => void beat(), 5000);
-    return () => { stopped = true; window.clearInterval(timer); };
-  }, [presenceAction, presenceFn, presenceName, sendPresenceFn]);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      void import("@/lib/firebase-sync").then((firebase) => {
+        return firebase.removePresence(presenceSession.current);
+      }).catch(() => undefined);
+    };
+  }, [facet, presenceAction, presenceFn, presenceName, sendPresenceFn]);
+
+  useEffect(() => {
+    if (!presenceName) return;
+    firebasePresenceFailedRef.current = false;
+    let stopped = false;
+    let unsubscribe: () => void = () => undefined;
+    void import("@/lib/firebase-sync").then((firebase) => {
+      if (stopped) return;
+      unsubscribe = firebase.listenPresence(
+        (users) => {
+          firebasePresenceFailedRef.current = false;
+          setPresenceUsers(users
+            .filter((user) => user.sessionId !== presenceSession.current)
+            .map((user) => ({
+              sessionId: user.sessionId,
+              name: user.name,
+              action: user.action,
+              updatedAt: presenceTimestamp(user.updatedAt),
+            })));
+        },
+        () => {
+          firebasePresenceFailedRef.current = true;
+        },
+      );
+    }).catch(() => {
+      firebasePresenceFailedRef.current = true;
+    });
+    return () => {
+      stopped = true;
+      unsubscribe();
+    };
+  }, [presenceName]);
+
+  useEffect(() => {
+    if (!presenceName) return;
+    let stopped = false;
+    let unsubscribe: () => void = () => undefined;
+    void import("@/lib/firebase-sync").then((firebase) => {
+      if (stopped) return;
+      unsubscribe = firebase.listenNotifications((remoteItems, initial) => {
+        if (stopped) return;
+        const incoming = remoteItems.map((item) => ({
+          id: item.id,
+          kind: item.kind,
+          day: item.day,
+          trans: item.trans,
+          count: item.count,
+          sku: item.sku,
+          mueble: item.mueble,
+          venta: item.venta,
+          createdAt: item.createdAt,
+          read: item.read,
+        } satisfies AppNotification));
+        let fresh: AppNotification[] = [];
+        setNotifications((current) => {
+          const known = new Set(current.map((item) => item.id));
+          fresh = incoming.filter((item) => !known.has(item.id));
+          if (fresh.length === 0) return current;
+          const next = [...fresh, ...current].slice(0, 100);
+          writeNotifications(next);
+          return next;
+        });
+        if (!initial && fresh.length > 0) {
+          const first = fresh[0];
+          setNotificationToast(first);
+          if (notificationToastTimerRef.current !== null) window.clearTimeout(notificationToastTimerRef.current);
+          notificationToastTimerRef.current = window.setTimeout(() => setNotificationToast(null), 5000);
+        }
+      }, () => undefined);
+    }).catch(() => undefined);
+    return () => {
+      stopped = true;
+      unsubscribe();
+    };
+  }, [presenceName]);
 
   function confirmPresenceName() {
     const clean = presenceInput.trim().replace(/\s+/g, " ").slice(0, 40);
     if (!clean) return;
-    window.sessionStorage.setItem("pys-presence-name", clean);
+    window.localStorage.setItem("pys-presence-name", clean);
     setPresenceName(clean);
+    setPresenceInput(clean);
+    setEditingPresence(false);
+  }
+
+  function editPresenceName() {
+    setPresenceInput(presenceName ?? "");
+    setEditingPresence(true);
   }
 
   const showTransition = useCallback((label: string) => {
@@ -306,6 +454,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
         const nextPage = loaded.page;
         setMeta(loaded);
         setPage(nextPage);
+        consumeNotifications(nextPage);
         writeCachedPage(nextPage);
         setLoadingPage(false);
         finishTransition();
@@ -327,7 +476,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       setLoadingPage(false);
       finishTransition();
     }
-  }, [finishTransition, sheetFn, summaryFn]);
+  }, [consumeNotifications, finishTransition, sheetFn, summaryFn]);
 
   useEffect(() => () => {
     if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
@@ -415,6 +564,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       const nextPage = loaded.page;
       setMeta(loaded);
       setPage(nextPage);
+      consumeNotifications(nextPage);
       writeCachedPage(nextPage);
       setLoadingPage(false);
       finishTransition();
@@ -427,7 +577,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     return () => {
       cancel = true;
     };
-  }, [day, finishTransition, nav, refresh, sheetFn, showTransition]);
+  }, [consumeNotifications, day, finishTransition, nav, refresh, sheetFn, showTransition]);
 
   function openNav(next: NavId) {
     setNav(next);
@@ -454,13 +604,14 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
 
   return (
     <div className="min-h-screen bg-paper text-ink">
-      {!presenceName ? (
+      {!presenceName || editingPresence ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-paper/95 p-4">
           <form className="w-full max-w-sm rounded-2xl border border-line bg-card p-5 shadow-lg" onSubmit={(event) => { event.preventDefault(); confirmPresenceName(); }}>
-            <p className="text-lg font-bold">Identificá tu sesión</p>
-            <p className="mt-1 text-sm text-muted">Tu nombre será temporal y permitirá mostrar quién está usando la app.</p>
+            <p className="text-lg font-bold">{presenceName ? "Cambiar nombre" : "Identificá tu sesión"}</p>
+            <p className="mt-1 text-sm text-muted">El nombre se conserva en este dispositivo y permite mostrar quién está usando la app.</p>
             <input autoFocus value={presenceInput} onChange={(event) => setPresenceInput(event.target.value)} placeholder="Nombre" className="mt-4 min-h-11 w-full rounded-xl border border-line bg-paper px-3 outline-none" maxLength={40} />
             <button type="submit" className="mt-3 min-h-11 w-full rounded-xl bg-deposito font-bold text-paper">Ingresar</button>
+            {presenceName ? <button type="button" className="mt-2 min-h-11 w-full rounded-xl border border-line font-bold" onClick={() => setEditingPresence(false)}>Cancelar</button> : null}
           </form>
         </div>
       ) : null}
@@ -530,7 +681,11 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
               · {stamp(meta.updatedAt)}
               {syncing ? " · actualizando…" : meta.pending ? " · conectando…" : ""}
             </p>
-            {presenceUsers.length > 0 ? <p className="mt-1 truncate text-xs text-muted" aria-live="polite">{presenceUsers.map((user) => `${user.name}: ${user.action}`).join(" · ")}</p> : null}
+            <div className="mt-1 flex items-center gap-2">
+              <p className="truncate text-xs text-muted" aria-live="polite">Vos: {presenceName}</p>
+              <button type="button" className="shrink-0 text-xs font-bold text-deposito" onClick={editPresenceName}>Cambiar</button>
+            </div>
+            {presenceUsers.length > 0 ? <p className="truncate text-xs text-muted" aria-live="polite">{presenceUsers.map((user) => `${user.name}: ${user.action}`).join(" · ")}</p> : null}
           </header>
           {notificationsOpen ? <NotificationPanel items={notifications} onRead={(id) => {
             setNotifications((current) => {

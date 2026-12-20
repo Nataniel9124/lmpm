@@ -626,6 +626,8 @@ function csvCell_(value) {
 }
 
 function pintarEnvio_(data) {
+  // LockService serializa escrituras simultáneas. No se bloquea por un
+  // expectedColor antiguo: el último cambio válido que llega prevalece.
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(10000);
@@ -672,7 +674,11 @@ function pintarEnvio_(data) {
   return {
     ok: true,
     row: found,
-    overwritten: Boolean(data.expectedColor !== undefined && previousPaint.color !== (data.expectedColor || null)),
+    operationId: String(data.operationId || ""),
+    overwritten: Boolean(
+      (data.expectedColor !== undefined && previousPaint.color !== (data.expectedColor || null)) ||
+      (data.expectedTagged !== undefined && previousPaint.tagged !== Boolean(data.expectedTagged))
+    ),
     color: nextPaint.color || null,
     tagged: nextPaint.tagged === true,
   };

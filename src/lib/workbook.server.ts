@@ -225,7 +225,7 @@ export async function loadSheet(sheet: SheetId, day?: string, fresh = false): Pr
     }
   }
   if (scriptSaved) {
-    const sheetText = await readScriptSheet(sheet, requestedDay);
+    const sheetText = await readScriptSheet(sheet, requestedDay, fresh);
     if (sheetText?.ok) {
       const book = parseExport(sheetText.text);
       book.source = "live";
