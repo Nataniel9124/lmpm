@@ -7,53 +7,55 @@
  */
 var ENVIO_SHEET_NAME_ = "ENVÍOS INTERIOR DIC";
 
+function jsonResponse_(value) {
+  return ContentService.createTextOutput(JSON.stringify(value)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function textResponse_(value) {
+  return ContentService.createTextOutput(String(value)).setMimeType(ContentService.MimeType.TEXT);
+}
+
+function parameter_(event, name) {
+  return event && event.parameter ? event.parameter[name] : undefined;
+}
+
 function doGet(e) {
   try {
-    if (e && e.parameter && e.parameter.ping === "1") {
-      return ContentService.createTextOutput(
-        JSON.stringify({ ok: true, fast: 1, move: 1, compareAndSet: 1, sheetExport: 1, fingerprint: fastFingerprint_() }),
-      ).setMimeType(ContentService.MimeType.JSON);
-    }
-    if (e && e.parameter && e.parameter.tail === "1") {
-      return ContentService.createTextOutput(JSON.stringify(tail_())).setMimeType(ContentService.MimeType.JSON);
-    }
-    if (e && e.parameter && e.parameter.events === "1") {
-      return ContentService.createTextOutput(JSON.stringify(changeFeed_(String(e.parameter.since || "")))).setMimeType(ContentService.MimeType.JSON);
-    }
-    if (e && e.parameter && e.parameter.presence === "1") {
-      return ContentService.createTextOutput(JSON.stringify(readPresence_())).setMimeType(ContentService.MimeType.JSON);
-    }
-    if (e && e.parameter && e.parameter.days === "1") {
-      return ContentService.createTextOutput(JSON.stringify(dayIndex_())).setMimeType(ContentService.MimeType.JSON);
-    }
-    if (e && e.parameter && e.parameter.sheet) {
-      return ContentService.createTextOutput(exportSheet_(String(e.parameter.sheet), String(e.parameter.day || ""))).setMimeType(ContentService.MimeType.TEXT);
-    }
+    if (parameter_(e, "ping") === "1") return jsonResponse_({ ok: true, fast: 1, move: 1, compareAndSet: 1, sheetExport: 1, fingerprint: fastFingerprint_() });
+    if (parameter_(e, "tail") === "1") return jsonResponse_(tail_());
+    if (parameter_(e, "events") === "1") return jsonResponse_(changeFeed_(String(parameter_(e, "since") || "")));
+    if (parameter_(e, "presence") === "1") return jsonResponse_(readPresence_());
+    if (parameter_(e, "days") === "1") return jsonResponse_(dayIndex_());
+    if (parameter_(e, "sheet")) return textResponse_(exportSheet_(String(parameter_(e, "sheet")), String(parameter_(e, "day") || "")));
     var cached = readExportCache_();
-    if (cached) return ContentService.createTextOutput(cached).setMimeType(ContentService.MimeType.TEXT);
-    return ContentService.createTextOutput(exportBook_()).setMimeType(ContentService.MimeType.TEXT);
+    if (cached) return textResponse_(cached);
+    return textResponse_(exportBook_());
   } catch (error) {
-    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(error) })).setMimeType(
-      ContentService.MimeType.JSON,
-    );
+    return jsonResponse_({ ok: false, error: String(error) });
   }
 }
 
 function doPost(e) {
   try {
     var data = JSON.parse((e && e.postData && e.postData.contents) || "{}");
-    var result = data.action === "presence"
-      ? updatePresence_(data)
-      : data.action === "move"
-      ? moverEnvio_(data)
-      : data.action === "armado"
-        ? actualizarArmado_(data)
-        : pintarEnvio_(data);
-    return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
+    var result;
+    switch (data.action) {
+      case "presence":
+        result = updatePresence_(data);
+        break;
+      case "move":
+        result = moverEnvio_(data);
+        break;
+      case "armado":
+        result = actualizarArmado_(data);
+        break;
+      default:
+        result = pintarEnvio_(data);
+        break;
+    }
+    return jsonResponse_(result);
   } catch (error) {
-    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(error) })).setMimeType(
-      ContentService.MimeType.JSON,
-    );
+    return jsonResponse_({ ok: false, error: String(error) });
   }
 }
 
