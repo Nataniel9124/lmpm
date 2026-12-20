@@ -284,18 +284,24 @@ export function EnviosBoard({
     if (selectedSku && !selectedOption) setSelectedSku("");
   }, [selectedSku, selectedOption]);
 
+  const transportScopeKeys = useMemo(() => {
+    if (facet === "todos") return null;
+    const truck = facet.split(" · ")[0];
+    return new Set(
+      viewed
+        .filter((row) => (ordering ? row.trans === truck : transporteVista(row) === facet))
+        .map((row) => row.key),
+    );
+  }, [viewed, facet, ordering]);
+
   const filtered = useMemo(() => viewed.filter((row) => {
     if (selectedSku && skuKey(extractSku(row.mueble)) !== selectedSku) return false;
-    if (facet !== "todos") {
-      if (ordering) {
-        if (row.trans !== facet.split(" · ")[0]) return false;
-      } else if (transporteVista(row) !== facet) return false;
-    }
+    if (transportScopeKeys && !transportScopeKeys.has(row.key)) return false;
     if (onlyUntagged && row.tagged) return false;
     if (markFilter === "sin" && row.color) return false;
     if (markFilter !== "todos" && markFilter !== "sin" && row.color !== markFilter) return false;
     return matchesLoose(query, [row.cliente, row.mueble, row.trans]);
-  }), [viewed, selectedSku, facet, ordering, onlyUntagged, markFilter, query]);
+  }), [viewed, selectedSku, transportScopeKeys, onlyUntagged, markFilter, query]);
   const selectedRows = selectedSku
     ? filtered.filter((row) => skuKey(extractSku(row.mueble)) === selectedSku)
     : [];
