@@ -1,7 +1,7 @@
 import { useServerFn } from "@tanstack/react-start";
 import { Fragment, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check } from "lucide-react";
-import { clearOverride, saveOverride } from "@/lib/overrides.functions";
+import { saveOverride } from "@/lib/overrides.functions";
 import { moveEnvio, processSyncOperation } from "@/lib/workbook.functions";
 import { MARKS, envioKey, markById, type SheetOverride } from "@/lib/marks";
 import { dayStamp, extractSku, mueblesFromMueble, quantityFromMueble, skuKey, todaySheetDay, transporteVista } from "@/lib/parse-workbook";
@@ -108,7 +108,6 @@ export function EnviosBoard({
   onActivity: (action: string) => void;
 }) {
   const save = useServerFn(saveOverride);
-  const clear = useServerFn(clearOverride);
   const processOperation = useServerFn(processSyncOperation);
   const moveSheet = useServerFn(moveEnvio);
   const [pending, setPending] = useState<Record<string, Pending>>({});
@@ -1006,14 +1005,7 @@ export function EnviosBoard({
           }}
           onClear={() => {
             setSelected(null);
-            void (async () => {
-              try {
-                await clear({ data: { rowKey: active.key } });
-              } catch {
-                // The sheet reset below is the one that matters.
-              }
-              await persist(active, null, false);
-            })();
+            void persist(active, null, false);
           }}
           onClose={() => setSelected(null)}
           saving={savingKeys.has(active.key)}
