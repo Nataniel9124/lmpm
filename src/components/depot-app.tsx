@@ -131,7 +131,7 @@ function applyLiveStateOverlay(page: SheetPayload, states: Map<string, LiveState
       || normalizedIdentity(state.cliente) !== normalizedIdentity(envio.cliente)
       || normalizedIdentity(state.mueble) !== normalizedIdentity(envio.mueble)
       || normalizedIdentity(state.venta) !== normalizedIdentity(envio.venta)
-      || (envio.marcaHoja === "cancelado" && state.color !== "cancelado")
+      || (envio.marcaHoja === "cancelado" && state.color !== "cancelado" && state.color !== null)
       || (stateTime > 0 && Date.now() - stateTime > LIVE_STATE_TTL_MS)) return row;
     changed = true;
     return { ...envio, marcaHoja: state.color, etiquetadoHoja: state.tagged };
