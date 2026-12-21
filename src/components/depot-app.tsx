@@ -37,6 +37,7 @@ import type {
   SummaryResult,
   PresenceUser,
 } from "@/lib/workbook-types";
+import type { LiveState } from "@/lib/firebase-sync";
 import { notificationDayLabel, notificationEventId, readNotifications, syncNotifications, writeNotifications, type AppNotification } from "@/lib/notifications";
 
 type NavId = "tablero" | SheetId;
@@ -105,6 +106,22 @@ function normalizedIdentity(value: string | null | undefined) {
     .replace(/\s+/g, " ")
     .trim()
     .toLocaleUpperCase("es-AR");
+}
+
+function applyLiveStateOverlay(page: SheetPayload, states: Map<string, LiveState> | undefined) {
+  if (page.sheet !== "envios" || !page.day || !states?.size) return page;
+  let changed = false;
+  const rows = page.rows.map((row) => {
+    const envio = row as Envio;
+    const state = states.get(envioKey(envio));
+    if (!state || state.day !== envio.day || normalizedIdentity(state.trans) !== normalizedIdentity(envio.trans)
+      || normalizedIdentity(state.cliente) !== normalizedIdentity(envio.cliente)
+      || normalizedIdentity(state.mueble) !== normalizedIdentity(envio.mueble)
+      || normalizedIdentity(state.venta) !== normalizedIdentity(envio.venta)) return row;
+    changed = true;
+    return { ...envio, marcaHoja: state.color, etiquetadoHoja: state.tagged };
+  });
+  return changed ? { ...page, rows } : page;
 }
 
 function Pill({ tone, children }: { tone: "deposito" | "oficina" | "alerta" | "cerrado"; children: string }) {
@@ -261,6 +278,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const notificationToastTimerRef = useRef<number | null>(null);
   const notificationSnapshotsRef = useRef(new Map<string, Envio[]>());
   const notificationOriginsRef = useRef(new Map<string, string>());
+  const liveStatesByDayRef = useRef(new Map<string, Map<string, LiveState>>());
   const liveRevisionRef = useRef(new Map<string, number>());
   const firebasePresenceFailedRef = useRef(false);
   const transitionTimerRef = useRef<number | null>(null);
@@ -479,7 +497,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
           data: { sheet: current, day: current === "envios" ? requestedDay : undefined },
         });
         if (gen !== requestRef.current) return;
-        const nextPage = loaded.page;
+        const nextPage = applyLiveStateOverlay(loaded.page, liveStatesByDayRef.current.get(loaded.page.day ?? ""));
         setMeta(loaded);
         setPage(nextPage);
         consumeNotifications(nextPage);
@@ -574,29 +592,15 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
           }
           return true;
         });
+        const byRowKey = new Map(visible.map((state) => [state.rowKey, state]));
+        liveStatesByDayRef.current.set(liveDay, byRowKey);
         if (visible.some((state) => state.status === "fallido")) {
           void refresh(true);
         }
-        if (navRef.current !== "envios" || !visible.length) return;
+        if (navRef.current !== "envios") return;
         setPage((current) => {
           if (!current || current.sheet !== "envios" || current.day !== liveDay || navRef.current !== "envios") return current;
-          let changed = false;
-          const byRowKey = new Map(visible.map((state) => [state.rowKey, state]));
-          const rows = current.rows.map((row) => {
-            const envio = row as Envio;
-            const state = byRowKey.get(envioKey(envio));
-            if (!state || state.day !== envio.day || normalizedIdentity(state.trans) !== normalizedIdentity(envio.trans)
-              || normalizedIdentity(state.cliente) !== normalizedIdentity(envio.cliente)
-              || normalizedIdentity(state.mueble) !== normalizedIdentity(envio.mueble)
-              || normalizedIdentity(state.venta) !== normalizedIdentity(envio.venta)) return row;
-            changed = true;
-            return {
-              ...envio,
-              marcaHoja: state.color,
-              etiquetadoHoja: state.tagged,
-            };
-          });
-          return changed ? { ...current, rows } : current;
+          return applyLiveStateOverlay(current, byRowKey);
         });
       }, (error) => {
         console.error("No se pudo escuchar lmpm_live_state en Firebase", error);
@@ -628,7 +632,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     // seguir usando caché para una navegación rápida.
     const cached = nav === "envios" ? null : readCachedPage(nav, requestedDay);
     if (cached) {
-      setPage(cached);
+      setPage(applyLiveStateOverlay(cached, liveStatesByDayRef.current.get(cached.day ?? "")));
       setLoadingPage(false);
     } else if (nav === "envios" && pageRef.current?.day !== day) {
       setPage(null);
@@ -641,7 +645,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     else showTransition(nav === "envios" ? "Actualizando envíos…" : "Actualizando listado…");
     void sheetFn({ data: { sheet: nav, day: requestedDay } }).then((loaded) => {
       if (cancel || gen !== requestRef.current) return;
-      const nextPage = loaded.page;
+      const nextPage = applyLiveStateOverlay(loaded.page, liveStatesByDayRef.current.get(loaded.page.day ?? ""));
       setMeta(loaded);
       setPage(nextPage);
       consumeNotifications(nextPage);
