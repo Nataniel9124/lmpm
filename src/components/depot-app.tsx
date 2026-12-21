@@ -43,6 +43,10 @@ import { notificationDayLabel, notificationEventId, readNotifications, syncNotif
 type NavId = "tablero" | SheetId;
 type Mode = "deposito" | "oficina";
 
+const PRESENCE_TTL_MS = 45_000;
+const PRESENCE_NAME_TTL_MS = 30 * 60_000;
+const LIVE_STATE_TTL_MS = 2 * 60_000;
+
 const NAV: { id: SheetId; name: string; group: Mode; hidden?: boolean }[] = [
   { id: "envios", name: "ENVIOS INTERIOR", group: "deposito" },
   { id: "armados", name: "MUEBLES ARMADOS", group: "deposito" },
@@ -108,16 +112,26 @@ function normalizedIdentity(value: string | null | undefined) {
     .toLocaleUpperCase("es-AR");
 }
 
+function firebaseTimestampMillis(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "object" && value !== null && "toMillis" in value && typeof value.toMillis === "function") {
+    return value.toMillis();
+  }
+  return 0;
+}
+
 function applyLiveStateOverlay(page: SheetPayload, states: Map<string, LiveState> | undefined) {
   if (page.sheet !== "envios" || !page.day || !states?.size) return page;
   let changed = false;
   const rows = page.rows.map((row) => {
     const envio = row as Envio;
     const state = states.get(envioKey(envio));
+    const stateTime = firebaseTimestampMillis(state?.updatedAt ?? state?.createdAt);
     if (!state || state.day !== envio.day || normalizedIdentity(state.trans) !== normalizedIdentity(envio.trans)
       || normalizedIdentity(state.cliente) !== normalizedIdentity(envio.cliente)
       || normalizedIdentity(state.mueble) !== normalizedIdentity(envio.mueble)
-      || normalizedIdentity(state.venta) !== normalizedIdentity(envio.venta)) return row;
+      || normalizedIdentity(state.venta) !== normalizedIdentity(envio.venta)
+      || (stateTime > 0 && Date.now() - stateTime > LIVE_STATE_TTL_MS)) return row;
     changed = true;
     return { ...envio, marcaHoja: state.color, etiquetadoHoja: state.tagged };
   });
@@ -292,10 +306,16 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
 
   useEffect(() => {
     const saved = window.localStorage.getItem("pys-presence-name") || window.sessionStorage.getItem("pys-presence-name");
-    if (saved) {
-      setPresenceName(saved);
-      setPresenceInput(saved);
-      window.localStorage.setItem("pys-presence-name", saved);
+    const savedAt = Number(window.localStorage.getItem("pys-presence-name-at") || 0);
+    const validSavedName = saved && (!savedAt || Date.now() - savedAt <= PRESENCE_NAME_TTL_MS) ? saved : null;
+    if (validSavedName) {
+      setPresenceName(validSavedName);
+      setPresenceInput(validSavedName);
+      window.localStorage.setItem("pys-presence-name", validSavedName);
+    } else {
+      window.localStorage.removeItem("pys-presence-name");
+      window.localStorage.removeItem("pys-presence-name-at");
+      window.sessionStorage.removeItem("pys-presence-name");
     }
     const existing = window.sessionStorage.getItem("pys-presence-session");
     const session = existing || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -348,6 +368,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     if (!presenceName) return;
     let stopped = false;
     const beat = async () => {
+      window.localStorage.setItem("pys-presence-name-at", String(Date.now()));
       if (!firebasePresenceFailedRef.current) {
         try {
           const firebase = await import("@/lib/firebase-sync");
@@ -399,7 +420,8 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
               name: user.name,
               action: user.action,
               updatedAt: presenceTimestamp(user.updatedAt),
-            })));
+            }))
+            .filter((user) => Date.now() - user.updatedAt <= PRESENCE_TTL_MS));
         },
         () => {
           firebasePresenceFailedRef.current = true;
@@ -412,6 +434,15 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       stopped = true;
       unsubscribe();
     };
+  }, [presenceName]);
+
+  useEffect(() => {
+    if (!presenceName) return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setPresenceUsers((users) => users.filter((user) => now - user.updatedAt <= PRESENCE_TTL_MS));
+    }, 5000);
+    return () => window.clearInterval(timer);
   }, [presenceName]);
 
   useEffect(() => {
@@ -466,6 +497,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     const clean = presenceInput.trim().replace(/\s+/g, " ").slice(0, 40);
     if (!clean) return;
     window.localStorage.setItem("pys-presence-name", clean);
+    window.localStorage.setItem("pys-presence-name-at", String(Date.now()));
     setPresenceName(clean);
     setPresenceInput(clean);
     setEditingPresence(false);
