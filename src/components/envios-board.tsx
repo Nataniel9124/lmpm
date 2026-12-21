@@ -514,6 +514,36 @@ export function EnviosBoard({
     liveRevisionRef.current.set(row.key, revision);
     const next = { ...blankOverride(row.key, color), nota: tagged ? "etiquetado" : null, cliente: row.cliente, mueble: row.mueble, trans: row.trans, venta: row.venta };
     const operationId = `${row.key}|ROW:${row.sheetRow}|REV:${revision}`;
+    const firebaseLiveState = import("@/lib/firebase-sync")
+      .then(async (firebase) => {
+        const updatedBy = typeof window !== "undefined"
+          ? window.localStorage.getItem("pys-presence-name")?.slice(0, 80) || "usuario"
+          : "usuario";
+        const originSessionId = typeof window !== "undefined"
+          ? window.sessionStorage.getItem("pys-presence-session")?.slice(0, 160) || undefined
+          : undefined;
+        const published = await firebase.publishLiveState({
+          stateId: operationId,
+          rowKey: row.key,
+          sheetRow: row.sheetRow,
+          day: row.source.day,
+          cliente: row.cliente,
+          mueble: row.mueble,
+          trans: row.trans,
+          venta: row.venta,
+          color,
+          tagged,
+          status: "pendiente",
+          updatedBy,
+          originSessionId,
+          revision,
+        });
+        return { firebase, published };
+      })
+      .catch((error) => {
+        console.error("No se pudo publicar el estado vivo en Firebase", error);
+        return null;
+      });
     const firebaseOperation = import("@/lib/firebase-sync")
       .then(async (firebase) => {
         const operation = firebase.createOperation({
@@ -533,40 +563,23 @@ export function EnviosBoard({
           attempts: 0,
           error: null,
         });
-        const updatedBy = typeof window !== "undefined"
-          ? window.localStorage.getItem("pys-presence-name")?.slice(0, 80) || "usuario"
-          : "usuario";
-        const originSessionId = typeof window !== "undefined"
-          ? window.sessionStorage.getItem("pys-presence-session")?.slice(0, 160) || undefined
-          : undefined;
-        const livePublished = await firebase.publishLiveState({
-          stateId: operationId,
-          rowKey: row.key,
-          sheetRow: row.sheetRow,
-          day: row.source.day,
-          cliente: row.cliente,
-          mueble: row.mueble,
-          trans: row.trans,
-          venta: row.venta,
-          color,
-          tagged,
-          status: "pendiente",
-          updatedBy,
-          originSessionId,
-          revision,
-        });
         const published = await firebase.publishOperation(operation);
-        return { firebase, published, livePublished };
+        return { firebase, published };
       })
       .catch((error) => {
-        console.error("No se pudo publicar el estado vivo en Firebase", error);
+        console.error("No se pudo publicar la operación de sincronización en Firebase", error);
         return null;
       });
     const updateRemote = (result: Awaited<typeof firebaseOperation>, status: "procesando" | "confirmado" | "fallido", error: string | null = null) => {
       if (!result) return;
       const updates: Promise<unknown>[] = [];
       if (result.published) updates.push(result.firebase.updateOperationStatus(operationId, status, { error }));
-      if (result.livePublished) updates.push(result.firebase.updateLiveState(operationId, status));
+      void firebaseLiveState.then((live) => {
+        if (live?.published) return live.firebase.updateLiveState(operationId, status);
+        return undefined;
+      }).catch((updateError) => {
+        console.error("No se pudo actualizar el estado vivo en Firebase", updateError);
+      });
       void Promise.all(updates).catch((error) => {
         console.error("No se pudo actualizar el estado de sincronización en Firebase", error);
       });

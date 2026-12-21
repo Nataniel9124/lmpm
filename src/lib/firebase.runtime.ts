@@ -29,6 +29,7 @@ function readConfig(): FirebaseClientConfig | null {
 let cachedApp: FirebaseApp | null | undefined;
 let cachedDb: Firestore | null | undefined;
 let cachedAuth: Auth | null | undefined;
+let authPromise: Promise<Auth | null> | null = null;
 
 /**
  * Firebase es opcional durante la transición: sin variables VITE_FIREBASE_* la
@@ -51,6 +52,16 @@ export function getFirebaseDb(): Firestore | null {
 
 export async function ensureFirebaseAuth(): Promise<Auth | null> {
   if (cachedAuth !== undefined) return cachedAuth;
+  if (authPromise) return authPromise;
+  authPromise = ensureFirebaseAuthOnce();
+  try {
+    return await authPromise;
+  } finally {
+    authPromise = null;
+  }
+}
+
+async function ensureFirebaseAuthOnce(): Promise<Auth | null> {
   const db = getFirebaseDb();
   if (!db || !cachedApp) {
     cachedAuth = null;
