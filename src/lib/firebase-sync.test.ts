@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createLiveState, createOperation, operationIdForEnvio, reconcileLocalOperation } from "./firebase-sync.ts";
+import { envioKey } from "./marks.ts";
 
 test("createLiveState normaliza el estado vigente sin alterar su estado lógico", () => {
   const state = createLiveState({
@@ -47,6 +48,21 @@ test("operationIdForEnvio es estable para el mismo envío y fila", () => {
   assert.equal(operationIdForEnvio(row), operationIdForEnvio({ ...row }));
   assert.match(operationIdForEnvio(row), /ROW:42$/);
   assert.notEqual(operationIdForEnvio(row), operationIdForEnvio({ ...row, sheetRow: 43 }));
+});
+
+test("envioKey no colisiona entre pedidos similares de filas distintas", () => {
+  const base = {
+    day: "Lunes 21 de diciembre",
+    cliente: "Cliente",
+    mueble: "SKU: MO-57021 - BOX BENETHON 1 PL 80 X 190",
+    trans: "HERNÁN",
+    venta: "V-100",
+  };
+  assert.notEqual(envioKey({ ...base, sheetRow: 3432 }), envioKey({ ...base, sheetRow: 3433 }));
+  assert.notEqual(
+    envioKey({ ...base, mueble: `${base.mueble} COLOR BLANCO`, sheetRow: 3432 }),
+    envioKey({ ...base, mueble: `${base.mueble} COLOR GRIS`, sheetRow: 3432 }),
+  );
 });
 
 test("createOperation normaliza campos humanos sin cambiar el contrato", () => {

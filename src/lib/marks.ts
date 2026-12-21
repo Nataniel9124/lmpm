@@ -32,16 +32,18 @@ export function markById(id: string | null | undefined): Mark | undefined {
   return MARKS.find((mark) => mark.id === id);
 }
 
-export function envioKey(row: { day: string; cliente: string; mueble: string; trans: string; venta: string }): string {
+export function envioKey(row: { day: string; cliente: string; mueble: string; trans: string; venta: string; sheetRow?: number }): string {
   const norm = (value: string) => value.replace(/\s+/g, " ").trim().toUpperCase();
-  return [
+  const key = [
     "envios",
     norm(row.day),
     norm(row.venta),
     norm(row.cliente),
-    norm(row.mueble).slice(0, 80),
+    norm(row.mueble),
     norm(row.trans || "SIN TRANSPORTE"),
-  ].join("|");
+  ];
+  if (Number.isInteger(row.sheetRow) && (row.sheetRow ?? 0) > 0) key.push(`ROW:${row.sheetRow}`);
+  return key.join("|");
 }
 
 export type SheetOverride = {
