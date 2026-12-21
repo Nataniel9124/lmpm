@@ -38,7 +38,7 @@ import type {
   PresenceUser,
 } from "@/lib/workbook-types";
 import type { LiveState } from "@/lib/firebase-sync";
-import { notificationDayLabel, notificationEventId, readNotifications, syncNotifications, writeNotifications, type AppNotification } from "@/lib/notifications";
+import { dismissNotification, notificationDayLabel, notificationEventId, readDismissedNotificationIds, readNotifications, syncNotifications, writeNotifications, type AppNotification } from "@/lib/notifications";
 
 type NavId = "tablero" | SheetId;
 type Mode = "deposito" | "oficina";
@@ -293,6 +293,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const notificationToastTimerRef = useRef<number | null>(null);
   const notificationSnapshotsRef = useRef(new Map<string, Envio[]>());
   const notificationOriginsRef = useRef(new Map<string, string>());
+  const dismissedNotificationIdsRef = useRef(readDismissedNotificationIds());
   const liveStatesByDayRef = useRef(new Map<string, Map<string, LiveState>>());
   const liveRevisionRef = useRef(new Map<string, number>());
   const firebasePresenceFailedRef = useRef(false);
@@ -347,6 +348,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       const known = new Set(current.map((item) => item.id));
       const fresh = result.notifications.filter((item) =>
         !known.has(item.id)
+        && !dismissedNotificationIdsRef.current.has(item.id)
         && item.originSessionId !== presenceSession.current
         && !notificationOriginsRef.current.has(item.id),
       );
@@ -471,7 +473,9 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
         setNotifications((current) => {
           const known = new Set(current.map((item) => item.id));
           fresh = incoming.filter((item) =>
-            !known.has(item.id) && item.originSessionId !== presenceSession.current,
+            !known.has(item.id)
+            && !dismissedNotificationIdsRef.current.has(item.id)
+            && item.originSessionId !== presenceSession.current,
           );
           if (fresh.length === 0) return current;
           const next = [...fresh, ...current].slice(0, 100);
@@ -805,6 +809,8 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
             {presenceUsers.length > 0 ? <p className="truncate text-xs text-muted" aria-live="polite">{presenceUsers.map((user) => `${user.name}: ${user.action}`).join(" · ")}</p> : null}
           </header>
           {notificationsOpen ? <NotificationPanel items={notifications} onRead={(id) => {
+            dismissedNotificationIdsRef.current.add(id);
+            dismissNotification(id);
             setNotifications((current) => {
               const next = current.filter((item) => item.id !== id);
               writeNotifications(next);

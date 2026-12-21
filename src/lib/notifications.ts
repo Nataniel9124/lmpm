@@ -22,6 +22,7 @@ export type NotificationSync = {
 };
 
 const STORAGE_KEY = "pys-notifications-v1";
+const DISMISSED_STORAGE_KEY = "pys-notifications-dismissed-v1";
 const CANCELLED_WORD = /\bCANCELAD[OA]\b/i;
 
 function clean(value: string | undefined | null) {
@@ -154,6 +155,27 @@ export function writeNotifications(items: AppNotification[]) {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ day: storageDay(), items: items.slice(0, 100) }));
   } catch {
     // La aplicación sigue mostrando el aviso aunque el navegador bloquee localStorage.
+  }
+}
+
+export function readDismissedNotificationIds(): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(DISMISSED_STORAGE_KEY) || "null") as { day?: string; ids?: string[] } | null;
+    return parsed?.day === storageDay() && Array.isArray(parsed.ids) ? new Set(parsed.ids) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export function dismissNotification(id: string) {
+  if (typeof window === "undefined") return;
+  try {
+    const ids = readDismissedNotificationIds();
+    ids.add(id);
+    window.localStorage.setItem(DISMISSED_STORAGE_KEY, JSON.stringify({ day: storageDay(), ids: [...ids].slice(-200) }));
+  } catch {
+    // La eliminación visual sigue funcionando aunque localStorage esté bloqueado.
   }
 }
 
