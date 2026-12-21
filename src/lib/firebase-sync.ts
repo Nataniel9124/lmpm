@@ -121,6 +121,17 @@ export function operationIdForEnvio(row: {
   return `${envioKey(row)}|ROW:${row.sheetRow}`;
 }
 
+export function liveStateIdForRow(rowKey: string): string {
+  let first = 2166136261;
+  let second = 2246822519;
+  for (let index = 0; index < rowKey.length; index += 1) {
+    const code = rowKey.charCodeAt(index);
+    first = Math.imul(first ^ code, 16777619);
+    second = Math.imul(second ^ (code + index), 2246822519);
+  }
+  return `live-${(first >>> 0).toString(16).padStart(8, "0")}${(second >>> 0).toString(16).padStart(8, "0")}`;
+}
+
 export function createOperation(input: Omit<SyncOperation, "createdAt" | "updatedAt">): SyncOperation {
   return {
     ...input,

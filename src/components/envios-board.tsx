@@ -7,6 +7,7 @@ import { MARKS, envioKey, markById, type SheetOverride } from "@/lib/marks";
 import { dayStamp, extractSku, mueblesFromMueble, quantityFromMueble, skuKey, todaySheetDay, transporteVista } from "@/lib/parse-workbook";
 import type { Envio, SheetPayload } from "@/lib/workbook-types";
 import { createSyncQueue } from "@/lib/sync-queue";
+import { liveStateIdForRow } from "@/lib/firebase-sync";
 
 const ROTULO_KEY = "pys-rotulado";
 const DESPACHO_KEY = "pys-despacho";
@@ -514,6 +515,7 @@ export function EnviosBoard({
     liveRevisionRef.current.set(row.key, revision);
     const next = { ...blankOverride(row.key, color), nota: tagged ? "etiquetado" : null, cliente: row.cliente, mueble: row.mueble, trans: row.trans, venta: row.venta };
     const operationId = `${row.key}|ROW:${row.sheetRow}|REV:${revision}`;
+    const liveStateId = liveStateIdForRow(row.key);
     const firebaseLiveState = import("@/lib/firebase-sync")
       .then(async (firebase) => {
         const updatedBy = typeof window !== "undefined"
@@ -523,7 +525,7 @@ export function EnviosBoard({
           ? window.sessionStorage.getItem("pys-presence-session")?.slice(0, 160) || undefined
           : undefined;
         const published = await firebase.publishLiveState({
-          stateId: operationId,
+          stateId: liveStateId,
           rowKey: row.key,
           sheetRow: row.sheetRow,
           day: row.source.day,
@@ -575,7 +577,7 @@ export function EnviosBoard({
       const updates: Promise<unknown>[] = [];
       if (result.published) updates.push(result.firebase.updateOperationStatus(operationId, status, { error }));
       void firebaseLiveState.then((live) => {
-        if (live?.published) return live.firebase.updateLiveState(operationId, status);
+        if (live?.published) return live.firebase.updateLiveState(liveStateId, status);
         return undefined;
       }).catch((updateError) => {
         console.error("No se pudo actualizar el estado vivo en Firebase", updateError);

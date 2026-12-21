@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createLiveState, createOperation, latestLiveStates, operationIdForEnvio, reconcileLocalOperation } from "./firebase-sync.ts";
+import { createLiveState, createOperation, latestLiveStates, liveStateIdForRow, operationIdForEnvio, reconcileLocalOperation } from "./firebase-sync.ts";
 import { envioKey } from "./marks.ts";
 
 test("createLiveState normaliza el estado vigente sin alterar su estado lógico", () => {
@@ -143,4 +143,12 @@ test("reconcileLocalOperation marca fallido un cambio manual distinto", () => {
     actualTagged: false,
   });
   assert.equal(result?.status, "fallido");
+});
+
+
+test("liveStateIdForRow es estable y corto para sobrescribir un único estado vivo", () => {
+  const rowKey = "envios|LUNES|V-100|CLIENTE|MUEBLE|HERNÁN|ROW:42";
+  assert.equal(liveStateIdForRow(rowKey), liveStateIdForRow(rowKey));
+  assert.match(liveStateIdForRow(rowKey), /^live-[0-9a-f]{16}$/);
+  assert.notEqual(liveStateIdForRow(rowKey), liveStateIdForRow(`${rowKey}|ROW:43`));
 });
