@@ -306,14 +306,21 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
 
     setNotifications((current) => {
       const known = new Set(current.map((item) => item.id));
-      const fresh = result.notifications.filter((item) => !known.has(item.id) && !notificationOriginsRef.current.has(item.id));
+      const fresh = result.notifications.filter((item) =>
+        !known.has(item.id)
+        && item.originSessionId !== presenceSession.current
+        && !notificationOriginsRef.current.has(item.id),
+      );
       if (fresh.length === 0) return current;
       const next = [...fresh, ...current].slice(0, 100);
       writeNotifications(next);
       return next;
     });
 
-    const first = result.notifications[0];
+    const first = result.notifications.find((item) =>
+      item.originSessionId !== presenceSession.current && !notificationOriginsRef.current.has(item.id),
+    );
+    if (!first) return;
     setNotificationToast(first);
     if (notificationToastTimerRef.current !== null) window.clearTimeout(notificationToastTimerRef.current);
     notificationToastTimerRef.current = window.setTimeout(() => setNotificationToast(null), 5000);
@@ -413,7 +420,9 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
         let fresh: AppNotification[] = [];
         setNotifications((current) => {
           const known = new Set(current.map((item) => item.id));
-          fresh = incoming.filter((item) => !known.has(item.id));
+          fresh = incoming.filter((item) =>
+            !known.has(item.id) && item.originSessionId !== presenceSession.current,
+          );
           if (fresh.length === 0) return current;
           const next = [...fresh, ...current].slice(0, 100);
           writeNotifications(next);
@@ -1320,7 +1329,7 @@ function ArmadosView({
 }) {
   const update = useServerFn(updateArmado);
   const [statusFilter, setStatusFilter] = useState("todos");
-  const [dateOrder, setDateOrder] = useState<"asc" | "desc">("desc");
+  const [dateOrder, setDateOrder] = useState<"asc" | "desc">("asc");
   const [draft, setDraft] = useState<Record<string, { separado: string; estado: string }>>({});
   const [saving, setSaving] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -1343,13 +1352,19 @@ function ArmadosView({
     });
   }, [rows]);
 
-  const pendingCount = rows.filter((row) => !/^ENTREGADO$/i.test(row.entrega.trim())).length;
-  const deliveredCount = rows.filter((row) => /^ENTREGADO$/i.test(row.entrega.trim())).length;
-
   const viewed = rows.map((row) => ({
     ...row,
     ...(draft[keyOf(row)] ?? {}),
   }));
+
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const upcoming = viewed.filter((row) => {
+    const stamp = armadoFechaTimestamp(row.fecha);
+    return stamp !== Number.MAX_SAFE_INTEGER && stamp >= todayStart.getTime();
+  });
+  const pendingCount = upcoming.filter((row) => !/^ENTREGADO$/i.test(row.entrega.trim())).length;
+  const deliveredCount = upcoming.filter((row) => /^ENTREGADO$/i.test(row.entrega.trim())).length;
 
   const estadoOptions = useMemo(() => {
     const set = new Set(["ARMADO", "DESARMADO", "EN PROCESO"]);
@@ -1367,7 +1382,7 @@ function ArmadosView({
     return [...set];
   }, [viewed]);
 
-  const filtered = viewed.filter((row) => {
+  const filtered = upcoming.filter((row) => {
     if (only && /^ENTREGADO$/i.test(row.entrega.trim())) return false;
     if (facet !== "todos" && row.fecha !== facet) return false;
     if (statusFilter === "armados" && !/^ARMADO$/i.test(row.estado.trim())) return false;
@@ -1432,13 +1447,16 @@ function ArmadosView({
       </section>
 
       <SearchField value={query} onChange={onQuery} placeholder="Venta, SKU o mueble" />
-      <Chips active={facet} onPick={onFacet} items={[{ id: "todos", label: "Todas las fechas" }, ...[...facets].sort((a, b) => {
+      <Chips active={facet} onPick={onFacet} items={[{ id: "todos", label: "Desde hoy" }, ...[...facets].filter((item) => {
+        const stamp = armadoFechaTimestamp(item.id);
+        return stamp !== Number.MAX_SAFE_INTEGER && stamp >= todayStart.getTime();
+      }).sort((a, b) => {
         const aStamp = armadoFechaTimestamp(a.id);
         const bStamp = armadoFechaTimestamp(b.id);
         if (aStamp === Number.MAX_SAFE_INTEGER) return 1;
         if (bStamp === Number.MAX_SAFE_INTEGER) return -1;
-        return bStamp - aStamp;
-      }).slice(0, 10)]} />
+        return aStamp - bStamp;
+      })]} />
 
       <div className="flex flex-wrap gap-2">
         {[
@@ -1452,8 +1470,8 @@ function ArmadosView({
           </button>
         ))}
         <select value={dateOrder} onChange={(event) => setDateOrder(event.target.value as "asc" | "desc")} className="min-h-11 rounded-xl border border-line bg-card px-3 text-sm font-bold">
-          <option value="desc">Más reciente primero</option>
-          <option value="asc">Más antigua primero</option>
+          <option value="asc">Más próxima primero</option>
+          <option value="desc">Más lejana primero</option>
         </select>
       </div>
 
@@ -1479,6 +1497,14 @@ function ArmadosView({
                 <p className="text-sm text-muted">Venta {row.venta || "Sin venta"}{row.sku ? ` · SKU ${row.sku}` : ""}</p>
                 <h3 className="font-bold">{row.mueble || "Sin mueble"}</h3>
                 <p className={`mt-1 text-sm ${done ? "text-ink" : "text-muted"}`}>{titleDay(row.fecha) || "Sin fecha"}</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  <span className={`rounded-full px-2 py-1 text-xs font-bold ${separado === "SI" ? "bg-deposito-soft text-deposito" : "bg-paper text-muted"}`}>
+                    Separado: {separado || "NO"}
+                  </span>
+                  <span className={`rounded-full px-2 py-1 text-xs font-bold ${estado === "ARMADO" ? "bg-armado text-ink" : estado === "EN PROCESO" ? "bg-pendiente text-ink" : estado === "DESARMADO" ? "bg-desarmado text-ink" : "bg-paper text-muted"}`}>
+                    {estado || "SIN ESTADO"}
+                  </span>
+                </div>
               </div>
               <span className={`inline-flex min-h-8 items-center rounded-full px-2.5 text-sm font-bold ${done ? "bg-card text-ink" : /^PENDIENTE$/i.test(row.entrega.trim()) ? "bg-pendiente text-ink" : "border border-line bg-card text-ink"}`}>
                 {row.entrega || "Sin entrega"}
