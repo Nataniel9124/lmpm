@@ -54,6 +54,7 @@ export type LiveState = {
   updatedBy: string;
   originSessionId?: string;
   revision?: number;
+  createdAt?: unknown;
   updatedAt?: unknown;
 };
 
@@ -181,7 +182,11 @@ export async function publishLiveState(state: Omit<LiveState, "updatedAt">, db?:
   const resolvedDb = await resolveDb(db);
   if (!resolvedDb) return false;
   const normalized = createLiveState(state);
-  await setDoc(doc(resolvedDb, LIVE_STATE_COLLECTION, normalized.stateId), { ...normalized, updatedAt: serverTimestamp() });
+  await setDoc(doc(resolvedDb, LIVE_STATE_COLLECTION, normalized.stateId), {
+    ...normalized,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
   return true;
 }
 
@@ -201,6 +206,30 @@ export function createLiveState(input: Omit<LiveState, "updatedAt">): Omit<LiveS
   if (input.originSessionId) normalized.originSessionId = clean(input.originSessionId).slice(0, 160);
   if (Number.isInteger(input.revision) && (input.revision ?? 0) >= 0) normalized.revision = input.revision;
   return normalized;
+}
+
+function timestampMillis(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "object" && value !== null && "toMillis" in value && typeof value.toMillis === "function") {
+    return value.toMillis();
+  }
+  return 0;
+}
+
+function isNewerLiveState(next: LiveState, previous: LiveState): boolean {
+  const nextTime = timestampMillis(next.createdAt ?? next.updatedAt);
+  const previousTime = timestampMillis(previous.createdAt ?? previous.updatedAt);
+  if (nextTime !== previousTime) return nextTime > previousTime;
+  return (next.revision ?? 0) >= (previous.revision ?? 0);
+}
+
+export function latestLiveStates(states: LiveState[]): LiveState[] {
+  const latest = new Map<string, LiveState>();
+  for (const state of states) {
+    const previous = latest.get(state.rowKey);
+    if (!previous || isNewerLiveState(state, previous)) latest.set(state.rowKey, state);
+  }
+  return [...latest.values()];
 }
 
 export async function updateLiveState(stateId: string, status: LiveStateStatus, db?: Firestore): Promise<boolean> {
@@ -264,13 +293,7 @@ export function listenLiveStates(
       query(collection(resolvedDb, LIVE_STATE_COLLECTION), where("day", "==", day)),
       (snapshot) => {
         if (stopped) return;
-        const latest = new Map<string, LiveState>();
-        for (const item of snapshot.docs) {
-          const state = item.data() as LiveState;
-          const previous = latest.get(state.rowKey);
-          if (!previous || (state.revision ?? 0) >= (previous.revision ?? 0)) latest.set(state.rowKey, state);
-        }
-        listener([...latest.values()]);
+        listener(latestLiveStates(snapshot.docs.map((item) => item.data() as LiveState)));
       },
       (error) => onError?.(error),
     );

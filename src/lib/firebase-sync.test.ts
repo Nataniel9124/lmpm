@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createLiveState, createOperation, operationIdForEnvio, reconcileLocalOperation } from "./firebase-sync.ts";
+import { createLiveState, createOperation, latestLiveStates, operationIdForEnvio, reconcileLocalOperation } from "./firebase-sync.ts";
 import { envioKey } from "./marks.ts";
 
 test("createLiveState normaliza el estado vigente sin alterar su estado lógico", () => {
@@ -63,6 +63,25 @@ test("envioKey no colisiona entre pedidos similares de filas distintas", () => {
     envioKey({ ...base, mueble: `${base.mueble} COLOR BLANCO`, sheetRow: 3432 }),
     envioKey({ ...base, mueble: `${base.mueble} COLOR GRIS`, sheetRow: 3432 }),
   );
+});
+
+test("latestLiveStates prioriza el timestamp del servidor sobre la revisión local", () => {
+  const base = {
+    stateId: "state",
+    rowKey: "row-1",
+    sheetRow: 42,
+    day: "Lunes",
+    cliente: "Cliente",
+    mueble: "Mueble",
+    trans: "HERNÁN",
+    venta: "V-100",
+    tagged: false,
+    status: "pendiente" as const,
+    updatedBy: "Manus",
+  };
+  const older = { ...base, color: "completo", revision: 999, createdAt: { toMillis: () => 1000 } };
+  const newer = { ...base, color: "cancelado", revision: 1, createdAt: { toMillis: () => 2000 } };
+  assert.equal(latestLiveStates([newer, older])[0]?.color, "cancelado");
 });
 
 test("createOperation normaliza campos humanos sin cambiar el contrato", () => {

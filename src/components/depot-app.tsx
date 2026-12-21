@@ -572,10 +572,6 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
             notificationOriginsRef.current.set(state.rowKey, presenceSession.current);
             notificationOriginsRef.current.set(notificationEventId("cancelado", state as unknown as Envio), presenceSession.current);
           }
-          const previousRevision = liveRevisionRef.current.get(state.rowKey) ?? 0;
-          const revision = state.revision ?? 0;
-          if (revision < previousRevision) return false;
-          liveRevisionRef.current.set(state.rowKey, revision);
           return true;
         });
         if (visible.some((state) => state.status === "fallido")) {
