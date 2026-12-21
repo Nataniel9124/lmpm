@@ -286,13 +286,12 @@ export function EnviosBoard({
 
   const transportScopeKeys = useMemo(() => {
     if (facet === "todos") return null;
-    const truck = facet.split(" · ")[0];
     return new Set(
       viewed
-        .filter((row) => (ordering ? row.trans === truck : transporteVista(row) === facet))
+        .filter((row) => transporteVista(row) === facet)
         .map((row) => row.key),
     );
-  }, [viewed, facet, ordering]);
+  }, [viewed, facet]);
 
   const filtered = useMemo(() => viewed.filter((row) => {
     if (selectedSku && skuKey(extractSku(row.mueble)) !== selectedSku) return false;
@@ -302,17 +301,23 @@ export function EnviosBoard({
     if (markFilter !== "todos" && markFilter !== "sin" && row.color !== markFilter) return false;
     return matchesLoose(query, [row.cliente, row.mueble, row.trans]);
   }), [viewed, selectedSku, transportScopeKeys, onlyUntagged, markFilter, query]);
+  // Mantener una segunda guarda exacta evita que una transición de estado o un
+  // ordenamiento manual pueda volver a incorporar filas de otro viaje.
+  const visibleFiltered = useMemo(
+    () => facet === "todos" ? filtered : filtered.filter((row) => transporteVista(row) === facet),
+    [filtered, facet],
+  );
   const selectedRows = selectedSku
-    ? filtered.filter((row) => skuKey(extractSku(row.mueble)) === selectedSku)
+    ? visibleFiltered.filter((row) => skuKey(extractSku(row.mueble)) === selectedSku)
     : [];
-  const resultUnits = filtered.reduce((total, row) => total + row.units, 0);
-  const taggedUnits = filtered.filter((row) => row.tagged).length;
-  const untaggedUnits = filtered.length - taggedUnits;
+  const resultUnits = visibleFiltered.reduce((total, row) => total + row.units, 0);
+  const taggedUnits = visibleFiltered.filter((row) => row.tagged).length;
+  const untaggedUnits = visibleFiltered.length - taggedUnits;
   const stateCounts = MARKS.map((mark) => ({
     ...mark,
-    units: filtered.filter((row) => row.color === mark.id).length,
+    units: visibleFiltered.filter((row) => row.color === mark.id).length,
   })).filter((mark) => mark.units > 0);
-  const unmarkedUnits = filtered.filter((row) => !row.color).length;
+  const unmarkedUnits = visibleFiltered.filter((row) => !row.color).length;
 
   const truck = facet === "todos" ? "" : facet.split(" · ")[0];
   const transportRows = !truck
@@ -328,7 +333,7 @@ export function EnviosBoard({
       ]
     : sheetOrderedTransportRows;
   const rank = new Map(sequence.map((row, index) => [row.key, index]));
-  const sorted = [...filtered].sort((a, b) => (rank.get(a.key) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.key) ?? Number.MAX_SAFE_INTEGER));
+  const sorted = [...visibleFiltered].sort((a, b) => (rank.get(a.key) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.key) ?? Number.MAX_SAFE_INTEGER));
   const shown = sorted.slice(0, limit);
   const packNumbers = new Map(sorted.map((row, index) => [row.key, index + 1]));
   const packing = facet !== "todos";
