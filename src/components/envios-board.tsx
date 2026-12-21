@@ -337,6 +337,7 @@ export function EnviosBoard({
   const shown = sorted.slice(0, limit);
   const packNumbers = new Map(sorted.map((row, index) => [row.key, index + 1]));
   const packing = facet !== "todos";
+  const renderScopeKey = [chosen, facet, query, markFilter, onlyUntagged, selectedSku, limit].join("\u001f");
   const sequenceRef = useRef(sequence);
   sequenceRef.current = sequence;
 
@@ -881,7 +882,7 @@ export function EnviosBoard({
               <th className="px-3 py-2 font-bold">Venta</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody key={`desktop-${renderScopeKey}`}>
             {shown.map((row, index) => {
               const band = bandOf(row);
               const previous = shown[index - 1];
@@ -922,7 +923,7 @@ export function EnviosBoard({
       </div>
       </div>
 
-      <div className={`flex flex-col gap-2 md:hidden ${ordering ? "pl-4" : ""}`}>
+      <div key={`mobile-${renderScopeKey}`} className={`flex flex-col gap-2 md:hidden ${ordering ? "pl-4" : ""}`}>
         {shown.map((row, index) => {
           const mark = markById(row.color);
           const band = bandOf(row);
