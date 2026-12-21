@@ -317,17 +317,20 @@ export function EnviosBoard({
   const truck = facet === "todos" ? "" : facet.split(" · ")[0];
   const transportRows = !truck
     ? []
-    : viewed.filter((row) => (ordering ? row.trans === truck : transporteVista(row) === facet));
+    : viewed.filter((row) => transportScopeKeys?.has(row.key) ?? false);
+  const sheetOrderedTransportRows = transportRows.every((row) => row.sheetRow > 0)
+    ? [...transportRows].sort((a, b) => a.sheetRow - b.sheetRow)
+    : transportRows;
   const sequence = manualKeys
     ? [
-        ...manualKeys.map((key) => transportRows.find((row) => row.key === key)).filter((row): row is ViewRow => Boolean(row)),
-        ...transportRows.filter((row) => !manualKeys.includes(row.key)),
+        ...manualKeys.map((key) => sheetOrderedTransportRows.find((row) => row.key === key)).filter((row): row is ViewRow => Boolean(row)),
+        ...sheetOrderedTransportRows.filter((row) => !manualKeys.includes(row.key)),
       ]
-    : transportRows;
+    : sheetOrderedTransportRows;
   const rank = new Map(sequence.map((row, index) => [row.key, index]));
-  const sorted = [...filtered].sort((a, b) => (rank.get(a.key) ?? 0) - (rank.get(b.key) ?? 0));
+  const sorted = [...filtered].sort((a, b) => (rank.get(a.key) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.key) ?? Number.MAX_SAFE_INTEGER));
   const shown = sorted.slice(0, limit);
-  const packNumbers = new Map(sequence.map((row, index) => [row.key, index + 1]));
+  const packNumbers = new Map(sorted.map((row, index) => [row.key, index + 1]));
   const packing = facet !== "todos";
   const sequenceRef = useRef(sequence);
   sequenceRef.current = sequence;

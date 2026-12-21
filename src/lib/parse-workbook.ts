@@ -613,5 +613,9 @@ export function applyEnvioTail(book: Workbook, rows: FastRow[], replaceWindow: b
     const max = ordered[ordered.length - 1].row;
     book.envios = book.envios.filter((envio) => !envio.sheetRow || envio.sheetRow < min || envio.sheetRow > max || seen.has(envio.sheetRow));
   }
+  const hasCompleteSheetOrder = book.envios.length > 0 && book.envios.every((envio) => envio.sheetRow > 0);
+  if (hasCompleteSheetOrder) {
+    book.envios.sort((a, b) => a.sheetRow - b.sheetRow);
+  }
   book.envioDays.sort((a, b) => dayStamp(a) - dayStamp(b));
 }
