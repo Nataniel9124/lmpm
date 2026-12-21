@@ -623,7 +623,9 @@ export function EnviosBoard({
         } catch {
           setNotice("El cambio se guardó en la hoja, pero no se pudo actualizar el respaldo local.");
         }
-        onRefresh(true);
+        // Firebase ya publicó el estado vivo y mantiene la vista sincronizada.
+        // La reconciliación periódica leerá el Sheet sin interrumpir esta ruta
+        // con una lectura completa potencialmente atrasada.
       } catch {
       void firebaseOperation.then((result) => updateRemote(result, "fallido", "No se pudo guardar el cambio en Apps Script."));
       setPending((current) => {
