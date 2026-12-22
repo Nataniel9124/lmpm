@@ -127,8 +127,6 @@ export function EnviosBoard({
   const [notice, setNotice] = useState<string | null>(null);
   const [savingKeys, setSavingKeys] = useState<Set<string>>(new Set());
   const syncQueueRef = useRef(createSyncQueue());
-  const [place, setPlace] = useState(0);
-  const anchorRef = useRef<HTMLElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
   const railRef = useRef<HTMLDivElement | null>(null);
   const dayBarRef = useRef<HTMLDivElement | null>(null);
@@ -647,32 +645,18 @@ export function EnviosBoard({
     })();
   }
 
-  function open(row: ViewRow, element: HTMLElement) {
+  function open(row: ViewRow) {
     if (isRetiro(row)) return;
-    anchorRef.current = element;
     setSelected(row.key);
-    setPlace((value) => value + 1);
   }
 
   useEffect(() => {
     if (!selected) return;
-    const move = () => setPlace((value) => value + 1);
-    const onDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (popRef.current?.contains(target) || anchorRef.current?.contains(target)) return;
-      setSelected(null);
-    };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setSelected(null);
     };
-    window.addEventListener("scroll", move, true);
-    window.addEventListener("resize", move);
-    document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
     return () => {
-      window.removeEventListener("scroll", move, true);
-      window.removeEventListener("resize", move);
-      document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
   }, [selected]);
@@ -844,14 +828,14 @@ export function EnviosBoard({
               data-envio={row.key}
               role="button"
               tabIndex={0}
-              onClick={(event) => open(row, event.currentTarget)}
+              onClick={() => open(row)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
-                  open(row, event.currentTarget);
+                  open(row);
                 }
               }}
-              className={`relative cursor-pointer rounded-xl border border-line p-3 transition-colors ${isRetiro(row) ? "bg-gray-500/40" : mark?.soft ?? "bg-card"} ${selected === row.key ? "outline outline-2 outline-deposito" : "hover:brightness-95"}`}
+              className={`relative cursor-pointer rounded-xl border border-line p-3 pb-11 transition-colors ${isRetiro(row) ? "bg-gray-500/40" : mark?.soft ?? "bg-card"} ${selected === row.key ? "outline outline-2 outline-deposito" : "hover:brightness-95"}`}
             >
               {ordering ? <DragGrip onPointerDown={(event) => startDrag(row, event)} /> : null}
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -876,8 +860,8 @@ export function EnviosBoard({
               <p className="mt-2 font-bold">{row.mueble}</p>
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
                 <span>{row.venta ? `Venta ${row.venta}` : "Sin venta"}</span>
-                <span className="font-bold text-deposito">{row.units} bulto{row.units === 1 ? "" : "s"}</span>
               </div>
+              <BultosBadge units={row.units} className="absolute right-3 bottom-2" />
             </article>
               );
           })}
@@ -896,6 +880,7 @@ export function EnviosBoard({
               <th className="px-3 py-2 font-bold">Mueble</th>
               <th className="px-3 py-2 font-bold">Transporte</th>
               <th className="px-3 py-2 font-bold">Venta</th>
+              <th className="px-3 py-2 text-right font-bold">Bultos</th>
             </tr>
           </thead>
           <tbody key={`desktop-${renderScopeKey}`}>
@@ -910,10 +895,10 @@ export function EnviosBoard({
                 <Fragment key={row.key}>
                   {split ? (
                     <tr className="bg-deposito-soft">
-                      <td colSpan={packing ? 6 : 5} className="px-3 py-2 text-sm font-bold">{band ? `${band} · ${row.trans}` : `Sin separar · ${row.trans}`}</td>
+                      <td colSpan={packing ? 7 : 6} className="px-3 py-2 text-sm font-bold">{band ? `${band} · ${row.trans}` : `Sin separar · ${row.trans}`}</td>
                     </tr>
                   ) : null}
-                  <tr data-envio={row.key} onClick={(event) => open(row, event.currentTarget)} className={`border-t border-line transition-colors ${held ? "bg-deposito-soft outline outline-2 outline-deposito" : "cursor-pointer"} ${lifted ? "border-dashed opacity-60" : ""} ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : !held && row.color ? markById(row.color)?.soft : ""} ${selected === row.key && !held ? "outline outline-deposito" : ""}`}>
+                  <tr data-envio={row.key} onClick={() => open(row)} className={`border-t border-line transition-colors ${held ? "bg-deposito-soft outline outline-2 outline-deposito" : "cursor-pointer"} ${lifted ? "border-dashed opacity-60" : ""} ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : !held && row.color ? markById(row.color)?.soft : ""} ${selected === row.key && !held ? "outline outline-deposito" : ""}`}>
                     {packing ? (
                       <td className="relative px-3 py-2">
                         {ordering ? <DragGrip onPointerDown={(event) => startDrag(row, event)} /> : null}
@@ -930,6 +915,7 @@ export function EnviosBoard({
                     <td className="max-w-xs px-3 py-2"><MuebleText text={row.mueble} marks={row.resalte} /></td>
                     <td className="px-3 py-2">{transporteVista(row)}</td>
                     <td className="px-3 py-2">{row.venta}</td>
+                    <td className="px-3 py-2 text-right"><BultosBadge units={row.units} /></td>
                   </tr>
                 </Fragment>
               );
@@ -953,7 +939,7 @@ export function EnviosBoard({
               {split ? <p className="rounded-xl bg-deposito-soft px-3 py-2 text-sm font-bold">{band ? `${band} · ${row.trans}` : `Sin separar · ${row.trans}`}</p> : null}
               <div className="relative">
               {ordering ? <DragGrip onPointerDown={(event) => startDrag(row, event)} /> : null}
-              <div data-envio={row.key} onClick={(event) => open(row, event.currentTarget)} className={`rounded-xl border p-3 text-left transition-colors ${held ? "border-deposito bg-deposito-soft" : "cursor-pointer border-line bg-card"} ${lifted ? "border-dashed opacity-60" : ""} ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : !held ? mark?.soft ?? "" : ""}`}>
+              <div data-envio={row.key} onClick={() => open(row)} className={`relative rounded-xl border p-3 pb-11 text-left transition-colors ${held ? "border-deposito bg-deposito-soft" : "cursor-pointer border-line bg-card"} ${lifted ? "border-dashed opacity-60" : ""} ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : !held ? mark?.soft ?? "" : ""}`}>
                 <span className={`mb-2 block h-2 w-16 rounded-sm ${mark?.swatch ?? "bg-line"}`} />
                 <div className="flex items-start justify-between gap-2">
                   <p className="font-bold">
@@ -973,6 +959,7 @@ export function EnviosBoard({
                 </div>
                 <p className="mt-1 text-sm"><MuebleText text={row.mueble} marks={row.resalte} /></p>
                 <p className="mt-1 text-sm text-muted">{transporteVista(row)}{row.venta ? ` · ${row.venta}` : ""}</p>
+                <BultosBadge units={row.units} className="absolute right-3 bottom-2" />
               </div>
               </div>
             </Fragment>
@@ -993,8 +980,6 @@ export function EnviosBoard({
         <StatusPop
           popRef={popRef}
           row={active}
-          anchor={anchorRef.current}
-          place={place}
           onPaint={(color) => {
             void persist(active, color, color === "cancelado" ? false : active.tagged);
             setSelected(null);
@@ -1172,6 +1157,14 @@ function PackMark({ number, done, onToggle, disabled = false }: { number: number
   );
 }
 
+function BultosBadge({ units, className = "" }: { units: number; className?: string }) {
+  return (
+    <span className={`inline-flex rounded-full border border-deposito/30 bg-deposito-soft px-2.5 py-1 text-xs font-bold text-deposito ${className}`}>
+      {units} bulto{units === 1 ? "" : "s"}
+    </span>
+  );
+}
+
 function Swatch({ id }: { id: string | null }) {
   const mark = markById(id);
   return <span className={`inline-block h-4 w-4 rounded-sm ${mark?.swatch ?? "bg-line"}`} title={mark?.label ?? "Sin marca"} />;
@@ -1238,8 +1231,6 @@ function MuebleText({ text, marks }: { text: string; marks: string }) {
 
 function StatusPop({
   row,
-  anchor,
-  place,
   onPaint,
   onTag,
   onClear,
@@ -1248,8 +1239,6 @@ function StatusPop({
   popRef,
 }: {
   row: ViewRow;
-  anchor: HTMLElement | null;
-  place: number;
   onPaint: (color: string | null) => void;
   onTag: () => void;
   onClear: () => void;
@@ -1257,22 +1246,21 @@ function StatusPop({
   saving: boolean;
   popRef: RefObject<HTMLDivElement | null>;
 }) {
-  const [box, setBox] = useState({ top: 80, left: 12 });
   useEffect(() => {
-    const rect = anchor?.getBoundingClientRect();
-    const width = Math.min(340, window.innerWidth - 24);
-    if (!rect) return;
-    const left = Math.min(window.innerWidth - width - 12, Math.max(12, rect.left));
-    const below = rect.bottom + 8;
-    const top = below + 360 > window.innerHeight ? Math.max(12, rect.top - 368) : below;
-    setBox({ top, left });
-  }, [anchor, place, row.key]);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    popRef.current?.focus();
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [popRef]);
 
   return (
-    <div ref={popRef} style={{ top: box.top, left: box.left }} className="fixed z-30 w-[min(340px,calc(100vw-24px))] rounded-2xl border border-line bg-card p-3 shadow-xl">
+    <div className="fixed inset-0 z-50 grid place-items-center overscroll-contain bg-black/45 p-3" onClick={(event) => { event.stopPropagation(); onClose(); }}>
+    <div ref={popRef} role="dialog" aria-modal="true" aria-labelledby="status-dialog-title" tabIndex={-1} onClick={(event) => event.stopPropagation()} className="max-h-[calc(100dvh-24px)] w-[min(420px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-card p-3 shadow-2xl">
       <div className="mb-2 flex items-start justify-between gap-2">
         <div>
-          <p className="font-bold">{row.cliente || "Sin cliente"}</p>
+          <p id="status-dialog-title" className="font-bold">{row.cliente || "Sin cliente"}</p>
           <p className="text-sm text-muted"><MuebleText text={row.mueble} marks={row.resalte} /></p>
         </div>
         <button type="button" onClick={onClose} disabled={saving} className="min-h-9 rounded-lg px-2 text-sm text-muted disabled:opacity-50">{saving ? "Guardando…" : "Cerrar"}</button>
@@ -1295,6 +1283,7 @@ function StatusPop({
       <button type="button" onClick={onClear} disabled={saving} className="mt-2 min-h-11 w-full rounded-xl border border-line font-bold tracking-wide disabled:opacity-50">
         REESTABLECER
       </button>
+    </div>
     </div>
   );
 }
