@@ -46,6 +46,7 @@ type Mode = "deposito" | "oficina";
 const PRESENCE_TTL_MS = 45_000;
 const PRESENCE_NAME_TTL_MS = 30 * 60_000;
 const LIVE_STATE_TTL_MS = 2 * 60_000;
+const USER_INACTIVITY_TIMEOUT_MS = 15 * 60_000;
 
 const NAV: { id: SheetId; name: string; group: Mode; hidden?: boolean }[] = [
   { id: "envios", name: "ENVIOS INTERIOR", group: "deposito" },
@@ -290,6 +291,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const [notificationToast, setNotificationToast] = useState<AppNotification | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const presenceSession = useRef<string>("");
+  const lastUserActivityRef = useRef(Date.now());
   const notificationToastTimerRef = useRef<number | null>(null);
   const notificationSnapshotsRef = useRef(new Map<string, Envio[]>());
   const notificationOriginsRef = useRef(new Map<string, string>());
@@ -369,9 +371,33 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
 
   useEffect(() => {
     if (!presenceName) return;
+    lastUserActivityRef.current = Date.now();
+    const markActivity = () => {
+      lastUserActivityRef.current = Date.now();
+      window.localStorage.setItem("pys-presence-name-at", String(lastUserActivityRef.current));
+    };
+    const activityEvents = ["pointerdown", "keydown", "touchstart", "scroll"] as const;
+    activityEvents.forEach((event) => window.addEventListener(event, markActivity, { passive: true }));
+    const inactivityTimer = window.setInterval(() => {
+      if (Date.now() - lastUserActivityRef.current < USER_INACTIVITY_TIMEOUT_MS) return;
+      window.localStorage.removeItem("pys-presence-name");
+      window.localStorage.removeItem("pys-presence-name-at");
+      window.sessionStorage.removeItem("pys-presence-name");
+      setPresenceName(null);
+      setPresenceInput("");
+      setPresenceUsers([]);
+      setPresenceAction("inactivo");
+    }, 5000);
+    return () => {
+      activityEvents.forEach((event) => window.removeEventListener(event, markActivity));
+      window.clearInterval(inactivityTimer);
+    };
+  }, [presenceName]);
+
+  useEffect(() => {
+    if (!presenceName) return;
     let stopped = false;
     const beat = async () => {
-      window.localStorage.setItem("pys-presence-name-at", String(Date.now()));
       if (!firebasePresenceFailedRef.current) {
         try {
           const firebase = await import("@/lib/firebase-sync");
@@ -503,6 +529,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     if (!clean) return;
     window.localStorage.setItem("pys-presence-name", clean);
     window.localStorage.setItem("pys-presence-name-at", String(Date.now()));
+    lastUserActivityRef.current = Date.now();
     setPresenceName(clean);
     setPresenceInput(clean);
     setEditingPresence(false);
