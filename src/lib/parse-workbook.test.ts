@@ -29,6 +29,22 @@ test("un pedido 2x de un SKU de dos bultos multiplica ambos niveles", () => {
   assert.equal(quantityFromMueble(value), 4);
 });
 
+test("BOX BENETHON 1 1/2PL 100 X 200 cuenta dos bultos", () => {
+  const value = "MO-57029 - BOX BENETHON 1 1/2PL 100 X 200 BLANCO";
+  assert.equal(bultosForMueble(value), 2);
+  assert.equal(quantityFromMueble(value), 2);
+});
+
+test("2X del BOX BENETHON 1 1/2PL 100 X 200 cuenta cuatro bultos", () => {
+  const value = "2X MO-57029 - BOX BENETHON 1 1/2PL 100 X 200 BLANCO";
+  assert.equal(multiplierFromMueble(value), 2);
+  assert.equal(quantityFromMueble(value), 4);
+});
+
+test("la denominación anterior BOX BENETHON 1/2 PL 100 X 200 queda anulada", () => {
+  assert.equal(bultosForMueble("MO-57029 - BOX BENETHON 1/2 PL 100 X 200 BLANCO"), 1);
+});
+
 test("las medidas con espacios tampoco activan el multiplicador", () => {
   assert.equal(multiplierFromMueble("SOMMIER 100 x 200"), 1);
   assert.equal(multiplierFromMueble("SOMMIER 140 x 160"), 1);

@@ -27,7 +27,7 @@ const BULTO_RULES: Array<{ match: RegExp; bultos: number }> = [
   { match: /\bC160BL\b/i, bultos: 2 },
   { match: /BOX\s+BENETHON\s+1\s*PL\b/i, bultos: 2 },
   { match: /BOX\s+BENETHON\s+2\s*PL\b/i, bultos: 2 },
-  { match: /BOX\s+BENETHON\s+1\s*\/\s*2\s*PL\s*100\s*X\s*200/i, bultos: 2 },
+  { match: /BOX\s+BENETHON\s+1\s+1\s*\/\s*2\s*PL\s*100\s*X\s*200/i, bultos: 2 },
   { match: /BOX\s+BENETHON\s+1\s*\/\s*2\s+200\s*X\s*200/i, bultos: 4 },
   { match: /\bOR[-_]?3122\b/i, bultos: 3 },
   { match: /\bLIBE\s*30\s*(?:BL|N)\b/i, bultos: 2 },
