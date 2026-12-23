@@ -603,37 +603,52 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   syncVersionRef.current = meta.syncVersion;
 
   useEffect(() => {
-    let stop = false;
-    const loop = async () => {
-      while (!stop) {
-        if (document.visibilityState === "hidden") {
-          await new Promise((resolve) => window.setTimeout(resolve, 2800));
-          continue;
-        }
+    let stopped = false;
+    let polling = false;
+    let timer: number | null = null;
+    const schedule = (delay: number) => {
+      if (stopped || document.visibilityState === "hidden") return;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => void poll(), delay);
+    };
+    const poll = async () => {
+      if (stopped || polling || document.visibilityState === "hidden") return;
+      polling = true;
+      try {
         const result = await catchFn({ data: { since: syncVersionRef.current } });
-        if (stop) return;
+        if (stopped) return;
         if (result.version) {
           syncVersionRef.current = result.version;
           setMeta((value) => ({ ...value, syncVersion: result.version }));
         }
-        if (result.changed) {
+        if (result.changed && document.visibilityState === "visible") {
           const currentDay = dayRef.current;
           const affectsVisiblePage = result.events?.some((event) =>
             navRef.current !== "envios" || !event.day || event.day === currentDay,
           ) ?? false;
           if (affectsVisiblePage) await refresh(true);
         }
-        await new Promise((resolve) => window.setTimeout(resolve, 2800));
+      } catch {
+        // El próximo sondeo reintentará los fallos transitorios sin generar un bucle rápido.
+      } finally {
+        polling = false;
+        schedule(10_000);
       }
     };
-    const start = window.setTimeout(() => void loop(), 1500);
+    schedule(1500);
     const onVisibility = () => {
-      if (document.visibilityState === "visible") void refresh(false);
+      if (document.visibilityState === "hidden") {
+        if (timer !== null) window.clearTimeout(timer);
+        timer = null;
+        return;
+      }
+      void refresh(false);
+      schedule(0);
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      stop = true;
-      window.clearTimeout(start);
+      stopped = true;
+      if (timer !== null) window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [catchFn, refresh]);
