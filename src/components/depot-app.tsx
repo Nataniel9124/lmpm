@@ -44,7 +44,6 @@ type NavId = "tablero" | SheetId;
 type Mode = "deposito" | "oficina";
 
 const PRESENCE_TTL_MS = 45_000;
-const PRESENCE_NAME_TTL_MS = 30 * 60_000;
 const LIVE_STATE_TTL_MS = 2 * 60_000;
 const USER_INACTIVITY_TIMEOUT_MS = 15 * 60_000;
 
@@ -90,12 +89,17 @@ function stamp(iso: string) {
   }).format(date);
 }
 
-function presenceTimestamp(value: unknown): number {
+function presenceTimestamp(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "object" && value !== null && "toMillis" in value && typeof value.toMillis === "function") {
-    return value.toMillis();
+    try {
+      const timestamp = value.toMillis();
+      return Number.isFinite(timestamp) ? timestamp : null;
+    } catch {
+      return null;
+    }
   }
-  return Date.now();
+  return null;
 }
 
 function matches(query: string, parts: Array<string | undefined>) {
@@ -287,11 +291,14 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const [editingPresence, setEditingPresence] = useState(false);
   const [presenceAction, setPresenceAction] = useState("cargando la hoja");
   const [presenceUsers, setPresenceUsers] = useState<PresenceUser[]>([]);
+  const [isRealtimeActive, setIsRealtimeActiveState] = useState(true);
   const [notifications, setNotifications] = useState<AppNotification[]>(() => readNotifications());
   const [notificationToast, setNotificationToast] = useState<AppNotification | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const presenceSession = useRef<string>("");
   const lastUserActivityRef = useRef(Date.now());
+  const isRealtimeActiveRef = useRef(true);
+  const presenceExpiredRef = useRef(false);
   const notificationToastTimerRef = useRef<number | null>(null);
   const notificationSnapshotsRef = useRef(new Map<string, Envio[]>());
   const notificationOriginsRef = useRef(new Map<string, string>());
@@ -307,16 +314,35 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   navRef.current = nav;
   dayRef.current = day;
   pageRef.current = page;
+  const setRealtimeActive = useCallback((active: boolean) => {
+    isRealtimeActiveRef.current = active;
+    setIsRealtimeActiveState(active);
+  }, []);
 
   useEffect(() => {
     const saved = window.localStorage.getItem("pys-presence-name") || window.sessionStorage.getItem("pys-presence-name");
     const savedAt = Number(window.localStorage.getItem("pys-presence-name-at") || 0);
-    const validSavedName = saved && (!savedAt || Date.now() - savedAt <= PRESENCE_NAME_TTL_MS) ? saved : null;
+    const now = Date.now();
+    const sessionOnlyName = !window.localStorage.getItem("pys-presence-name")
+      ? window.sessionStorage.getItem("pys-presence-name")
+      : null;
+    const validSavedName = saved && (
+      sessionOnlyName
+      || (Number.isFinite(savedAt) && savedAt > 0 && savedAt <= now && now - savedAt < USER_INACTIVITY_TIMEOUT_MS)
+    ) ? saved : null;
     if (validSavedName) {
+      lastUserActivityRef.current = sessionOnlyName ? now : savedAt;
+      presenceExpiredRef.current = false;
+      setRealtimeActive(document.visibilityState === "visible");
       setPresenceName(validSavedName);
       setPresenceInput(validSavedName);
       window.localStorage.setItem("pys-presence-name", validSavedName);
+      window.localStorage.setItem("pys-presence-name-at", String(lastUserActivityRef.current));
     } else {
+      if (saved) {
+        presenceExpiredRef.current = true;
+        setRealtimeActive(false);
+      }
       window.localStorage.removeItem("pys-presence-name");
       window.localStorage.removeItem("pys-presence-name-at");
       window.sessionStorage.removeItem("pys-presence-name");
@@ -325,9 +351,20 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     const session = existing || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     presenceSession.current = session;
     window.sessionStorage.setItem("pys-presence-session", session);
-  }, []);
+  }, [setRealtimeActive]);
 
   const recordActivity = useCallback((action: string) => setPresenceAction(action), []);
+  const expirePresence = useCallback(() => {
+    presenceExpiredRef.current = true;
+    setRealtimeActive(false);
+    window.localStorage.removeItem("pys-presence-name");
+    window.localStorage.removeItem("pys-presence-name-at");
+    window.sessionStorage.removeItem("pys-presence-name");
+    setPresenceName(null);
+    setPresenceInput("");
+    setPresenceUsers([]);
+    setPresenceAction("inactivo");
+  }, [setRealtimeActive]);
 
   const consumeNotifications = useCallback((nextPage: SheetPayload) => {
     if (nextPage.sheet !== "envios") return;
@@ -371,31 +408,27 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
 
   useEffect(() => {
     if (!presenceName) return;
-    lastUserActivityRef.current = Date.now();
     const markActivity = () => {
       lastUserActivityRef.current = Date.now();
       window.localStorage.setItem("pys-presence-name-at", String(lastUserActivityRef.current));
+      if (document.visibilityState === "visible" && !presenceExpiredRef.current) {
+        setRealtimeActive(true);
+      }
     };
     const activityEvents = ["pointerdown", "keydown", "touchstart", "scroll"] as const;
     activityEvents.forEach((event) => window.addEventListener(event, markActivity, { passive: true }));
     const inactivityTimer = window.setInterval(() => {
       if (Date.now() - lastUserActivityRef.current < USER_INACTIVITY_TIMEOUT_MS) return;
-      window.localStorage.removeItem("pys-presence-name");
-      window.localStorage.removeItem("pys-presence-name-at");
-      window.sessionStorage.removeItem("pys-presence-name");
-      setPresenceName(null);
-      setPresenceInput("");
-      setPresenceUsers([]);
-      setPresenceAction("inactivo");
+      expirePresence();
     }, 5000);
     return () => {
       activityEvents.forEach((event) => window.removeEventListener(event, markActivity));
       window.clearInterval(inactivityTimer);
     };
-  }, [presenceName]);
+  }, [expirePresence, presenceName, setRealtimeActive]);
 
   useEffect(() => {
-    if (!presenceName) return;
+    if (!presenceName || !isRealtimeActive) return;
     let stopped = false;
     const beat = async () => {
       if (!firebasePresenceFailedRef.current) {
@@ -419,7 +452,15 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       if (stopped) return;
       if (!result.ok) return;
       const active = await presenceFn({ data: {} });
-      if (!stopped) setPresenceUsers(active.filter((user) => user.sessionId !== presenceSession.current));
+      if (!stopped) {
+        const now = Date.now();
+        setPresenceUsers(active.filter((user) =>
+          user.sessionId !== presenceSession.current
+          && user.action !== "inactivo"
+          && Number.isFinite(user.updatedAt)
+          && now - user.updatedAt <= PRESENCE_TTL_MS,
+        ));
+      }
     };
     void beat();
     const timer = window.setInterval(() => void beat(), 5000);
@@ -430,10 +471,10 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
         return firebase.removePresence(presenceSession.current);
       }).catch(() => undefined);
     };
-  }, [facet, presenceAction, presenceFn, presenceName, sendPresenceFn]);
+  }, [facet, isRealtimeActive, presenceAction, presenceFn, presenceName, sendPresenceFn]);
 
   useEffect(() => {
-    if (!presenceName) return;
+    if (!presenceName || !isRealtimeActive) return;
     firebasePresenceFailedRef.current = false;
     let stopped = false;
     let unsubscribe: () => void = () => undefined;
@@ -442,15 +483,19 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       unsubscribe = firebase.listenPresence(
         (users) => {
           firebasePresenceFailedRef.current = false;
+          const now = Date.now();
           setPresenceUsers(users
-            .filter((user) => user.sessionId !== presenceSession.current)
-            .map((user) => ({
-              sessionId: user.sessionId,
-              name: user.name,
-              action: user.action,
-              updatedAt: presenceTimestamp(user.updatedAt),
-            }))
-            .filter((user) => Date.now() - user.updatedAt <= PRESENCE_TTL_MS));
+            .filter((user) => user.sessionId !== presenceSession.current && user.action !== "inactivo")
+            .flatMap((user) => {
+              const updatedAt = presenceTimestamp(user.updatedAt);
+              if (updatedAt === null || now - updatedAt > PRESENCE_TTL_MS) return [];
+              return [{
+                sessionId: user.sessionId,
+                name: user.name,
+                action: user.action,
+                updatedAt,
+              }];
+            }));
         },
         () => {
           firebasePresenceFailedRef.current = true;
@@ -463,19 +508,19 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       stopped = true;
       unsubscribe();
     };
-  }, [presenceName]);
+  }, [isRealtimeActive, presenceName]);
 
   useEffect(() => {
-    if (!presenceName) return;
+    if (!presenceName || !isRealtimeActive) return;
     const timer = window.setInterval(() => {
       const now = Date.now();
       setPresenceUsers((users) => users.filter((user) => now - user.updatedAt <= PRESENCE_TTL_MS));
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [presenceName]);
+  }, [isRealtimeActive, presenceName]);
 
   useEffect(() => {
-    if (!presenceName) return;
+    if (!presenceName || !isRealtimeActive) return;
     let stopped = false;
     let unsubscribe: () => void = () => undefined;
     void import("@/lib/firebase-sync").then((firebase) => {
@@ -522,14 +567,17 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       stopped = true;
       unsubscribe();
     };
-  }, [presenceName]);
+  }, [isRealtimeActive, presenceName]);
 
   function confirmPresenceName() {
     const clean = presenceInput.trim().replace(/\s+/g, " ").slice(0, 40);
     if (!clean) return;
+    const now = Date.now();
+    presenceExpiredRef.current = false;
     window.localStorage.setItem("pys-presence-name", clean);
-    window.localStorage.setItem("pys-presence-name-at", String(Date.now()));
-    lastUserActivityRef.current = Date.now();
+    window.localStorage.setItem("pys-presence-name-at", String(now));
+    lastUserActivityRef.current = now;
+    setRealtimeActive(document.visibilityState === "visible");
     setPresenceName(clean);
     setPresenceInput(clean);
     setEditingPresence(false);
@@ -603,16 +651,44 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   syncVersionRef.current = meta.syncVersion;
 
   useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        setRealtimeActive(false);
+        return;
+      }
+      if (presenceExpiredRef.current) {
+        setRealtimeActive(false);
+        return;
+      }
+      const now = Date.now();
+      if (presenceName && now - lastUserActivityRef.current >= USER_INACTIVITY_TIMEOUT_MS) {
+        expirePresence();
+        return;
+      }
+      if (presenceName) {
+        lastUserActivityRef.current = now;
+        window.localStorage.setItem("pys-presence-name-at", String(now));
+      }
+      setRealtimeActive(true);
+      if (presenceName) void refresh(false);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    if (document.visibilityState === "hidden") setRealtimeActive(false);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [expirePresence, presenceName, refresh, setRealtimeActive]);
+
+  useEffect(() => {
+    if (!isRealtimeActive || !presenceName) return;
     let stopped = false;
     let polling = false;
     let timer: number | null = null;
     const schedule = (delay: number) => {
-      if (stopped || document.visibilityState === "hidden") return;
+      if (stopped || !isRealtimeActiveRef.current || document.visibilityState === "hidden") return;
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(() => void poll(), delay);
     };
     const poll = async () => {
-      if (stopped || polling || document.visibilityState === "hidden") return;
+      if (stopped || !isRealtimeActiveRef.current || polling || document.visibilityState === "hidden") return;
       polling = true;
       try {
         const result = await catchFn({ data: { since: syncVersionRef.current } });
@@ -636,25 +712,14 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       }
     };
     schedule(1500);
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden") {
-        if (timer !== null) window.clearTimeout(timer);
-        timer = null;
-        return;
-      }
-      void refresh(false);
-      schedule(0);
-    };
-    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       stopped = true;
       if (timer !== null) window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [catchFn, refresh]);
+  }, [catchFn, isRealtimeActive, presenceName, refresh]);
 
   useEffect(() => {
-    if (!presenceName) return;
+    if (!presenceName || !isRealtimeActive) return;
     let stopped = false;
     let unsubscribe: () => void = () => undefined;
     const liveDay = day ?? page?.day ?? "";
@@ -689,7 +754,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       stopped = true;
       unsubscribe();
     };
-  }, [day, page?.day, presenceName, refresh]);
+  }, [day, isRealtimeActive, page?.day, presenceName, refresh]);
 
   useRefetchWhenConnectorReady(meta.pending, refresh);
 
