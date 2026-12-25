@@ -34,8 +34,8 @@ function clean(value: string | undefined | null) {
     .toLocaleUpperCase("es-AR");
 }
 
-export function isCancelledEnvio(row: Pick<Envio, "mueble" | "marcaHoja">) {
-  return row.marcaHoja === "cancelado" || CANCELLED_WORD.test(row.mueble);
+export function isCancelledEnvio(row: Pick<Envio, "mueble" | "marcaHoja" | "estado">) {
+  return clean(row.marcaHoja) === "CANCELADO" || CANCELLED_WORD.test(`${row.mueble} ${row.estado}`);
 }
 
 function skuFrom(mueble: string) {
@@ -67,21 +67,74 @@ export function notificationDayLabel(day: string) {
 }
 
 function rowComposite(row: Envio) {
-  return [row.day, row.cliente, row.mueble, row.trans].map(clean).join("|");
+  return [row.day, row.cliente, skuFrom(row.mueble) || row.mueble, row.trans].map(clean).join("|");
 }
 
-function identityMaps(rows: Envio[]) {
-  const sales = new Map<string, number>();
-  for (const row of rows) {
+function matchEnvioSnapshots(previous: Envio[], next: Envio[]) {
+  const matched = new Map<Envio, Envio>();
+  const unmatchedPrevious = new Set(previous);
+  const countSales = (rows: Envio[]) => {
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      const sale = clean(row.venta);
+      if (sale) counts.set(sale, (counts.get(sale) ?? 0) + 1);
+    }
+    return counts;
+  };
+  const previousSales = countSales(previous);
+  const nextSales = countSales(next);
+  const previousUniqueSales = new Map(
+    previous.filter((row) => {
+      const sale = clean(row.venta);
+      return sale && previousSales.get(sale) === 1;
+    }).map((row) => [clean(row.venta), row]),
+  );
+
+  for (const row of next) {
     const sale = clean(row.venta);
-    if (sale) sales.set(sale, (sales.get(sale) ?? 0) + 1);
+    const old = sale && nextSales.get(sale) === 1 ? previousUniqueSales.get(sale) : undefined;
+    if (old) {
+      matched.set(row, old);
+      unmatchedPrevious.delete(old);
+    }
   }
-  const map = new Map<Envio, string>();
-  for (const row of rows) {
-    const sale = clean(row.venta);
-    map.set(row, sale && sales.get(sale) === 1 ? `venta:${sale}` : `fila:${rowComposite(row)}`);
-  }
-  return map;
+
+  const matchRemainingBy = (keyFor: (row: Envio) => string, accepts: (old: Envio, row: Envio) => boolean = () => true) => {
+    const oldByKey = new Map<string, Envio[]>();
+    for (const old of unmatchedPrevious) {
+      const key = keyFor(old);
+      if (!key) continue;
+      const bucket = oldByKey.get(key) ?? [];
+      bucket.push(old);
+      oldByKey.set(key, bucket);
+    }
+    for (const row of next) {
+      if (matched.has(row)) continue;
+      const key = keyFor(row);
+      if (!key) continue;
+      const old = oldByKey.get(key)?.find((candidate) => unmatchedPrevious.has(candidate) && accepts(candidate, row));
+      if (!old) continue;
+      matched.set(row, old);
+      unmatchedPrevious.delete(old);
+    }
+  };
+
+  // Match the same order despite text corrections, then preserve physical-row identity as a fallback.
+  matchRemainingBy(rowComposite, (old, row) => {
+    const oldSale = clean(old.venta);
+    const nextSale = clean(row.venta);
+    return !oldSale || !nextSale || oldSale === nextSale;
+  });
+  matchRemainingBy(
+    (row) => row.sheetRow > 0 ? String(row.sheetRow) : "",
+    (old, row) => {
+      const oldSale = clean(old.venta);
+      const nextSale = clean(row.venta);
+      return !oldSale || !nextSale || oldSale === nextSale;
+    },
+  );
+
+  return matched;
 }
 
 function eventId(kind: NotificationKind, row: Envio) {
@@ -93,15 +146,12 @@ export function notificationEventId(kind: NotificationKind, row: Envio) {
 }
 
 export function compareEnvioSnapshots(previous: Envio[], next: Envio[]): AppNotification[] {
-  const oldIds = identityMaps(previous);
-  const oldById = new Map([...oldIds].map(([row, id]) => [id, row]));
-  const nextIds = identityMaps(next);
+  const oldByRow = matchEnvioSnapshots(previous, next);
   const events: AppNotification[] = [];
   const now = new Date().toISOString();
 
   for (const row of next) {
-    const id = nextIds.get(row)!;
-    const old = oldById.get(id);
+    const old = oldByRow.get(row);
     const wasCancelled = old ? isCancelledEnvio(old) : false;
     const cancelled = isCancelledEnvio(row);
     if (!old) {

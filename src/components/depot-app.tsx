@@ -620,7 +620,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     try {
       if (current !== "tablero") {
         const loaded = await sheetFn({
-          data: { sheet: current, day: current === "envios" ? requestedDay : undefined },
+          data: { sheet: current, day: current === "envios" ? requestedDay : undefined, fresh },
         });
         if (gen !== requestRef.current) return;
         const nextPage = applyLiveStateOverlay(loaded.page, liveStatesByDayRef.current.get(loaded.page.day ?? ""));

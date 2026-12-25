@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bultosForMueble, mueblesFromMueble, multiplierFromMueble, quantityFromMueble, skuCategoryRank } from "./parse-workbook.ts";
+import { bultosForMueble, mueblesFromMueble, multiplierFromMueble, quantityFromMueble, skuCategoryRank, workWeekDays } from "./parse-workbook.ts";
 
 test("una medida 80x190 no se interpreta como cantidad", () => {
   assert.equal(multiplierFromMueble("COLCHON 80x190"), 1);
@@ -74,4 +74,25 @@ test("el orden por categoría conserva el orden solicitado de placares y roperos
   assert.equal(skuCategoryRank("CE-LIBE30N - ROPERO LIBE 30 NEGRO"), 13);
   assert.equal(skuCategoryRank("C160BL"), 14);
   assert.equal(skuCategoryRank("SKU SIN CATEGORÍA"), null);
+});
+
+test("la semana anterior muestra solo sus días disponibles de lunes a sábado", () => {
+  const days = [
+    "LUNES 14 DE DICIEMBRE",
+    "MARTES 15 DE DICIEMBRE",
+    "VIERNES 18 DE DICIEMBRE",
+    "SABADO 19 DE DICIEMBRE",
+    "LUNES 21 DE DICIEMBRE",
+    "SABADO 26 DE DICIEMBRE",
+  ].map((id) => ({ id, label: id, count: 1 }));
+  const now = new Date("2026-12-25T12:00:00-03:00");
+
+  assert.deepEqual(
+    workWeekDays(days, "LUNES 21 DE DICIEMBRE", -1, now).map((day) => day.id),
+    ["LUNES 14 DE DICIEMBRE", "MARTES 15 DE DICIEMBRE", "VIERNES 18 DE DICIEMBRE", "SABADO 19 DE DICIEMBRE"],
+  );
+  assert.deepEqual(
+    workWeekDays(days, "LUNES 21 DE DICIEMBRE", 0, now).map((day) => day.id),
+    ["LUNES 21 DE DICIEMBRE", "SABADO 26 DE DICIEMBRE"],
+  );
 });

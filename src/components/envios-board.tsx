@@ -4,7 +4,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check } from "lucide
 import { saveOverride } from "@/lib/overrides.functions";
 import { moveEnvio, processSyncOperation } from "@/lib/workbook.functions";
 import { MARKS, envioKey, markById, type SheetOverride } from "@/lib/marks";
-import { dayStamp, extractSku, mueblesFromMueble, quantityFromMueble, skuCategoryRank, skuKey, todaySheetDay, transporteVista } from "@/lib/parse-workbook";
+import { dayStamp, extractSku, mueblesFromMueble, quantityFromMueble, skuCategoryRank, skuKey, todaySheetDay, transporteVista, workWeekDays } from "@/lib/parse-workbook";
 import type { Envio, SheetPayload } from "@/lib/workbook-types";
 import { createSyncQueue } from "@/lib/sync-queue";
 import { liveStateIdForRow } from "@/lib/firebase-sync";
@@ -20,24 +20,7 @@ function latestWorkWeek(days: { id: string; label: string; count: number }[]) {
   if (!dated.length) return days.slice(-6);
   const anchor = dayStamp(todaySheetDay(dated.map((entry) => entry.item.id)));
   const anchorEntry = dated.find((entry) => entry.stamp === anchor) ?? dated.at(-1)!;
-  const year = Math.floor(anchorEntry.stamp / 10000);
-  const month = Math.floor((anchorEntry.stamp % 10000) / 100) - 1;
-  const date = new Date(Date.UTC(year, month, anchorEntry.stamp % 100));
-  const weekday = date.getUTCDay();
-  const mondayOffset = weekday === 0 ? 6 : weekday - 1;
-  const monday = new Date(date);
-  monday.setUTCDate(date.getUTCDate() - mondayOffset);
-  const saturday = new Date(monday);
-  saturday.setUTCDate(monday.getUTCDate() + 5);
-  const from = Date.UTC(monday.getUTCFullYear(), monday.getUTCMonth(), monday.getUTCDate());
-  const to = Date.UTC(saturday.getUTCFullYear(), saturday.getUTCMonth(), saturday.getUTCDate());
-  return dated
-    .filter((entry) => {
-      const value = entry.stamp;
-      const current = Date.UTC(Math.floor(value / 10000), Math.floor((value % 10000) / 100) - 1, value % 100);
-      return current >= from && current <= to;
-    })
-    .map((entry) => entry.item);
+  return workWeekDays(days, anchorEntry.item.id);
 }
 
 type Pending = {
@@ -114,6 +97,7 @@ export function EnviosBoard({
   const moveSheet = useServerFn(moveEnvio);
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const [summaryFilter, setSummaryFilter] = useState("todos");
+  const [showPreviousWeek, setShowPreviousWeek] = useState(false);
   const [transportOpen, setTransportOpen] = useState(false);
   const [selectedSku, setSelectedSku] = useState("");
   const [rotulos, setRotulos] = useState<Set<string>>(new Set());
@@ -141,10 +125,20 @@ export function EnviosBoard({
   const confirmedPaintRef = useRef(new Map<string, { color: string | null; tagged: boolean }>());
   const pendingWriteCountRef = useRef(new Map<string, number>());
 
-  const rail = useMemo(() => latestWorkWeek(page.days ?? []), [page.days]);
+  const currentRail = useMemo(() => latestWorkWeek(page.days ?? []), [page.days]);
+  const previousWeek = useMemo(() => {
+    const anchorDay = currentRail[0]?.id;
+    return anchorDay ? workWeekDays(page.days ?? [], anchorDay, -1) : [];
+  }, [currentRail, page.days]);
+  const showingPreviousWeek = showPreviousWeek && previousWeek.length > 0;
+  const rail = showingPreviousWeek ? previousWeek : currentRail;
   const chosen = selectedDay || page.day || "";
   const ready = !selectedDay || selectedDay === page.day;
   const railIndex = Math.max(0, rail.findIndex((item) => item.id === chosen));
+
+  useEffect(() => {
+    if (!selectedDay) setShowPreviousWeek(false);
+  }, [selectedDay]);
 
   useEffect(() => {
     setRotulos(readFlags(ROTULO_KEY));
@@ -727,8 +721,33 @@ export function EnviosBoard({
 
   const previous = rail[railIndex - 1];
   const following = rail[railIndex + 1];
+  const canGoPrevious = Boolean(previous || (!showingPreviousWeek && previousWeek.length));
+  const canGoFollowing = Boolean(following || (showingPreviousWeek && currentRail.length));
   const dateLabel = shortDay(rail.find((day) => day.id === chosen)?.label || chosen || "Sin día");
   const transportLabel = facet === "todos" ? "Todos" : (page.facets ?? []).find((item) => item.id === facet)?.label ?? "Todos";
+
+  function goPrevious() {
+    if (previous) {
+      onDay(previous.id);
+      return;
+    }
+    const lastPreviousDay = previousWeek.at(-1);
+    if (!showingPreviousWeek && lastPreviousDay) {
+      setShowPreviousWeek(true);
+      onDay(lastPreviousDay.id);
+    }
+  }
+
+  function goFollowing() {
+    if (following) {
+      onDay(following.id);
+      return;
+    }
+    if (showingPreviousWeek && currentRail.length) {
+      setShowPreviousWeek(false);
+      onDay(currentRail[0].id);
+    }
+  }
 
   return (
     <div className="flex flex-col gap-3">
@@ -743,7 +762,7 @@ export function EnviosBoard({
 
       <div className="flex flex-col gap-3">
       <div ref={dayBarRef} className="flex items-center gap-2">
-        <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!previous} onClick={() => previous && onDay(previous.id)} aria-label="Día anterior">
+        <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!canGoPrevious} onClick={goPrevious} aria-label={previous ? "Día anterior" : "Semana anterior"}>
           <ChevronLeft className="h-5 w-5" />
         </button>
         <div ref={railRef} className="flex min-w-0 flex-1 gap-2 overflow-x-auto">
@@ -760,7 +779,7 @@ export function EnviosBoard({
             </button>
           ))}
         </div>
-        <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!following} onClick={() => following && onDay(following.id)} aria-label="Día siguiente">
+        <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!canGoFollowing} onClick={goFollowing} aria-label={following ? "Día siguiente" : "Volver a la semana actual"}>
           <ChevronRight className="h-5 w-5" />
         </button>
       </div>

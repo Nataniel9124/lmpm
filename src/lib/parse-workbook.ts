@@ -243,6 +243,37 @@ export function dayStamp(label: string, now = new Date()): number {
   return year * 10_000 + month * 100 + day;
 }
 
+/** Días disponibles de una semana laboral (lunes a sábado) relativa a una fecha ancla. */
+export function workWeekDays<T extends { id: string }>(
+  days: readonly T[],
+  anchorDay: string,
+  weekOffset = 0,
+  now = new Date(),
+): T[] {
+  const anchor = dayStamp(anchorDay, now);
+  if (!anchor) return [];
+
+  const date = new Date(Date.UTC(Math.floor(anchor / 10_000), Math.floor((anchor % 10_000) / 100) - 1, anchor % 100));
+  const weekday = date.getUTCDay();
+  const mondayOffset = weekday === 0 ? 6 : weekday - 1;
+  const monday = new Date(date);
+  monday.setUTCDate(date.getUTCDate() - mondayOffset + Math.trunc(weekOffset) * 7);
+  const saturday = new Date(monday);
+  saturday.setUTCDate(monday.getUTCDate() + 5);
+  const from = Date.UTC(monday.getUTCFullYear(), monday.getUTCMonth(), monday.getUTCDate());
+  const to = Date.UTC(saturday.getUTCFullYear(), saturday.getUTCMonth(), saturday.getUTCDate());
+
+  return days
+    .map((item) => ({ item, stamp: dayStamp(item.id, now) }))
+    .filter(({ stamp }) => {
+      if (!stamp) return false;
+      const current = Date.UTC(Math.floor(stamp / 10_000), Math.floor((stamp % 10_000) / 100) - 1, stamp % 100);
+      return current >= from && current <= to;
+    })
+    .sort((a, b) => a.stamp - b.stamp)
+    .map(({ item }) => item);
+}
+
 export function todaySheetDay(days: string[], now = new Date()): string {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", {
