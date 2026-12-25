@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bultosForMueble, mueblesFromMueble, multiplierFromMueble, quantityFromMueble, skuCategoryRank, workWeekDays } from "./parse-workbook.ts";
+import { bultosForMueble, mueblesFromMueble, multiplierFromMueble, quantityFromMueble, skuCategoryRank, todaySheetDay, workWeekDays } from "./parse-workbook.ts";
 
 test("una medida 80x190 no se interpreta como cantidad", () => {
   assert.equal(multiplierFromMueble("COLCHON 80x190"), 1);
@@ -95,4 +95,16 @@ test("la semana anterior muestra solo sus días disponibles de lunes a sábado",
     workWeekDays(days, "LUNES 21 DE DICIEMBRE", 0, now).map((day) => day.id),
     ["LUNES 21 DE DICIEMBRE", "SABADO 26 DE DICIEMBRE"],
   );
+});
+
+test("si hoy no tiene filas, no salta a un día de la semana futura", () => {
+  const days = [
+    "LUNES 21 DE DICIEMBRE",
+    "MARTES 22 DE DICIEMBRE",
+    "MIERCOLES 23 DE DICIEMBRE",
+    "JUEVES 24 DE DICIEMBRE",
+    "LUNES 28 DE DICIEMBRE",
+  ];
+
+  assert.equal(todaySheetDay(days, new Date("2026-12-25T12:00:00-03:00")), "JUEVES 24 DE DICIEMBRE");
 });

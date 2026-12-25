@@ -97,7 +97,6 @@ export function EnviosBoard({
   const moveSheet = useServerFn(moveEnvio);
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const [summaryFilter, setSummaryFilter] = useState("todos");
-  const [showPreviousWeek, setShowPreviousWeek] = useState(false);
   const [transportOpen, setTransportOpen] = useState(false);
   const [selectedSku, setSelectedSku] = useState("");
   const [rotulos, setRotulos] = useState<Set<string>>(new Set());
@@ -130,15 +129,11 @@ export function EnviosBoard({
     const anchorDay = currentRail[0]?.id;
     return anchorDay ? workWeekDays(page.days ?? [], anchorDay, -1) : [];
   }, [currentRail, page.days]);
-  const showingPreviousWeek = showPreviousWeek && previousWeek.length > 0;
-  const rail = showingPreviousWeek ? previousWeek : currentRail;
   const chosen = selectedDay || page.day || "";
+  const showingPreviousWeek = Boolean(chosen && previousWeek.some((item) => item.id === chosen));
+  const rail = showingPreviousWeek ? previousWeek : currentRail;
   const ready = !selectedDay || selectedDay === page.day;
   const railIndex = Math.max(0, rail.findIndex((item) => item.id === chosen));
-
-  useEffect(() => {
-    if (!selectedDay) setShowPreviousWeek(false);
-  }, [selectedDay]);
 
   useEffect(() => {
     setRotulos(readFlags(ROTULO_KEY));
@@ -733,7 +728,6 @@ export function EnviosBoard({
     }
     const lastPreviousDay = previousWeek.at(-1);
     if (!showingPreviousWeek && lastPreviousDay) {
-      setShowPreviousWeek(true);
       onDay(lastPreviousDay.id);
     }
   }
@@ -744,7 +738,6 @@ export function EnviosBoard({
       return;
     }
     if (showingPreviousWeek && currentRail.length) {
-      setShowPreviousWeek(false);
       onDay(currentRail[0].id);
     }
   }

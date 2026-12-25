@@ -505,6 +505,18 @@ function dayRange_(sheet, selectedDay, height) {
 }
 
 function dayIndex_() {
+  var fingerprint = fastFingerprint_();
+  var cache = null;
+  var cacheKey = "day_index_" + Utilities.base64EncodeWebSafe(fingerprint).slice(0, 100);
+  try {
+    cache = CacheService.getScriptCache();
+    var cached = cache.get(cacheKey);
+    if (cached) {
+      var parsedCache = JSON.parse(cached);
+      if (parsedCache && parsedCache.ok === true && parsedCache.fingerprint === fingerprint && Array.isArray(parsedCache.days)) return parsedCache;
+    }
+  } catch (error) {}
+
   var sheet = SpreadsheetApp.getActive().getSheetByName(ENVIO_SHEET_NAME_);
   if (!sheet) return { ok: false, error: "No está la hoja " + ENVIO_SHEET_NAME_ + "." };
   var height = Math.max(sheet.getLastRow(), 1);
@@ -536,7 +548,9 @@ function dayIndex_() {
   var days = Object.keys(ranges).map(function (day) {
     return { id: day, label: day, startRow: ranges[day].start, endRow: ranges[day].end, count: ranges[day].count };
   });
-  return { ok: true, fingerprint: fastFingerprint_(), days: days };
+  var result = { ok: true, fingerprint: fingerprint, days: days };
+  try { cache.put(cacheKey, JSON.stringify(result), 300); } catch (error) {}
+  return result;
 }
 
 function highlightSpans_(rich) {

@@ -298,7 +298,15 @@ export function todaySheetDay(days: string[], now = new Date()): string {
   if (days.includes(id)) return id;
   const today = dayStamp(id, now);
   const sorted = [...days].sort((a, b) => dayStamp(a, now) - dayStamp(b, now));
-  return sorted.find((day) => dayStamp(day, now) >= today) ?? sorted.filter((day) => dayStamp(day, now) > 0).at(-1) ?? days.at(-1) ?? "";
+  const currentWeek = workWeekDays(days.map((day) => ({ id: day })), id, 0, now).map((day) => day.id);
+  const currentWeekPast = currentWeek.filter((day) => dayStamp(day, now) <= today);
+  return currentWeekPast.at(-1)
+    ?? currentWeek[0]
+    ?? sorted.filter((day) => dayStamp(day, now) > 0 && dayStamp(day, now) <= today).at(-1)
+    ?? sorted.find((day) => dayStamp(day, now) > today)
+    ?? sorted.filter((day) => dayStamp(day, now) > 0).at(-1)
+    ?? days.at(-1)
+    ?? "";
 }
 
 function bannerLabel(cliente: string, mueble: string): string {
