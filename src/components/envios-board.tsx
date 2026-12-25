@@ -1,8 +1,8 @@
 import { useServerFn } from "@tanstack/react-start";
-import { Fragment, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check } from "lucide-react";
 import { saveOverride } from "@/lib/overrides.functions";
-import { moveEnvio, processSyncOperation } from "@/lib/workbook.functions";
+import { processSyncOperation } from "@/lib/workbook.functions";
 import { MARKS, envioKey, markById, type SheetOverride } from "@/lib/marks";
 import { dayStamp, extractSku, mueblesFromMueble, quantityFromMueble, skuCategoryRank, skuKey, todaySheetDay, transporteVista, workWeekDays } from "@/lib/parse-workbook";
 import type { Envio, SheetPayload } from "@/lib/workbook-types";
@@ -94,20 +94,13 @@ export function EnviosBoard({
 }) {
   const save = useServerFn(saveOverride);
   const processOperation = useServerFn(processSyncOperation);
-  const moveSheet = useServerFn(moveEnvio);
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const [summaryFilter, setSummaryFilter] = useState("todos");
   const [transportOpen, setTransportOpen] = useState(false);
   const [selectedSku, setSelectedSku] = useState("");
   const [rotulos, setRotulos] = useState<Set<string>>(new Set());
   const [despachos, setDespachos] = useState<Set<string>>(new Set());
-  const [manualKeys, setManualKeys] = useState<string[] | null>(null);
-  const [ordering, setOrdering] = useState(false);
   const [categoryOrder, setCategoryOrder] = useState(false);
-  const [pressed, setPressed] = useState<string | null>(null);
-  const [dragging, setDragging] = useState<string | null>(null);
-  const [ghost, setGhost] = useState<{ x: number; y: number; width: number; cliente: string; mueble: string } | null>(null);
-  const [sectionOf, setSectionOf] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [savingKeys, setSavingKeys] = useState<Set<string>>(new Set());
@@ -116,10 +109,6 @@ export function EnviosBoard({
   const railRef = useRef<HTMLDivElement | null>(null);
   const dayBarRef = useRef<HTMLDivElement | null>(null);
   const [compact, setCompact] = useState(false);
-  const manualRef = useRef<string[] | null>(null);
-  const sheetRows = useRef(new Map<string, number>());
-  const movesLeft = useRef(0);
-  const moveQueue = useRef(Promise.resolve());
   const liveRevisionRef = useRef(new Map<string, number>());
   const confirmedPaintRef = useRef(new Map<string, { color: string | null; tagged: boolean }>());
   const pendingWriteCountRef = useRef(new Map<string, number>());
@@ -130,8 +119,17 @@ export function EnviosBoard({
     return anchorDay ? workWeekDays(page.days ?? [], anchorDay, -1) : [];
   }, [currentRail, page.days]);
   const chosen = selectedDay || page.day || "";
+  const chosenWeek = useMemo(() => {
+    const indexed = (page.days ?? []).some((item) => item.id === chosen)
+      ? page.days ?? []
+      : page.day === chosen
+        ? [...(page.days ?? []), { id: chosen, label: chosen, count: page.rows.length }]
+        : page.days ?? [];
+    return chosen ? workWeekDays(indexed, chosen) : [];
+  }, [chosen, page.day, page.days, page.rows.length]);
   const showingPreviousWeek = Boolean(chosen && previousWeek.some((item) => item.id === chosen));
-  const rail = showingPreviousWeek ? previousWeek : currentRail;
+  const rail = showingPreviousWeek ? previousWeek : chosenWeek.length ? chosenWeek : currentRail;
+  const showingCurrentWeek = currentRail.some((item) => item.id === chosen);
   const ready = !selectedDay || selectedDay === page.day;
   const railIndex = Math.max(0, rail.findIndex((item) => item.id === chosen));
 
@@ -287,8 +285,8 @@ export function EnviosBoard({
     if (transportScopeKeys && !transportScopeKeys.has(row.key)) return false;
     return matchesLoose(query, [row.cliente, row.mueble, row.trans]);
   }), [viewed, selectedSku, transportScopeKeys, query]);
-  // Mantener una segunda guarda exacta evita que una transición de estado o un
-  // ordenamiento manual pueda volver a incorporar filas de otro viaje.
+  // Mantener una segunda guarda exacta evita que una transición de estado
+  // vuelva a incorporar filas de otro viaje.
   const visibleFiltered = useMemo(
     () => filteredScope.filter((row) => {
       if (facet !== "todos" && transporteVista(row) !== facet) return false;
@@ -324,29 +322,13 @@ export function EnviosBoard({
     .map((row, index) => ({ row, index, rank: skuCategoryRank(row.mueble) }))
     .sort((a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER) || a.index - b.index)
     .map(({ row }) => row);
-  const sequence = categoryOrder
-    ? categoryOrderedTransportRows
-    : manualKeys
-    ? [
-        ...manualKeys.map((key) => sheetOrderedTransportRows.find((row) => row.key === key)).filter((row): row is ViewRow => Boolean(row)),
-        ...sheetOrderedTransportRows.filter((row) => !manualKeys.includes(row.key)),
-      ]
-    : sheetOrderedTransportRows;
+  const sequence = categoryOrder ? categoryOrderedTransportRows : sheetOrderedTransportRows;
   const rank = new Map(sequence.map((row, index) => [row.key, index]));
   const sorted = [...visibleFiltered].sort((a, b) => (rank.get(a.key) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.key) ?? Number.MAX_SAFE_INTEGER));
   const shown = sorted.slice(0, limit);
   const packNumbers = new Map(sorted.map((row, index) => [row.key, index + 1]));
   const packing = facet !== "todos";
   const renderScopeKey = [chosen, facet, query, summaryFilter, selectedSku, limit].join("\u001f");
-  const sequenceRef = useRef(sequence);
-  sequenceRef.current = sequence;
-
-  useEffect(() => {
-    if (movesLeft.current > 0) return;
-    const map = new Map<string, number>();
-    for (const row of viewed) if (row.sheetRow) map.set(row.key, row.sheetRow);
-    sheetRows.current = map;
-  }, [viewed]);
 
   function toggleFlag(key: string, current: Set<string>, set: (value: Set<string>) => void, storage: string) {
     if (storage === ROTULO_KEY) onActivity("confirmando rotulación");
@@ -361,135 +343,12 @@ export function EnviosBoard({
     setSummaryFilter((current) => current === filter ? "todos" : filter);
   }
 
-  function setManual(keys: string[] | null) {
-    manualRef.current = keys;
-    setManualKeys(keys);
-  }
-
   useEffect(() => {
-    setOrdering(false);
     setCategoryOrder(false);
-    setSectionOf({});
-    setManual(null);
   }, [facet, chosen]);
 
-  useEffect(() => {
-    const manual = manualRef.current;
-    if (!manual || facet === "todos") return;
-    const current = viewed.filter((row) => facet !== "todos" && row.trans === facet.split(" · ")[0]).map((row) => row.key);
-    const pending = manual.filter((key) => current.includes(key));
-    if (current.join("|") === pending.join("|")) setManual(null);
-  }, [viewed, facet]);
-
-  function rememberSheet(from: number, want: number) {
-    const next = new Map(sheetRows.current);
-    for (const [id, rowNo] of next) {
-      if (rowNo === from) next.set(id, want);
-      else if (from < want && rowNo > from && rowNo <= want) next.set(id, rowNo - 1);
-      else if (want < from && rowNo >= want && rowNo < from) next.set(id, rowNo + 1);
-    }
-    sheetRows.current = next;
-  }
-
-  async function relocate(key: string, neighbor: string, place: "before" | "after") {
-    const from = sheetRows.current.get(key) ?? 0;
-    const other = sheetRows.current.get(neighbor) ?? 0;
-    if (!from || !other || from === other) {
-      if (!from) setNotice("Para guardar el orden en la hoja hay que publicar el script nuevo.");
-      return;
-    }
-    const want = place === "before"
-      ? (from < other ? other - 1 : other)
-      : (from < other ? other : other + 1);
-    if (!want || want === from) return;
-    const moved = await moveSheet({ data: { from, to: want } });
-    if (!moved.ok) {
-      setNotice(moved.error);
-      return;
-    }
-    rememberSheet(from, want);
-  }
-
-  function queueMove(key: string, neighbor: string, place: "before" | "after") {
-    movesLeft.current += 1;
-    moveQueue.current = moveQueue.current.then(async () => {
-      try {
-        await relocate(key, neighbor, place);
-      } finally {
-        movesLeft.current -= 1;
-        if (movesLeft.current === 0) onRefresh();
-      }
-    });
-  }
-
-  function insertKey(key: string, neighbor: string, place: "before" | "after") {
-    const keys = (manualRef.current ?? sequenceRef.current.map((item) => item.key)).filter((item) => item !== key);
-    const at = keys.indexOf(neighbor);
-    if (at < 0) return false;
-    keys.splice(place === "before" ? at : at + 1, 0, key);
-    if (manualRef.current?.join("|") === keys.join("|")) return false;
-    setManual(keys);
-    const neighborRow = sequenceRef.current.find((item) => item.key === neighbor);
-    if (neighborRow) setSectionOf((current) => ({ ...current, [key]: current[neighbor] ?? neighborRow.vuelta }));
-    return true;
-  }
-
-  function startDrag(row: ViewRow, event: ReactPointerEvent<HTMLElement>) {
-    if (!ordering || event.button !== 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const pointerId = event.pointerId;
-    const startY = event.clientY;
-    const card = event.currentTarget.closest("[data-envio]") ?? event.currentTarget.parentElement?.querySelector("[data-envio]");
-    const width = card?.getBoundingClientRect().width ?? 280;
-    const before = (manualRef.current ?? sequenceRef.current.map((item) => item.key)).join("|");
-    let active = false;
-    let last: { neighbor: string; place: "before" | "after" } | null = null;
-    setPressed(row.key);
-    const finish = (ev: PointerEvent) => {
-      if (ev.pointerId !== pointerId) return;
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", finish);
-      document.body.style.removeProperty("user-select");
-      document.body.style.touchAction = "";
-      setPressed(null);
-      setDragging(null);
-      setGhost(null);
-      if (!active || !last) return;
-      const after = (manualRef.current ?? []).join("|");
-      if (!after || after === before) return;
-      queueMove(row.key, last.neighbor, last.place);
-    };
-    const move = (ev: PointerEvent) => {
-      if (ev.pointerId !== pointerId) return;
-      if (!active) {
-        if (Math.abs(ev.clientY - startY) < 8) return;
-        active = true;
-        if (!manualRef.current) setManual(sequenceRef.current.map((item) => item.key));
-        document.body.style.setProperty("user-select", "none");
-        document.body.style.touchAction = "none";
-        setDragging(row.key);
-        setGhost({ x: ev.clientX, y: ev.clientY, width: Math.min(width, 440), cliente: row.cliente, mueble: row.mueble });
-      }
-      ev.preventDefault();
-      if (ev.clientY < 72) window.scrollBy(0, -12);
-      else if (ev.clientY > window.innerHeight - 72) window.scrollBy(0, 12);
-      setGhost((current) => (current ? { ...current, x: ev.clientX, y: ev.clientY } : current));
-      const hit = document.elementFromPoint(ev.clientX, ev.clientY)?.closest("[data-envio]");
-      const target = hit?.getAttribute("data-envio");
-      if (!target || target === row.key) return;
-      const rect = hit?.getBoundingClientRect();
-      const place = rect && ev.clientY > rect.top + rect.height / 2 ? "after" : "before";
-      if (insertKey(row.key, target, place)) last = { neighbor: target, place };
-    };
-    window.addEventListener("pointermove", move, { passive: false });
-    window.addEventListener("pointerup", finish);
-    window.addEventListener("pointercancel", finish);
-  }
-
   function bandOf(row: ViewRow) {
-    return sectionOf[row.key] ?? row.vuelta;
+    return row.vuelta;
   }
   const active = viewed.find((row) => row.key === selected) ?? null;
 
@@ -716,7 +575,7 @@ export function EnviosBoard({
 
   const previous = rail[railIndex - 1];
   const following = rail[railIndex + 1];
-  const canGoPrevious = Boolean(previous || (!showingPreviousWeek && previousWeek.length));
+  const canGoPrevious = Boolean(previous || (showingCurrentWeek && previousWeek.length));
   const canGoFollowing = Boolean(following || (showingPreviousWeek && currentRail.length));
   const dateLabel = shortDay(rail.find((day) => day.id === chosen)?.label || chosen || "Sin día");
   const transportLabel = facet === "todos" ? "Todos" : (page.facets ?? []).find((item) => item.id === facet)?.label ?? "Todos";
@@ -727,7 +586,7 @@ export function EnviosBoard({
       return;
     }
     const lastPreviousDay = previousWeek.at(-1);
-    if (!showingPreviousWeek && lastPreviousDay) {
+    if (showingCurrentWeek && lastPreviousDay) {
       onDay(lastPreviousDay.id);
     }
   }
@@ -878,14 +737,9 @@ export function EnviosBoard({
 
       <div className="flex flex-wrap items-center gap-2">
         {packing ? (
-          <>
-            <button type="button" aria-pressed={categoryOrder} onClick={() => { setCategoryOrder((value) => !value); setOrdering(false); }} className={`min-h-11 rounded-xl px-3 font-bold ${categoryOrder ? "bg-deposito text-paper" : "border border-line bg-card"}`}>
+          <button type="button" aria-pressed={categoryOrder} onClick={() => setCategoryOrder((value) => !value)} className={`min-h-11 rounded-xl px-3 font-bold ${categoryOrder ? "bg-deposito text-paper" : "border border-line bg-card"}`}>
               {categoryOrder ? "Orden por categoría: activo" : "Ordenar por categoría"}
-            </button>
-            <button type="button" aria-pressed={ordering} onClick={() => { setOrdering((value) => !value); setCategoryOrder(false); }} className={`min-h-11 rounded-xl px-3 font-bold ${ordering ? "bg-deposito text-paper" : "border border-line bg-card"}`}>
-              {ordering ? "Listo" : "Orden manual"}
-            </button>
-          </>
+          </button>
         ) : null}
       </div>
       </div>
@@ -912,7 +766,6 @@ export function EnviosBoard({
               }}
               className={`relative cursor-pointer rounded-xl border border-line p-3 pb-11 transition-colors ${isRetiro(row) ? "bg-gray-500/40" : mark?.soft ?? "bg-card"} ${selected === row.key ? "outline outline-2 outline-deposito" : "hover:brightness-95"}`}
             >
-              {ordering ? <DragGrip onPointerDown={(event) => startDrag(row, event)} /> : null}
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <p className="text-xs font-bold uppercase text-muted">Comprador</p>
@@ -944,8 +797,8 @@ export function EnviosBoard({
         </div>
       ) : (
       <>
-      <div className={`hidden md:block ${ordering ? "pl-4" : ""}`}>
-      <div className={`rounded-xl border border-line bg-card ${ordering ? "overflow-visible" : "overflow-hidden"}`}>
+      <div className="hidden md:block">
+      <div className="overflow-hidden rounded-xl border border-line bg-card">
         <table className="w-full text-left text-sm">
           <thead className="bg-paper text-xs tracking-wide text-muted uppercase">
             <tr>
@@ -964,8 +817,6 @@ export function EnviosBoard({
               const previous = shown[index - 1];
               const split = Boolean(band || (previous && bandOf(previous))) && (!previous || bandOf(previous) !== band || previous.trans !== row.trans);
               const number = packNumbers.get(row.key);
-              const lifted = dragging === row.key;
-              const held = pressed === row.key || lifted;
               return (
                 <Fragment key={row.key}>
                   {split ? (
@@ -973,10 +824,9 @@ export function EnviosBoard({
                       <td colSpan={packing ? 7 : 6} className="px-3 py-2 text-sm font-bold">{band ? `${band} · ${row.trans}` : `Sin separar · ${row.trans}`}</td>
                     </tr>
                   ) : null}
-                  <tr data-envio={row.key} onClick={() => open(row)} className={`border-t border-line transition-colors ${held ? "bg-deposito-soft outline outline-2 outline-deposito" : "cursor-pointer"} ${lifted ? "border-dashed opacity-60" : ""} ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : !held && row.color ? markById(row.color)?.soft : ""} ${selected === row.key && !held ? "outline outline-deposito" : ""}`}>
+                  <tr data-envio={row.key} onClick={() => open(row)} className={`cursor-pointer border-t border-line transition-colors ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : row.color ? markById(row.color)?.soft : ""} ${selected === row.key ? "outline outline-deposito" : ""}`}>
                     {packing ? (
-                      <td className="relative px-3 py-2">
-                        {ordering ? <DragGrip onPointerDown={(event) => startDrag(row, event)} /> : null}
+                      <td className="px-3 py-2">
                         <PackMark
                           number={number ?? 0}
                           done={rotulos.has(row.key)}
@@ -986,7 +836,7 @@ export function EnviosBoard({
                       </td>
                     ) : null}
                     <td className="px-3 py-2"><Swatch id={row.color} /></td>
-                    <td className="px-3 py-2 font-bold"><span className="inline-flex flex-wrap items-center gap-2">{lifted ? "Soltar aquí" : row.cliente || "Sin cliente"}{!lifted && row.color === "cancelado" ? <CancelBadge /> : !lifted && row.tagged ? <TagBadge /> : null}</span></td>
+                    <td className="px-3 py-2 font-bold"><span className="inline-flex flex-wrap items-center gap-2">{row.cliente || "Sin cliente"}{row.color === "cancelado" ? <CancelBadge /> : row.tagged ? <TagBadge /> : null}</span></td>
                     <td className="max-w-xs px-3 py-2"><MuebleText text={row.mueble} marks={row.resalte} /></td>
                     <td className="px-3 py-2">{transporteVista(row)}</td>
                     <td className="px-3 py-2">{row.venta}</td>
@@ -1000,21 +850,17 @@ export function EnviosBoard({
       </div>
       </div>
 
-      <div key={`mobile-${renderScopeKey}`} className={`flex flex-col gap-2 md:hidden ${ordering ? "pl-4" : ""}`}>
+      <div key={`mobile-${renderScopeKey}`} className="flex flex-col gap-2 md:hidden">
         {shown.map((row, index) => {
           const mark = markById(row.color);
           const band = bandOf(row);
           const previous = shown[index - 1];
           const split = Boolean(band || (previous && bandOf(previous))) && (!previous || bandOf(previous) !== band || previous.trans !== row.trans);
           const number = packNumbers.get(row.key);
-          const lifted = dragging === row.key;
-          const held = pressed === row.key || lifted;
           return (
             <Fragment key={row.key}>
               {split ? <p className="rounded-xl bg-deposito-soft px-3 py-2 text-sm font-bold">{band ? `${band} · ${row.trans}` : `Sin separar · ${row.trans}`}</p> : null}
-              <div className="relative">
-              {ordering ? <DragGrip onPointerDown={(event) => startDrag(row, event)} /> : null}
-              <div data-envio={row.key} onClick={() => open(row)} className={`relative rounded-xl border p-3 pb-11 text-left transition-colors ${held ? "border-deposito bg-deposito-soft" : "cursor-pointer border-line bg-card"} ${lifted ? "border-dashed opacity-60" : ""} ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : !held ? mark?.soft ?? "" : ""}`}>
+              <div data-envio={row.key} onClick={() => open(row)} className={`relative cursor-pointer rounded-xl border p-3 pb-11 text-left transition-colors ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : mark?.soft ?? "bg-card"}`}>
                 <span className={`mb-2 block h-2 w-16 rounded-sm ${mark?.swatch ?? "bg-line"}`} />
                 <div className="flex items-start justify-between gap-2">
                   <p className="font-bold">
@@ -1028,14 +874,13 @@ export function EnviosBoard({
                         />
                       </span>
                     ) : null}
-                    {lifted ? "Soltar aquí" : row.cliente || "Sin cliente"}{!lifted && row.color === "cancelado" ? <span className="ml-2"><CancelBadge /></span> : !lifted && row.tagged ? <span className="ml-2"><TagBadge /></span> : null}
+                    {row.cliente || "Sin cliente"}{row.color === "cancelado" ? <span className="ml-2"><CancelBadge /></span> : row.tagged ? <span className="ml-2"><TagBadge /></span> : null}
                   </p>
                   <Swatch id={row.color} />
                 </div>
                 <p className="mt-1 text-sm"><MuebleText text={row.mueble} marks={row.resalte} /></p>
                 <p className="mt-1 text-sm text-muted">{transporteVista(row)}{row.venta ? ` · ${row.venta}` : ""}</p>
                 <BultosBadge units={row.units} className="absolute right-3 bottom-2" />
-              </div>
               </div>
             </Fragment>
           );
@@ -1072,20 +917,6 @@ export function EnviosBoard({
         />
       ) : null}
 
-      {ghost ? (
-        <div
-          className="pointer-events-none fixed z-50 rounded-2xl border-2 border-deposito bg-card p-3 shadow-2xl"
-          style={{
-            top: Math.max(12, ghost.y - 28),
-            left: `clamp(12px, ${ghost.x - 28}px, calc(100vw - ${ghost.width + 12}px))`,
-            width: ghost.width,
-          }}
-        >
-          <p className="font-bold">{ghost.cliente || "Sin cliente"}</p>
-          <p className="mt-1 line-clamp-2 text-sm text-muted">{ghost.mueble || "Sin mueble"}</p>
-        </div>
-      ) : null}
-
       <button
         className={`fixed left-5 bottom-5 z-30 grid h-12 w-12 place-items-center rounded-full bg-deposito text-paper shadow-lg transition duration-300 ${compact ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-4 opacity-0"}`}
         aria-label="Volver a los filtros"
@@ -1093,19 +924,6 @@ export function EnviosBoard({
         <ChevronUp className="h-6 w-6" />
       </button>
     </div>
-  );
-}
-
-function DragGrip({ onPointerDown }: { onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => void }) {
-  return (
-    <button
-      type="button"
-      aria-label="Arrastrar para ordenar"
-      data-grip=""
-      onPointerDown={onPointerDown}
-      onClick={(event) => event.stopPropagation()}
-      className="absolute top-1/2 -left-4 z-10 h-8 w-1.5 -translate-y-1/2 touch-none cursor-grab rounded-full bg-muted active:bg-deposito"
-    />
   );
 }
 
