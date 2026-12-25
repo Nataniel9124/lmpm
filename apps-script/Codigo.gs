@@ -25,7 +25,7 @@ function doGet(e) {
     if (parameter_(e, "tail") === "1") return jsonResponse_(tail_());
     if (parameter_(e, "events") === "1") return jsonResponse_(changeFeed_(String(parameter_(e, "since") || "")));
     if (parameter_(e, "presence") === "1") return jsonResponse_(readPresence_());
-    if (parameter_(e, "days") === "1") return jsonResponse_(dayIndex_());
+    if (parameter_(e, "days") === "1") return jsonResponse_(dayIndex_(String(parameter_(e, "sheet") || "")));
     if (parameter_(e, "sheet")) return textResponse_(exportSheet_(String(parameter_(e, "sheet")), String(parameter_(e, "day") || "")));
     var cached = readExportCache_();
     if (cached) return textResponse_(cached);
@@ -168,6 +168,8 @@ function instalar() {
   try {
     PropertiesService.getScriptProperties().setProperty("version", String(new Date().getTime()));
     invalidarCache_();
+    var armadosSheet = spreadsheet.getSheetByName("MUEBLES ARMADOS");
+    if (armadosSheet) inicializarArmadosBaseline_(armadosSheet);
   } catch (error) {
     warnings.push("Estado inicial: " + String(error));
   }
@@ -183,9 +185,15 @@ function marcarCambio(e) {
   var revision = String(new Date().getTime());
   props.setProperty("version", revision);
   invalidarCache_();
+  // onChange puede no incluir range: revisar igualmente el crecimiento del final.
+  var armadosSheet = SpreadsheetApp.getActive().getSheetByName("MUEBLES ARMADOS");
+  if (armadosSheet) registrarNuevosArmados_(armadosSheet, revision, e);
   if (!e || !e.range) return;
   var range = e.range;
   var sheet = range.getSheet();
+  if (sheet.getName() === "MUEBLES ARMADOS") {
+    return;
+  }
   if (sheet.getName() !== ENVIO_SHEET_NAME_) return;
   var height = Math.min(range.getNumRows(), 8);
   var start = range.getRow();
@@ -332,10 +340,11 @@ function exportBook_() {
 function exportSheet_(name, day) {
   var sheet = SpreadsheetApp.getActive().getSheetByName(name === "ENVIOS INTERIOR" ? ENVIO_SHEET_NAME_ : name);
   if (!sheet) return JSON.stringify({ ok: false, error: "No existe la pestaña solicitada: " + name });
-  var cacheable = sheet.getName() === ENVIO_SHEET_NAME_ && Boolean(day);
+  var isArmados = sheet.getName() === "MUEBLES ARMADOS";
+  var cacheable = (sheet.getName() === ENVIO_SHEET_NAME_ || isArmados) && Boolean(day);
   var fingerprint = cacheable ? fastFingerprint_() : "";
   var cacheKey = cacheable
-    ? "day_" + Utilities.base64EncodeWebSafe(String(day)).slice(0, 80) + "_fp_" + Utilities.base64EncodeWebSafe(fingerprint).slice(0, 80)
+    ? "sheet_" + Utilities.base64EncodeWebSafe(sheet.getName()).slice(0, 40) + "_day_" + Utilities.base64EncodeWebSafe(String(day)).slice(0, 80) + "_fp_" + Utilities.base64EncodeWebSafe(fingerprint).slice(0, 80)
     : "";
   if (cacheable) {
     try {
@@ -357,6 +366,9 @@ function exportSheet_(name, day) {
         parts.push(row.map(csvCell_).join(","));
       });
     }
+  } else if (isArmados) {
+    if (!day) return JSON.stringify({ ok: false, error: "Indicá day para exportar MUEBLES ARMADOS." });
+    exportArmadosDay_(sheet, day, parts);
   } else {
     sheet.getDataRange().getDisplayValues().forEach(function (row) {
       if (!row.some(function (cell) { return String(cell).trim(); })) return;
@@ -414,6 +426,27 @@ function exportDayKey_(value) {
     .replace(/\bNOVIEMRE\b/g, "NOVIEMBRE");
   var match = /^(LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO|DOMINGO)\s+0?(\d{1,2})(?:\s+DE)?\s+(ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE)\b/.exec(text);
   return match ? match[1] + " " + Number(match[2]) + " DE " + match[3] : "";
+}
+
+function armadoDayKey_(value) {
+  var text = norm_(value).replace(/\s+/g, " ").trim();
+  var months = { ENERO: 1, FEBRERO: 2, MARZO: 3, ABRIL: 4, MAYO: 5, JUNIO: 6, JULIO: 7, AGOSTO: 8, SEPTIEMBRE: 9, OCTUBRE: 10, NOVIEMBRE: 11, DICIEMBRE: 12 };
+  var serial = /^\d{5}$/.test(text) ? Number(text) : 0;
+  if (serial >= 30000 && serial <= 80000) {
+    var serialDate = new Date(Date.UTC(1899, 11, 30) + serial * 86400000);
+    return String(serialDate.getUTCDate()) + "/" + String(serialDate.getUTCMonth() + 1) + "/" + String(serialDate.getUTCFullYear());
+  }
+  var iso = /(?:^|\D)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\D|$)/.exec(text);
+  var numeric = iso ? null : /(?:^|\D)(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?(?:\D|$)/.exec(text);
+  var words = /(?:LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO|DOMINGO)?\s*(\d{1,2})\s+DE\s+(ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE)(?:\s+DE\s+(\d{4}))?/.exec(text);
+  var day, month, year;
+  if (iso) { year = Number(iso[1]); month = Number(iso[2]); day = Number(iso[3]); }
+  else if (numeric) { day = Number(numeric[1]); month = Number(numeric[2]); year = numeric[3] ? Number(numeric[3].length === 2 ? "20" + numeric[3] : numeric[3]) : new Date().getFullYear(); }
+  else if (words) { day = Number(words[1]); month = months[words[2]]; year = Number(words[3] || new Date().getFullYear()); }
+  else return "";
+  var date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return "";
+  return String(day) + "/" + String(month) + "/" + String(year);
 }
 
 function exportEnvios_(sheet, parts, day) {
@@ -504,53 +537,163 @@ function dayRange_(sheet, selectedDay, height) {
   return ranges[selectedDay] || null;
 }
 
-function dayIndex_() {
-  var fingerprint = fastFingerprint_();
-  var cache = null;
-  var cacheKey = "day_index_" + Utilities.base64EncodeWebSafe(fingerprint).slice(0, 100);
+function dayIndex_(selectedSheet) {
+  if (selectedSheet === "MUEBLES ARMADOS") return armadoDayIndex_();
+  var fingerprint = fastFingerprint_(), cacheKey = "day_index_" + Utilities.base64EncodeWebSafe(fingerprint).slice(0, 100), cache;
   try {
     cache = CacheService.getScriptCache();
     var cached = cache.get(cacheKey);
-    if (cached) {
-      var parsedCache = JSON.parse(cached);
-      if (parsedCache && parsedCache.ok === true && parsedCache.fingerprint === fingerprint && Array.isArray(parsedCache.days)) return parsedCache;
-    }
+    if (cached) { var parsed = JSON.parse(cached); if (parsed && parsed.ok && parsed.fingerprint === fingerprint) return parsed; }
   } catch (error) {}
-
   var sheet = SpreadsheetApp.getActive().getSheetByName(ENVIO_SHEET_NAME_);
   if (!sheet) return { ok: false, error: "No está la hoja " + ENVIO_SHEET_NAME_ + "." };
-  var height = Math.max(sheet.getLastRow(), 1);
-  var markers = sheet.getRange(1, 1, height, Math.min(5, sheet.getLastColumn())).getDisplayValues();
-  var ranges = {};
-  var current = "";
-  var start = 0;
+  var height = Math.max(sheet.getLastRow(), 1), markers = sheet.getRange(1, 1, height, Math.min(8, sheet.getLastColumn())).getDisplayValues();
+  var ranges = {}, current = "", start = 0;
   for (var i = 0; i < markers.length; i++) {
-    var found = exportDayKey_(markers[i].join(" "));
-    if (!found) continue;
-    if (current && start) {
-      if (!ranges[current]) ranges[current] = { start: start, end: i, count: 0 };
-      else ranges[current].end = i;
-    }
-    current = found;
-    start = i + 1;
+    var found = exportDayKey_(markers[i].join(" ")); if (!found) continue;
+    if (current && start) { if (!ranges[current]) ranges[current] = { start: start, end: i, count: 0 }; else ranges[current].end = i; }
+    current = found; start = i + 1;
   }
-  if (current && start) {
-    if (!ranges[current]) ranges[current] = { start: start, end: height, count: 0 };
-    else ranges[current].end = height;
-  }
-  Object.keys(ranges).forEach(function (day) {
-    var range = ranges[day];
-    for (var row = range.start; row <= range.end; row++) {
-      var values = markers[row - 1] || [];
-      if (String(values[0] || "").trim() && !exportDayKey_(values.join(" "))) range.count++;
-    }
-  });
-  var days = Object.keys(ranges).map(function (day) {
-    return { id: day, label: day, startRow: ranges[day].start, endRow: ranges[day].end, count: ranges[day].count };
-  });
+  if (current && start) { if (!ranges[current]) ranges[current] = { start: start, end: height, count: 0 }; else ranges[current].end = height; }
+  Object.keys(ranges).forEach(function (day) { for (var row = ranges[day].start; row <= ranges[day].end; row++) { var v = markers[row - 1] || []; if (v.some(function (cell) { return String(cell || "").trim(); }) && !exportDayKey_(v.join(" "))) ranges[day].count++; } });
+  var days = Object.keys(ranges).map(function (day) { return { id: day, label: day, startRow: ranges[day].start, endRow: ranges[day].end, count: ranges[day].count }; });
   var result = { ok: true, fingerprint: fingerprint, days: days };
   try { cache.put(cacheKey, JSON.stringify(result), 300); } catch (error) {}
   return result;
+}
+
+function armadoDayIndex_() {
+  var sheet = SpreadsheetApp.getActive().getSheetByName("MUEBLES ARMADOS"), props = PropertiesService.getScriptProperties();
+  if (!sheet) return { ok: true, fingerprint: fastFingerprint_(), days: [], desarmadosSinEntregar: 0 };
+  var last = sheet.getLastRow(), baseline = props.getProperty("armados_known_last_row");
+  if (baseline === null) inicializarArmadosBaseline_(sheet);
+  var fp = fastFingerprint_(), key = "armados_day_index_" + Utilities.base64EncodeWebSafe(fp).slice(0, 100);
+  try { var cached = CacheService.getScriptCache().get(key); if (cached) { var parsed = JSON.parse(cached); if (parsed && parsed.fingerprint === fp) return parsed; } } catch (error) {}
+  var grouped = {}, desarmados = 0;
+  if (last > 0) {
+    var cg = sheet.getRange(1, 3, last, 5).getDisplayValues(), ab = sheet.getRange(1, 1, last, 2).getDisplayValues(), rowDays = {}, current = "";
+    for (var r = 0; r < last; r++) { var candidate = armadoDayKey_(cg[r][0]); if (candidate) current = candidate; if (current) rowDays[r] = current; }
+    for (var j = 0; j < last; j++) {
+      if (!(String(ab[j][0] || "").trim() || String(ab[j][1] || "").trim())) continue;
+      var vals = cg[j] || [], delivered = vals.some(function (v) { return norm_(v) === "ENTREGADO"; });
+      if (!delivered && norm_(vals[1]) === "SI" && (!norm_(vals[2]) || norm_(vals[2]) === "DESARMADO")) desarmados++;
+      var day = rowDays[j]; if (!day) continue;
+      if (!grouped[day]) grouped[day] = { count: 0, dispatchCount: 0 };
+      grouped[day].count++; if (!delivered) grouped[day].dispatchCount++;
+    }
+  }
+  var days = Object.keys(grouped).map(function (day) { return { id: day, label: day, count: grouped[day].count, dispatchCount: grouped[day].dispatchCount }; });
+  var result = { ok: true, fingerprint: fp, days: days, desarmadosSinEntregar: desarmados };
+  try { CacheService.getScriptCache().put(key, JSON.stringify(result), 300); } catch (error) {}
+  return result;
+}
+
+function exportArmadosDay_(sheet, day, parts) {
+  var selected = armadoDayKey_(day), last = sheet.getLastRow(); if (!selected || last < 1) return;
+  var dates = sheet.getRange(1, 3, last, 1).getDisplayValues(), current = "", ranges = [], start = 0;
+  for (var i = 0; i < dates.length; i++) {
+    var found = armadoDayKey_(dates[i][0]); if (found) current = found;
+    if (current === selected) { if (!start) start = i + 1; }
+    else if (start) { ranges.push({ start: start, end: i }); start = 0; }
+  }
+  if (start) ranges.push({ start: start, end: last });
+  ranges.forEach(function (range) {
+    var rows = sheet.getRange(range.start, 1, range.end - range.start + 1, 7).getDisplayValues();
+    rows.forEach(function (vals, index) {
+      if (!vals.some(function (v) { return String(v).trim(); })) return;
+      vals[2] = selected;
+      vals.push("@@ROW:" + (range.start + index)); parts.push(vals.map(csvCell_).join(","));
+    });
+  });
+}
+
+function armadoIdentity_(row) {
+  var venta = norm_(String(row[0] || "")).replace(/\s+/g, " ").trim();
+  var mueble = norm_(String(row[1] || "")).replace(/\s+/g, " ").trim();
+  return venta || mueble ? JSON.stringify([venta, mueble]) : "";
+}
+
+function inicializarArmadosBaseline_(sheet) {
+  var props = PropertiesService.getScriptProperties(), last = sheet.getLastRow();
+  var existing = props.getProperties(), updates = { armados_known_last_row: String(last) };
+  Object.keys(existing).forEach(function (key) {
+    if (key.indexOf("armados_row_sig_") === 0) props.deleteProperty(key);
+  });
+  if (last > 0) {
+    var rows = sheet.getRange(1, 1, last, 3).getDisplayValues(), currentDay = "";
+    rows.forEach(function (row, index) {
+      var candidate = armadoDayKey_(row[2]); if (candidate) currentDay = candidate;
+      var identity = armadoIdentity_(row);
+      if (identity) updates["armados_row_sig_" + (index + 1)] = JSON.stringify([identity, currentDay]);
+    });
+  }
+  props.setProperties(updates);
+}
+
+function registrarNuevosArmados_(sheet, revision, event) {
+  var props = PropertiesService.getScriptProperties(), last = sheet.getLastRow();
+  var known = props.getProperty("armados_known_last_row");
+  if (known === null) { inicializarArmadosBaseline_(sheet); return; }
+  var previous = Number(known) || 0, first = Math.max(1, previous + 1), end = last, selectedRows = {};
+  var range = event && event.range;
+  if (range && range.getSheet().getName() === sheet.getName()) {
+    var firstColumn = range.getColumn(), lastColumn = firstColumn + range.getNumColumns() - 1;
+    if (firstColumn > 3 || lastColumn < 1) return;
+    first = range.getRow();
+    end = Math.min(last, first + range.getNumRows() - 1);
+    for (var selected = first; selected <= end; selected++) selectedRows[selected] = true;
+  } else if (first > end) {
+    props.setProperty("armados_known_last_row", String(last));
+    return;
+  } else {
+    for (var appended = first; appended <= end; appended++) selectedRows[appended] = true;
+  }
+  if (end < 1) return;
+  var rows = sheet.getRange(1, 1, end, 3).getDisplayValues();
+  if (range && range.getSheet().getName() === sheet.getName()) {
+    var rangeEnd = end, expandThroughGroup = false;
+    for (var headerRow = first; headerRow <= end; headerRow++) {
+      var header = rows[headerRow - 1] || [];
+      if (armadoDayKey_(header[2]) && !armadoIdentity_(header)) expandThroughGroup = true;
+    }
+    if (expandThroughGroup && last > end) {
+      end = last;
+      rows = sheet.getRange(1, 1, end, 3).getDisplayValues();
+    }
+    for (var groupHeader = first; groupHeader <= rangeEnd; groupHeader++) {
+      var groupRow = rows[groupHeader - 1] || [];
+      if (!armadoDayKey_(groupRow[2]) || armadoIdentity_(groupRow)) continue;
+      for (var following = groupHeader + 1; following <= last; following++) {
+        if (armadoDayKey_((rows[following - 1] || [])[2])) break;
+        selectedRows[following] = true;
+      }
+    }
+  }
+  var stored = props.getProperties(), updates = { armados_known_last_row: String(last) }, events = readEvents_();
+  var currentDay = "", created = false;
+  for (var index = 0; index < rows.length; index++) {
+    var row = rows[index], dayCandidate = armadoDayKey_(row[2]);
+    if (dayCandidate) currentDay = dayCandidate;
+    var rowNum = index + 1;
+    if (!selectedRows[rowNum]) continue;
+    var key = "armados_row_sig_" + rowNum, identity = armadoIdentity_(row);
+    if (!identity) { updates[key] = ""; continue; }
+    var signature = JSON.stringify([identity, currentDay]), old = stored[key] || "", oldParts = [];
+    try { oldParts = JSON.parse(old) || []; } catch (error) {}
+    var oldIdentity = String(oldParts[0] || ""), oldDay = String(oldParts[1] || "");
+    var identityChanged = identity !== oldIdentity, dayAdded = !oldDay && Boolean(currentDay);
+    updates[key] = signature;
+    var values = sheet.getRange(rowNum, 1, 1, 7).getDisplayValues()[0];
+    if (String(values[1] || "").trim() && currentDay && (identityChanged || dayAdded)) {
+      events.push({ id: revision + "-armado-" + rowNum, revision: revision, kind: "armado", row: rowNum, day: currentDay, values: values });
+      created = true;
+    }
+  }
+  if (created) {
+    while (events.length > 100) events.shift();
+    updates.events = JSON.stringify(events);
+  }
+  props.setProperties(updates);
 }
 
 function highlightSpans_(rich) {
@@ -802,8 +945,14 @@ function actualizarArmado_(data) {
       }
     }
     if (found < 0) return { ok: false, error: "No encontré esa fila en MUEBLES ARMADOS." };
+    var separado = norm_(data.separado == null ? sheet.getRange(found, 4).getDisplayValue() : data.separado);
+    var estado = norm_(data.estado == null ? sheet.getRange(found, 5).getDisplayValue() : data.estado);
+    if (estado === "ARMADO" && separado !== "SI") return { ok: false, error: "No se puede marcar ARMADO si el mueble no está separado (SEPARADO debe ser SI)." };
+    if (estado === "EN PROCESO" && separado !== "SI") return { ok: false, error: "No se puede marcar EN PROCESO si el mueble no está separado (SEPARADO debe ser SI)." };
+    // Solo una instrucción explícita separado=NO limpia estado; de otro modo se conserva.
+    if (data.separado != null && norm_(data.separado) === "NO") estado = "";
     sheet.getRange(found, 4).setValue(data.separado == null ? "" : data.separado);
-    sheet.getRange(found, 5).setValue(data.estado == null ? "" : data.estado);
+    sheet.getRange(found, 5).setValue(estado);
     marcarCambio();
     invalidarCache_();
     return { ok: true, row: found };

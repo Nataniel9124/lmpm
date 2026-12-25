@@ -76,7 +76,7 @@ export type FirebasePresence = {
 
 export type FirebaseNotification = {
   id: string;
-  kind: "nuevo" | "cancelado";
+  kind: "nuevo" | "cancelado" | "armado";
   day: string;
   trans: string;
   count: number;
@@ -353,7 +353,7 @@ function normalizeNotification(value: DocumentData): FirebaseNotification | null
   if (typeof value.id !== "string" || typeof value.kind !== "string" || typeof value.day !== "string" || typeof value.trans !== "string") {
     return null;
   }
-  if (value.kind !== "nuevo" && value.kind !== "cancelado") return null;
+  if (value.kind !== "nuevo" && value.kind !== "cancelado" && value.kind !== "armado") return null;
   return {
     id: value.id,
     kind: value.kind,

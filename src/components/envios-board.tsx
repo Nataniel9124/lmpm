@@ -114,10 +114,6 @@ export function EnviosBoard({
   const pendingWriteCountRef = useRef(new Map<string, number>());
 
   const currentRail = useMemo(() => latestWorkWeek(page.days ?? []), [page.days]);
-  const previousWeek = useMemo(() => {
-    const anchorDay = currentRail[0]?.id;
-    return anchorDay ? workWeekDays(page.days ?? [], anchorDay, -1) : [];
-  }, [currentRail, page.days]);
   const chosen = selectedDay || page.day || "";
   const chosenWeek = useMemo(() => {
     const indexed = (page.days ?? []).some((item) => item.id === chosen)
@@ -127,9 +123,9 @@ export function EnviosBoard({
         : page.days ?? [];
     return chosen ? workWeekDays(indexed, chosen) : [];
   }, [chosen, page.day, page.days, page.rows.length]);
-  const showingPreviousWeek = Boolean(chosen && previousWeek.some((item) => item.id === chosen));
-  const rail = showingPreviousWeek ? previousWeek : chosenWeek.length ? chosenWeek : currentRail;
-  const showingCurrentWeek = currentRail.some((item) => item.id === chosen);
+  const previousWeek = useMemo(() => chosen ? workWeekDays(page.days ?? [], chosen, -1) : [], [chosen, page.days]);
+  const nextWeek = useMemo(() => chosen ? workWeekDays(page.days ?? [], chosen, 1) : [], [chosen, page.days]);
+  const rail = chosenWeek.length ? chosenWeek : currentRail;
   const ready = !selectedDay || selectedDay === page.day;
   const railIndex = Math.max(0, rail.findIndex((item) => item.id === chosen));
 
@@ -575,8 +571,8 @@ export function EnviosBoard({
 
   const previous = rail[railIndex - 1];
   const following = rail[railIndex + 1];
-  const canGoPrevious = Boolean(previous || (showingCurrentWeek && previousWeek.length));
-  const canGoFollowing = Boolean(following || (showingPreviousWeek && currentRail.length));
+  const canGoPrevious = Boolean(previous || previousWeek.length);
+  const canGoFollowing = Boolean(following || nextWeek.length);
   const dateLabel = shortDay(rail.find((day) => day.id === chosen)?.label || chosen || "Sin día");
   const transportLabel = facet === "todos" ? "Todos" : (page.facets ?? []).find((item) => item.id === facet)?.label ?? "Todos";
 
@@ -586,9 +582,7 @@ export function EnviosBoard({
       return;
     }
     const lastPreviousDay = previousWeek.at(-1);
-    if (showingCurrentWeek && lastPreviousDay) {
-      onDay(lastPreviousDay.id);
-    }
+    if (lastPreviousDay) onDay(lastPreviousDay.id);
   }
 
   function goFollowing() {
@@ -596,9 +590,8 @@ export function EnviosBoard({
       onDay(following.id);
       return;
     }
-    if (showingPreviousWeek && currentRail.length) {
-      onDay(currentRail[0].id);
-    }
+    const firstNextDay = nextWeek[0];
+    if (firstNextDay) onDay(firstNextDay.id);
   }
 
   return (

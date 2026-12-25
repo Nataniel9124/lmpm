@@ -1,4 +1,4 @@
-import { parseExport, todaySheetDay } from "./parse-workbook.ts";
+import { parseExport, todayArmadoDay, todaySheetDay } from "./parse-workbook.ts";
 import { onNetlify } from "./env.server.ts";
 import { querySheet, summarize } from "./query-workbook.ts";
 import { readScriptDays, readScriptSheet, readScriptText, resetScriptCache, getScriptUrl, pollScriptVersion, type IncrementalEvent } from "./script-sync.server.ts";
@@ -218,10 +218,12 @@ export async function loadSheet(sheet: SheetId, day?: string, fresh = false): Pr
   const scriptSaved = Boolean(await getScriptUrl());
   let targetedSyncWarning: string | undefined;
   let requestedDay = day;
-  if (scriptSaved && sheet === "envios" && !requestedDay) {
-    const index = await readScriptDays(fresh);
+  if (scriptSaved && (sheet === "envios" || sheet === "armados") && !requestedDay) {
+    const index = await readScriptDays(fresh, sheet);
     if (index?.ok && index.days.length) {
-      requestedDay = todaySheetDay(index.days.map((item) => item.id));
+      requestedDay = sheet === "envios"
+        ? todaySheetDay(index.days.map((item) => item.id))
+        : todayArmadoDay(index.days.map((item) => item.id));
     }
   }
   if (scriptSaved) {
@@ -233,8 +235,15 @@ export async function loadSheet(sheet: SheetId, day?: string, fresh = false): Pr
       book.updatedAt = new Date().toISOString();
       const page = querySheet(book, sheet, requestedDay);
       if (sheet === "envios") {
-        const index = await readScriptDays(fresh);
+        const index = await readScriptDays(fresh, "envios");
         if (index?.ok) page.days = index.days.map((item) => ({ id: item.id, label: item.label, count: item.count }));
+      }
+      if (sheet === "armados") {
+        const index = await readScriptDays(fresh, "armados");
+        if (index?.ok) {
+          page.days = index.days.map((item) => ({ id: item.id, label: item.label, count: item.count, dispatchCount: item.dispatchCount }));
+          page.armadosSummary = { desarmadosSinEntregar: index.desarmadosSinEntregar ?? 0 };
+        }
       }
       return {
         ...metaOf(book, { pending: false, live: true, script: true, syncVersion: sheetText.version }),
@@ -243,6 +252,19 @@ export async function loadSheet(sheet: SheetId, day?: string, fresh = false): Pr
     }
     if (sheetText?.error.includes("aún no ofrece lectura por pestaña")) {
       targetedSyncWarning = "Apps Script sigue exportando el libro completo. Publicá la versión nueva de Codigo.gs para acelerar la sincronización por pestaña.";
+    }
+    if (sheet === "armados") {
+      const fallback = await getSnapshot();
+      const page = querySheet(fallback, sheet, requestedDay);
+      return {
+        ...metaOf(fallback, {
+          pending: false,
+          live: false,
+          script: true,
+          scriptError: targetedSyncWarning ?? "Para leer Armados por fecha sin descargar toda la pestaña, publicá la actualización de Apps Script de Codigo.gs.",
+        }),
+        page,
+      };
     }
   }
   const resolved = await resolveBook(false, true);

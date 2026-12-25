@@ -116,29 +116,89 @@ export function skuCategoryRank(value: string): number | null {
 }
 
 export function armadoFechaTimestamp(value: string, now = new Date()): number {
-  const text = clean(value);
+  const text = clean(value).normalize("NFD").replace(/\p{M}/gu, "").toLocaleUpperCase("es");
   if (!text) return Number.MAX_SAFE_INTEGER;
-  const iso = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/.exec(text);
-  if (iso) return new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])).setHours(0, 0, 0, 0);
-  const short = /(?:DOMINGO|LUNES|MARTES|MIERCOLES|MIÉRCOLES|JUEVES|VIERNES|SABADO|SÁBADO)?\s*(\d{1,2})\s*[/-]\s*(\d{1,2})(?:\s*[/-]\s*(\d{2,4}))?/i.exec(text);
-  if (!short) {
-    const dmy = /(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})/.exec(text);
-    if (!dmy) return Number.MAX_SAFE_INTEGER;
-    const day = Number(dmy[1]);
-    const month = Number(dmy[2]);
-    const year = dmy[3].length === 2 ? 2000 + Number(dmy[3]) : Number(dmy[3]);
+  const timestamp = (year: number, month: number, day: number) => {
     const date = new Date(year, month - 1, day);
-    return Number.isNaN(date.getTime()) ? Number.MAX_SAFE_INTEGER : date.setHours(0, 0, 0, 0);
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return Number.MAX_SAFE_INTEGER;
+    return date.setHours(0, 0, 0, 0);
+  };
+  const serial = /^\d{5}(?:\.\d+)?$/.test(text) ? Math.floor(Number(text)) : 0;
+  if (serial >= 30000 && serial <= 80000) {
+    const date = new Date(Date.UTC(1899, 11, 30) + serial * 24 * 60 * 60 * 1000);
+    return timestamp(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
   }
-  const day = Number(short[1]);
-  const month = Number(short[2]);
-  const year = short[3] ? (short[3].length === 2 ? 2000 + Number(short[3]) : Number(short[3])) : now.getFullYear();
-  let date = new Date(year, month - 1, day);
-  if (!short[3]) {
+  const iso = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\D|$)/.exec(text);
+  if (iso) return timestamp(Number(iso[1]), Number(iso[2]), Number(iso[3]));
+  const short = /(?:DOMINGO|LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO)?\s*,?\s*(\d{1,2})\s*[/-]\s*(\d{1,2})(?:\s*[/-]\s*(\d{2,4}))?/.exec(text);
+  const months: Record<string, number> = {
+    ENERO: 1, FEBRERO: 2, MARZO: 3, ABRIL: 4, MAYO: 5, JUNIO: 6,
+    JULIO: 7, AGOSTO: 8, SEPTIEMBRE: 9, OCTUBRE: 10, NOVIEMBRE: 11, DICIEMBRE: 12,
+  };
+  const words = /(?:DOMINGO|LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO)?\s*,?\s*(\d{1,2})\s+DE\s+(ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE)(?:\s+DE\s+(\d{4}))?/.exec(text);
+  if (!short && !words) return Number.MAX_SAFE_INTEGER;
+  const day = Number(short?.[1] ?? words?.[1]);
+  const month = Number(short?.[2] ?? months[words?.[2] ?? ""]);
+  const suppliedYear = short?.[3] ?? words?.[3];
+  const year = suppliedYear
+    ? suppliedYear.length === 2 ? 2000 + Number(suppliedYear) : Number(suppliedYear)
+    : now.getFullYear();
+  let dateStamp = timestamp(year, month, day);
+  if (dateStamp === Number.MAX_SAFE_INTEGER) return dateStamp;
+  if (!suppliedYear) {
     const current = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    if (date.getTime() < current - 31 * 24 * 60 * 60 * 1000) date = new Date(year + 1, month - 1, day);
+    if (dateStamp < current - 31 * 24 * 60 * 60 * 1000) dateStamp = timestamp(year + 1, month, day);
   }
-  return Number.isNaN(date.getTime()) ? Number.MAX_SAFE_INTEGER : date.setHours(0, 0, 0, 0);
+  return dateStamp;
+}
+
+/** Fechas de Armados disponibles dentro de una semana laboral (lunes a sábado). */
+export function workWeekArmadoDays<T extends { id: string }>(
+  days: readonly T[],
+  anchorDay: string,
+  weekOffset = 0,
+  now = new Date(),
+): T[] {
+  const anchor = armadoFechaTimestamp(anchorDay, now);
+  if (anchor === Number.MAX_SAFE_INTEGER) return [];
+  const monday = new Date(anchor);
+  const weekday = monday.getDay();
+  monday.setDate(monday.getDate() - (weekday === 0 ? 6 : weekday - 1) + Math.trunc(weekOffset) * 7);
+  monday.setHours(0, 0, 0, 0);
+  const saturday = new Date(monday);
+  saturday.setDate(monday.getDate() + 5);
+  saturday.setHours(23, 59, 59, 999);
+  return days
+    .map((item) => ({ item, stamp: armadoFechaTimestamp(item.id, now) }))
+    .filter(({ stamp }) => stamp !== Number.MAX_SAFE_INTEGER && stamp >= monday.getTime() && stamp <= saturday.getTime())
+    .sort((a, b) => a.stamp - b.stamp)
+    .map(({ item }) => item);
+}
+
+/** Al abrir Armados, prioriza hoy; si falta, el último día cargado previo de esta semana. */
+export function todayArmadoDay(days: string[], now = new Date()): string {
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  const sorted = [...new Set(days)]
+    .map((id) => ({ id, stamp: armadoFechaTimestamp(id, now) }))
+    .filter((item) => item.stamp !== Number.MAX_SAFE_INTEGER)
+    .sort((a, b) => a.stamp - b.stamp);
+  const exact = sorted.find((item) => item.stamp === today.getTime());
+  if (exact) return exact.id;
+  const start = new Date(today);
+  const weekday = start.getDay();
+  start.setDate(start.getDate() - (weekday === 0 ? 6 : weekday - 1));
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(start.getDate() + 5);
+  end.setHours(23, 59, 59, 999);
+  const week = sorted.filter((item) => item.stamp >= start.getTime() && item.stamp <= end.getTime());
+  return week.filter((item) => item.stamp <= today.getTime()).at(-1)?.id
+    ?? week.find((item) => item.stamp > today.getTime())?.id
+    ?? sorted.find((item) => item.stamp >= today.getTime())?.id
+    ?? sorted.at(-1)?.id
+    ?? days.at(-1)
+    ?? "";
 }
 
 export function norm(value: string): string {
@@ -523,19 +583,24 @@ export function parseExport(text: string): Workbook {
   }
   envioDays.sort((a, b) => dayStamp(a) - dayStamp(b));
 
+  let armadoDay = "";
   const armados = skipHeader(sheets.get("MUEBLES ARMADOS") ?? [], "VENTA")
     .map((row, index) => {
       const mueble = col(row, 1);
+      const rowDay = col(row, 2);
+      if (rowDay && armadoFechaTimestamp(rowDay) !== Number.MAX_SAFE_INTEGER) armadoDay = rowDay;
+      const marker = row.find((cell) => cell.trim().startsWith("@@ROW:"))?.trim() ?? "";
+      const actualRow = Number(/^@@ROW:(\d+)$/.exec(marker)?.[1] ?? 0);
       return {
         venta: col(row, 0),
         mueble,
         sku: extractSku(mueble),
-        fecha: col(row, 2),
+        fecha: rowDay && armadoFechaTimestamp(rowDay) !== Number.MAX_SAFE_INTEGER ? rowDay : armadoDay,
         separado: col(row, 3),
         estado: col(row, 4),
         entrega: col(row, 5),
         urgente: col(row, 6),
-        sheetRow: index + 2,
+        sheetRow: actualRow > 0 ? actualRow : index + 2,
       };
     })
     .filter((row) => row.venta || row.mueble);

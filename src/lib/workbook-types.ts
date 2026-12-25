@@ -106,13 +106,16 @@ export type SheetId =
   | "reserva"
   | "claveles";
 
-export type Facet = { id: string; label: string; count: number };
+export type Facet = { id: string; label: string; count: number; dispatchCount?: number };
+
+export type ArmadosSummary = { desarmadosSinEntregar: number };
 
 export type SheetPayload = {
   sheet: SheetId;
   total: number;
   day?: string;
   days?: Facet[];
+  armadosSummary?: ArmadosSummary;
   facets?: Facet[];
   groups?: Facet[];
   rows: Array<Precio | StockRow | Caso | Envio | Armado | Reserva | SkuItem>;

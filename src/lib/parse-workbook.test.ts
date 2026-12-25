@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bultosForMueble, mueblesFromMueble, multiplierFromMueble, quantityFromMueble, skuCategoryRank, todaySheetDay, workWeekDays } from "./parse-workbook.ts";
+import { armadoFechaTimestamp, bultosForMueble, mueblesFromMueble, multiplierFromMueble, parseExport, quantityFromMueble, skuCategoryRank, todayArmadoDay, todaySheetDay, workWeekArmadoDays, workWeekDays } from "./parse-workbook.ts";
+import { querySheet } from "./query-workbook.ts";
 
 test("una medida 80x190 no se interpreta como cantidad", () => {
   assert.equal(multiplierFromMueble("COLCHON 80x190"), 1);
@@ -107,4 +108,49 @@ test("si hoy no tiene filas, no salta a un día de la semana futura", () => {
   ];
 
   assert.equal(todaySheetDay(days, new Date("2026-12-25T12:00:00-03:00")), "JUEVES 24 DE DICIEMBRE");
+});
+
+test("Armados limita la franja a lunes-sábado y permite saltar semanas previas y futuras", () => {
+  const days = [
+    "14/12/2026", "15/12/2026", "19/12/2026",
+    "21/12/2026", "25/12/2026", "28/12/2026", "02/01/2027",
+  ].map((id) => ({ id, label: id, count: 1 }));
+  const now = new Date("2026-12-25T12:00:00-03:00");
+
+  assert.deepEqual(workWeekArmadoDays(days, "25/12/2026", 0, now).map((day) => day.id), ["21/12/2026", "25/12/2026"]);
+  assert.deepEqual(workWeekArmadoDays(days, "25/12/2026", -1, now).map((day) => day.id), ["14/12/2026", "15/12/2026", "19/12/2026"]);
+  assert.deepEqual(workWeekArmadoDays(days, "25/12/2026", 1, now).map((day) => day.id), ["28/12/2026", "02/01/2027"]);
+});
+
+test("Armados abre en hoy si existe y, si no, en el día cargado más cercano de la semana", () => {
+  const now = new Date("2026-12-25T12:00:00-03:00");
+  assert.equal(todayArmadoDay(["24/12/2026", "25/12/2026", "28/12/2026"], now), "25/12/2026");
+  assert.equal(todayArmadoDay(["21/12/2026", "24/12/2026", "28/12/2026"], now), "24/12/2026");
+  assert.equal(armadoFechaTimestamp("25/12/2026", now), new Date(2026, 11, 25).getTime());
+});
+
+test("Armados normaliza fechas con weekday, mes escrito y serial de Sheets sin aceptar fechas imposibles", () => {
+  const now = new Date("2026-12-25T12:00:00-03:00");
+  const expected = new Date(2026, 11, 25).getTime();
+  const serial = String(Math.floor((Date.UTC(2026, 11, 25) - Date.UTC(1899, 11, 30)) / (24 * 60 * 60 * 1000)));
+  assert.equal(armadoFechaTimestamp("viernes 25/12/2026", now), expected);
+  assert.equal(armadoFechaTimestamp("viernes 25 de diciembre de 2026", now), expected);
+  assert.equal(armadoFechaTimestamp(serial, now), expected);
+  assert.equal(armadoFechaTimestamp("31/02/2026", now), Number.MAX_SAFE_INTEGER);
+});
+
+test("el parser Armados hereda la fecha del encabezado y conserva las filas físicas dirigidas", () => {
+  const book = parseExport([
+    "--- Fingerprint: test ---",
+    "--- Sheet: MUEBLES ARMADOS ---",
+    "VENTA,MUEBLE,FECHA,SEPARADO,ESTADO,ENTREGA,URGENTE",
+    "1001,MO-100 CAMA,viernes 25 de diciembre de 2026,SI,,PENDIENTE,,@@ROW:18",
+    "1002,MO-200 ROPERO,,SI,,PENDIENTE,,@@ROW:19",
+  ].join("\n"));
+  const page = querySheet(book, "armados", "25/12/2026");
+  assert.deepEqual(page.rows.flatMap((row) => "fecha" in row ? [row.fecha] : []), [
+    "viernes 25 de diciembre de 2026",
+    "viernes 25 de diciembre de 2026",
+  ]);
+  assert.deepEqual(page.rows.flatMap((row) => "sheetRow" in row ? [row.sheetRow] : []), [18, 19]);
 });

@@ -1,6 +1,6 @@
 import type { Envio } from "./workbook-types";
 
-export type NotificationKind = "nuevo" | "cancelado";
+export type NotificationKind = "nuevo" | "cancelado" | "armado";
 
 export type AppNotification = {
   id: string;
@@ -64,6 +64,44 @@ export function notificationDayLabel(day: string) {
   const year = new Date().getFullYear();
   const candidate = `${year}-${String(months[clean(date[2])] ?? 0).padStart(2, "0")}-${String(Number(date[1])).padStart(2, "0")}`;
   return candidate === argentinaDay() ? "Hoy" : `${date[1]}/${String(months[clean(date[2])] ?? "").padStart(2, "0")}`;
+}
+
+type ArmadoEvent = { id?: unknown; day?: unknown; values?: unknown; row?: unknown; kind?: unknown };
+
+export function armadoNotificationFromEvent(event: ArmadoEvent): AppNotification | null {
+  if (event.kind !== "armado") return null;
+  const sources = [event.values, event.row];
+  const field = (keys: string[], index: number) => {
+    for (const source of sources) {
+      if (Array.isArray(source) && typeof source[index] === "string" && source[index].trim()) return source[index].trim();
+      if (source && typeof source === "object") {
+        const record = source as Record<string, unknown>;
+        for (const key of keys) if (typeof record[key] === "string" && record[key].trim()) return record[key].trim();
+      }
+    }
+    return "";
+  };
+  const day = typeof event.day === "string" ? event.day.trim() : "";
+  const venta = field(["venta", "Venta", "VENTA"], 0);
+  const rawMueble = field(["mueble", "Mueble", "MUEBLE"], 1);
+  const sku = field(["sku", "SKU"], -1) || skuFrom(rawMueble);
+  const numericDate = /^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/.exec(day);
+  const parsedNumeric = numericDate
+    ? new Date(Number(numericDate[3].length === 2 ? `20${numericDate[3]}` : numericDate[3]), Number(numericDate[2]) - 1, Number(numericDate[1]))
+    : null;
+  const validNumeric = Boolean(parsedNumeric && parsedNumeric.getFullYear() === Number(numericDate?.[3].length === 2 ? `20${numericDate[3]}` : numericDate?.[3]) && parsedNumeric.getMonth() === Number(numericDate?.[2]) - 1 && parsedNumeric.getDate() === Number(numericDate?.[1]));
+  const realDay = /^\d{4}-\d{2}-\d{2}$/.test(day)
+    ? !Number.isNaN(Date.parse(`${day}T00:00:00Z`)) && new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) === day
+    : validNumeric || /\b\d{1,2}\s+DE\s+(ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE)\b/i.test(day);
+  if (!realDay || (!venta && !rawMueble)) return null;
+  const identity = [event.id, event.row, venta, rawMueble, day]
+    .map((value) => typeof value === "string" || typeof value === "number" ? String(value).trim() : JSON.stringify(value ?? ""))
+    .join("|");
+  return {
+    id: `armado|${identity}`, kind: "armado", day, trans: "", count: 1,
+    ...(sku ? { sku } : {}), ...(rawMueble ? { mueble: furnitureName(rawMueble) } : {}),
+    ...(venta ? { venta } : {}), createdAt: new Date().toISOString(), read: false,
+  };
 }
 
 function rowComposite(row: Envio) {

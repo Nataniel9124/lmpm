@@ -5,6 +5,8 @@ import {
   Bell,
   Boxes,
   CalendarClock,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   Hammer,
   LayoutDashboard,
@@ -22,7 +24,7 @@ import { redirectToLoginIfRequired, useRefetchWhenConnectorReady } from "@/lib/a
 import { catchUpSheet, fetchPresence, fetchSheet, fetchSummary, sendPresence, updateArmado } from "@/lib/workbook.functions";
 import { EnviosBoard } from "@/components/envios-board";
 import { envioKey } from "@/lib/marks";
-import { armadoFechaTimestamp, isOpenCaso, laneOf, stockHasDiff } from "@/lib/parse-workbook";
+import { armadoFechaTimestamp, isOpenCaso, laneOf, stockHasDiff, todayArmadoDay, workWeekArmadoDays } from "@/lib/parse-workbook";
 import type {
   Armado,
   Caso,
@@ -38,7 +40,7 @@ import type {
   PresenceUser,
 } from "@/lib/workbook-types";
 import type { LiveState } from "@/lib/firebase-sync";
-import { dismissNotification, notificationDayLabel, notificationEventId, readDismissedNotificationIds, readNotifications, syncNotifications, writeNotifications, type AppNotification } from "@/lib/notifications";
+import { armadoNotificationFromEvent, dismissNotification, notificationDayLabel, notificationEventId, readDismissedNotificationIds, readNotifications, syncNotifications, writeNotifications, type AppNotification } from "@/lib/notifications";
 
 type NavId = "tablero" | SheetId;
 type Mode = "deposito" | "oficina";
@@ -420,6 +422,32 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     notificationToastTimerRef.current = window.setTimeout(() => setNotificationToast(null), 5000);
   }, []);
 
+  const consumeArmadoEvents = useCallback((events: Array<{ id?: string; day?: string; values?: unknown; row?: unknown; kind?: string }>) => {
+    const incoming = events
+      .filter((event) => event.kind === "armado")
+      .map((event) => armadoNotificationFromEvent(event))
+      .filter((item): item is AppNotification => item !== null);
+    if (!incoming.length) return;
+    void import("@/lib/firebase-sync").then((firebase) => Promise.all(incoming.map((item) => firebase.publishNotification(item))))
+      .catch((error) => console.error("No se pudieron publicar avisos de Muebles Armados en Firebase", error));
+    const known = new Set(notifications.map((item) => item.id));
+    const fresh = incoming.filter((item) => !known.has(item.id) && !dismissedNotificationIdsRef.current.has(item.id));
+    if (!fresh.length) return;
+    setNotifications((current) => {
+      const currentIds = new Set(current.map((item) => item.id));
+      const additions = fresh.filter((item) => !currentIds.has(item.id));
+      if (!additions.length) return current;
+      const next = [...additions, ...current].slice(0, 100);
+      writeNotifications(next);
+      return next;
+    });
+    if (fresh.length) {
+      setNotificationToast(fresh[0]);
+      if (notificationToastTimerRef.current !== null) window.clearTimeout(notificationToastTimerRef.current);
+      notificationToastTimerRef.current = window.setTimeout(() => setNotificationToast(null), 5000);
+    }
+  }, [notifications]);
+
   useEffect(() => {
     if (!presenceName) return;
     const markActivity = () => {
@@ -620,7 +648,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     try {
       if (current !== "tablero") {
         const loaded = await sheetFn({
-          data: { sheet: current, day: current === "envios" ? requestedDay : undefined, fresh },
+          data: { sheet: current, day: current === "envios" || current === "armados" ? requestedDay : undefined, fresh },
         });
         if (gen !== requestRef.current) return;
         const nextPage = applyLiveStateOverlay(loaded.page, liveStatesByDayRef.current.get(loaded.page.day ?? ""));
@@ -707,6 +735,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       try {
         const result = await catchFn({ data: { since: syncVersionRef.current } });
         if (stopped) return;
+        if (result.events?.length) consumeArmadoEvents(result.events);
         if (result.version) {
           syncVersionRef.current = result.version;
           setMeta((value) => ({ ...value, syncVersion: result.version }));
@@ -730,7 +759,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       stopped = true;
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [catchFn, isRealtimeActive, presenceName, refresh]);
+  }, [catchFn, consumeArmadoEvents, isRealtimeActive, presenceName, refresh]);
 
   useEffect(() => {
     if (!presenceName || !isRealtimeActive) return;
@@ -784,7 +813,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     }
     const gen = ++requestRef.current;
     let cancel = false;
-    const requestedDay = nav === "envios" ? day : undefined;
+    const requestedDay = nav === "envios" || nav === "armados" ? day : undefined;
     // Envíos es la operación crítica: no mostramos una copia local antigua como
     // si fuera el estado confirmado de Google Sheets. Las demás pestañas pueden
     // seguir usando caché para una navegación rápida.
@@ -828,7 +857,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     setFacet("todos");
     setOnly(next === "stock" || next === "devoluciones" || next === "armados");
     setLimit(next === "envios" ? 80 : 40);
-    if (next !== "envios") setDay(undefined);
+    if (next !== nav || (next !== "envios" && next !== "armados")) setDay(undefined);
   }
 
   function changeMode(next: Mode) {
@@ -1033,6 +1062,10 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
 
 function notificationText(item: AppNotification) {
   const when = notificationDayLabel(item.day);
+  if (item.kind === "armado") {
+    const product = [item.sku && `SKU ${item.sku}`, item.mueble].filter(Boolean).join(" · ") || "mueble nuevo";
+    return `Nuevo mueble para armar: ${product}${item.venta ? ` · Venta ${item.venta}` : ""} · despacho ${when}.`;
+  }
   if (item.kind === "cancelado") {
     const product = [item.sku, item.mueble].filter(Boolean).join(" — ") || "mueble sin descripción";
     return `Cancelado: ${product}. Transporte ${item.trans || "sin transporte"} · ${when}.`;
@@ -1055,7 +1088,7 @@ function NotificationPanel({ items, onRead, panelRef }: { items: AppNotification
               key={item.id}
               type="button"
               onClick={() => onRead(item.id)}
-              className={`rounded-xl px-3 py-2 text-left text-sm font-bold text-white ${item.kind === "cancelado" ? "bg-red-600" : "bg-deposito"}`}
+              className={`rounded-xl px-3 py-2 text-left text-sm font-bold ${item.kind === "armado" ? "bg-yellow-300 text-ink" : item.kind === "cancelado" ? "bg-red-600 text-white" : "bg-deposito text-white"}`}
             >
               {notificationText(item)}
             </button>
@@ -1069,7 +1102,7 @@ function NotificationPanel({ items, onRead, panelRef }: { items: AppNotification
 function NotificationToast({ item }: { item: AppNotification }) {
   return (
     <div
-      className={`pointer-events-none fixed left-2 right-2 top-20 z-[60] mx-auto w-auto max-w-xl rounded-xl px-4 py-3 text-center text-sm font-bold text-white shadow-lg sm:left-4 sm:right-4 sm:top-24 ${item.kind === "cancelado" ? "bg-red-600" : "bg-deposito"}`}
+      className={`pointer-events-none fixed left-2 right-2 top-20 z-[60] mx-auto w-auto max-w-xl rounded-xl px-4 py-3 text-center text-sm font-bold shadow-lg sm:left-4 sm:right-4 sm:top-24 ${item.kind === "armado" ? "bg-yellow-300 text-ink" : item.kind === "cancelado" ? "bg-red-600 text-white" : "bg-deposito text-white"}`}
       role="status"
       aria-live="polite"
     >
@@ -1250,7 +1283,21 @@ function SheetBody(props: {
   if (page.sheet === "devoluciones" || page.sheet === "historico" || page.sheet === "reclamar") {
     return <CasosView {...props} rows={page.rows as Caso[]} facets={page.facets ?? []} kind={page.sheet} />;
   }
-  if (page.sheet === "armados") return <ArmadosView {...props} rows={page.rows as Armado[]} facets={page.facets ?? []} />;
+  if (page.sheet === "armados") return (
+    <ArmadosView
+      rows={page.rows as Armado[]}
+      facets={page.facets ?? []}
+      query={props.query}
+      limit={props.limit}
+      onQuery={props.onQuery}
+      onDay={props.onDay}
+      onMore={props.onMore}
+      onRefresh={props.onRefresh}
+      selectedDay={props.selectedDay}
+      currentDay={page.day}
+      armadosSummary={page.armadosSummary}
+    />
+  );
   if (page.sheet === "flex") return <FlexView query={props.query} onQuery={props.onQuery} chazki={page.chazki ?? []} neez={page.neez ?? []} />;
   if (page.sheet === "reserva") return <ReservaView {...props} rows={page.rows as Reserva[]} />;
   return <ClavelesView note={page.note ?? ""} rows={page.rows as SkuItem[]} />;
@@ -1469,30 +1516,29 @@ function ArmadosView({
   rows,
   facets,
   query,
-  facet,
-  only,
   limit,
   onQuery,
-  onFacet,
-  onOnly,
+  onDay,
   onMore,
   onRefresh,
+  selectedDay,
+  currentDay,
+  armadosSummary,
 }: {
   rows: Armado[];
-  facets: { id: string; label: string; count: number }[];
+  facets: { id: string; label: string; count: number; dispatchCount?: number }[];
   query: string;
-  facet: string;
-  only: boolean;
   limit: number;
   onQuery: (value: string) => void;
-  onFacet: (value: string) => void;
-  onOnly: (value: boolean) => void;
+  onDay: (day: string) => void;
   onMore: () => void;
   onRefresh: (fresh?: boolean) => void;
+  selectedDay?: string;
+  currentDay?: string;
+  armadosSummary?: { desarmadosSinEntregar: number };
 }) {
   const update = useServerFn(updateArmado);
   const [statusFilter, setStatusFilter] = useState("todos");
-  const [dateOrder, setDateOrder] = useState<"asc" | "desc">("asc");
   const [draft, setDraft] = useState<Record<string, { separado: string; estado: string }>>({});
   const [saving, setSaving] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState<string | null>(null);
@@ -1502,6 +1548,29 @@ function ArmadosView({
   const queuesRef = useRef(new Map<string, Promise<void>>());
 
   const keyOf = (row: Armado) => row.sheetRow ? `row:${row.sheetRow}` : `venta:${row.venta}|sku:${row.sku}|mueble:${row.mueble}`;
+  const availableDates = useMemo(() => [...facets].sort((a, b) => armadoFechaTimestamp(a.id) - armadoFechaTimestamp(b.id)), [facets]);
+  const chosen = selectedDay || currentDay || todayArmadoDay(availableDates.map((item) => item.id));
+  const week = useMemo(() => workWeekArmadoDays(availableDates, chosen), [availableDates, chosen]);
+  const previousWeek = useMemo(() => {
+    for (let offset = -1; offset >= -52; offset -= 1) {
+      const days = workWeekArmadoDays(availableDates, chosen, offset);
+      if (days.length) return days;
+    }
+    return [];
+  }, [availableDates, chosen]);
+  const nextWeek = useMemo(() => {
+    for (let offset = 1; offset <= 52; offset += 1) {
+      const days = workWeekArmadoDays(availableDates, chosen, offset);
+      if (days.length) return days;
+    }
+    return [];
+  }, [availableDates, chosen]);
+  const rail = week.length ? week : availableDates;
+  const railIndex = Math.max(0, rail.findIndex((item) => item.id === chosen));
+  const previousDate = rail[railIndex - 1];
+  const followingDate = rail[railIndex + 1];
+  const selectedFacet = availableDates.find((item) => item.id === chosen);
+  const dispatchCount = selectedFacet?.dispatchCount ?? rows.filter((row) => !/^ENTREGADO$/i.test(row.entrega.trim())).length;
 
   useEffect(() => {
     const next = { ...draftRef.current };
@@ -1520,61 +1589,40 @@ function ArmadosView({
     }
   }, [rows]);
 
-  const viewed = rows.map((row) => ({
-    ...row,
-    ...(draft[keyOf(row)] ?? {}),
-  }));
-
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
-  const upcoming = viewed.filter((row) => {
-    const stamp = armadoFechaTimestamp(row.fecha);
-    return stamp !== Number.MAX_SAFE_INTEGER && stamp >= todayStart.getTime();
+  const viewed = rows.map((row) => ({ ...row, ...(draft[keyOf(row)] ?? {}) }));
+  const effectiveState = (row: Pick<Armado, "separado" | "estado">) => {
+    const separado = row.separado.trim().toLocaleUpperCase("es");
+    const estado = row.estado.trim().toLocaleUpperCase("es");
+    if (separado !== "SI") return "";
+    if (!estado || estado === "DESARMADO") return "DESARMADO";
+    return estado === "ARMADO" || estado === "EN PROCESO" ? estado : "";
+  };
+  const filtered = viewed.filter((row) => {
+    const state = effectiveState(row);
+    if (statusFilter === "armados" && state !== "ARMADO") return false;
+    if (statusFilter === "desarmados" && state !== "DESARMADO") return false;
+    if (statusFilter === "separados" && row.separado.trim().toLocaleUpperCase("es") !== "SI") return false;
+    return matches(query, [row.venta, row.sku, row.mueble, state, row.entrega, row.separado, row.fecha]);
   });
-  const pendingCount = upcoming.filter((row) => !/^ENTREGADO$/i.test(row.entrega.trim())).length;
-  const deliveredCount = upcoming.filter((row) => /^ENTREGADO$/i.test(row.entrega.trim())).length;
+  const shown = filtered.slice(0, limit);
 
-  const estadoOptions = useMemo(() => {
-    const set = new Set(["ARMADO", "DESARMADO", "EN PROCESO"]);
-    viewed.forEach((row) => {
-      if (row.estado.trim()) set.add(row.estado.trim().toLocaleUpperCase("es"));
-    });
-    return [...set];
-  }, [viewed]);
-
-  const separadoOptions = useMemo(() => {
-    const set = new Set(["SI", "NO"]);
-    viewed.forEach((row) => {
-      if (row.separado.trim()) set.add(row.separado.trim().toLocaleUpperCase("es"));
-    });
-    return [...set];
-  }, [viewed]);
-
-  const filtered = upcoming.filter((row) => {
-    if (only && /^ENTREGADO$/i.test(row.entrega.trim())) return false;
-    if (facet !== "todos" && row.fecha !== facet) return false;
-    if (statusFilter === "armados" && !/^ARMADO$/i.test(row.estado.trim())) return false;
-    if (statusFilter === "desarmados" && !/^DESARMADO$/i.test(row.estado.trim())) return false;
-    if (statusFilter === "separados" && !/^SI$/i.test(row.separado.trim())) return false;
-    return matches(query, [row.venta, row.sku, row.mueble, row.estado, row.entrega, row.separado, row.fecha]);
-  });
-
-  const ordered = [...filtered].sort((a, b) => {
-    const aStamp = armadoFechaTimestamp(a.fecha);
-    const bStamp = armadoFechaTimestamp(b.fecha);
-    if (aStamp === Number.MAX_SAFE_INTEGER && bStamp === Number.MAX_SAFE_INTEGER) return a.venta.localeCompare(b.venta);
-    if (aStamp === Number.MAX_SAFE_INTEGER) return 1;
-    if (bStamp === Number.MAX_SAFE_INTEGER) return -1;
-    return dateOrder === "desc" ? bStamp - aStamp : aStamp - bStamp;
-  });
-  const shown = ordered.slice(0, limit);
+  function goPrevious() {
+    if (previousDate) return onDay(previousDate.id);
+    const prior = previousWeek.at(-1);
+    if (prior) onDay(prior.id);
+  }
+  function goFollowing() {
+    if (followingDate) return onDay(followingDate.id);
+    const next = nextWeek[0];
+    if (next) onDay(next.id);
+  }
 
   async function persist(row: Armado, patch: { separado?: string; estado?: string }) {
     const key = keyOf(row);
     const previous = draftRef.current[key] ?? { separado: row.separado, estado: row.estado };
     const next = {
       separado: patch.separado ?? previous.separado,
-      estado: patch.estado ?? previous.estado,
+      estado: patch.separado === "NO" ? "" : patch.estado ?? previous.estado,
     };
     draftRef.current = { ...draftRef.current, [key]: next };
     setDraft(draftRef.current);
@@ -1634,30 +1682,34 @@ function ArmadosView({
 
   return (
     <div className="flex flex-col gap-3">
-      <section className="grid grid-cols-3 gap-2">
-        <div className="col-span-2 rounded-2xl border border-line border-l-4 border-l-deposito bg-card p-4">
-          <p className="text-sm font-bold text-muted">PENDIENTES</p>
-          <p className="text-4xl font-bold">{pendingCount}</p>
+      <div className="flex items-center gap-2">
+        <button type="button" className="grid size-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!previousDate && !previousWeek.length} onClick={goPrevious} aria-label="Semana anterior">
+          <ChevronLeft className="size-5" />
+        </button>
+        <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto">
+          {rail.map((item) => (
+            <button key={item.id} type="button" onClick={() => onDay(item.id)} className={`shrink-0 rounded-xl px-3 py-2 text-left ${item.id === chosen ? "bg-deposito text-paper" : "border border-line bg-card"}`} data-current={item.id === chosen ? "true" : undefined}>
+              <span className="block whitespace-nowrap text-sm font-bold">{titleDay(item.label)}</span>
+            </button>
+          ))}
         </div>
-        <div className="rounded-2xl border border-line bg-card p-3">
-          <p className="text-xs font-bold text-muted">ENTREGADOS</p>
-          <p className="mt-1 text-2xl font-bold">{deliveredCount}</p>
+        <button type="button" className="grid size-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!followingDate && !nextWeek.length} onClick={goFollowing} aria-label="Semana siguiente">
+          <ChevronRight className="size-5" />
+        </button>
+      </div>
 
+      <section className="grid grid-cols-2 gap-2">
+        <div className="rounded-2xl border border-line border-l-4 border-l-desarmado bg-card p-3">
+          <p className="text-xs font-bold text-muted">DESARMADOS SIN ENTREGAR</p>
+          <p className="mt-1 text-3xl font-bold">{armadosSummary?.desarmadosSinEntregar ?? 0}</p>
+        </div>
+        <div className="rounded-2xl border border-line border-l-4 border-l-deposito bg-card p-3">
+          <p className="text-xs font-bold text-muted">A DESPACHAR · {titleDay(chosen)}</p>
+          <p className="mt-1 text-3xl font-bold">{dispatchCount}</p>
         </div>
       </section>
 
       <SearchField value={query} onChange={onQuery} placeholder="Venta, SKU o mueble" />
-      <Chips active={facet} onPick={onFacet} items={[{ id: "todos", label: "Desde hoy" }, ...[...facets].filter((item) => {
-        const stamp = armadoFechaTimestamp(item.id);
-        return stamp !== Number.MAX_SAFE_INTEGER && stamp >= todayStart.getTime();
-      }).sort((a, b) => {
-        const aStamp = armadoFechaTimestamp(a.id);
-        const bStamp = armadoFechaTimestamp(b.id);
-        if (aStamp === Number.MAX_SAFE_INTEGER) return 1;
-        if (bStamp === Number.MAX_SAFE_INTEGER) return -1;
-        return aStamp - bStamp;
-      })]} />
-
       <div className="flex flex-wrap gap-2">
         {[
           { id: "todos", label: "Todos" },
@@ -1669,44 +1721,30 @@ function ArmadosView({
             {item.label}
           </button>
         ))}
-        <select value={dateOrder} onChange={(event) => setDateOrder(event.target.value as "asc" | "desc")} className="min-h-11 rounded-xl border border-line bg-card px-3 text-sm font-bold">
-          <option value="asc">Más próxima primero</option>
-          <option value="desc">Más lejana primero</option>
-        </select>
       </div>
-
-      <label className="flex min-h-11 items-center gap-2 text-sm font-bold">
-        <input type="checkbox" checked={only} onChange={(event) => onOnly(event.target.checked)} />
-        Solo sin entregar
-      </label>
 
       {notice ? <p className="rounded-xl bg-alert-soft px-3 py-2 text-sm text-alert">{notice}</p> : null}
       {shown.map((row) => {
         const key = keyOf(row);
-        const done = /^ENTREGADO$/i.test(row.entrega.trim());
         const separado = row.separado.trim().toLocaleUpperCase("es");
         const estado = row.estado.trim().toLocaleUpperCase("es");
-        let cardClass = "border-line bg-card";
-        if (done) cardClass = "border-entregado bg-entregado";
-        else if (separado === "SI" && estado === "DESARMADO") cardClass = "border-desarmado bg-desarmado";
-        else if (separado === "SI" && estado === "ARMADO") cardClass = "border-armado bg-armado";
+        const state = effectiveState(row);
+        const cardClass = state === "DESARMADO" ? "border-desarmado bg-desarmado" : state === "EN PROCESO" ? "border-en-proceso bg-en-proceso" : state === "ARMADO" ? "border-armado bg-armado" : "border-line bg-card";
+        const stateClass = state === "ARMADO" ? "bg-armado text-ink" : state === "EN PROCESO" ? "bg-en-proceso text-ink" : state === "DESARMADO" ? "bg-desarmado text-ink" : "border border-line bg-card text-muted";
+        const stateValue = separado === "SI" && ["ARMADO", "DESARMADO", "EN PROCESO"].includes(estado) ? estado : "";
         return (
           <article key={key} aria-busy={saving.has(key)} className={`rounded-2xl border p-3 ${cardClass}`}>
             <div className="flex items-start justify-between gap-2">
               <div>
                 <p className="text-sm text-muted">Venta {row.venta || "Sin venta"}{row.sku ? ` · SKU ${row.sku}` : ""}</p>
                 <h3 className="font-bold">{row.mueble || "Sin mueble"}</h3>
-                <p className={`mt-1 text-sm ${done ? "text-ink" : "text-muted"}`}>{titleDay(row.fecha) || "Sin fecha"}</p>
+                <p className="mt-1 text-sm text-muted">{titleDay(row.fecha) || "Sin fecha"}</p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  <span className={`rounded-full px-2 py-1 text-xs font-bold ${separado === "SI" ? "bg-deposito-soft text-deposito" : "bg-paper text-muted"}`}>
-                    Separado: {separado || "NO"}
-                  </span>
-                  <span className={`rounded-full px-2 py-1 text-xs font-bold ${estado === "ARMADO" ? "bg-armado text-ink" : estado === "EN PROCESO" ? "bg-pendiente text-ink" : estado === "DESARMADO" ? "bg-desarmado text-ink" : "bg-paper text-muted"}`}>
-                    {estado || "SIN ESTADO"}
-                  </span>
+                  <span className={`rounded-full px-2 py-1 text-xs font-bold ${separado === "SI" ? "bg-deposito-soft text-deposito" : "bg-paper text-muted"}`}>Separado: {separado || "NO"}</span>
+                  <span className={`rounded-full px-2 py-1 text-xs font-bold ${stateClass}`}>{state || "—"}</span>
                 </div>
               </div>
-              <span className={`inline-flex min-h-8 items-center rounded-full px-2.5 text-sm font-bold ${done ? "bg-card text-ink" : /^PENDIENTE$/i.test(row.entrega.trim()) ? "bg-pendiente text-ink" : "border border-line bg-card text-ink"}`}>
+              <span className={`inline-flex min-h-8 items-center rounded-full px-2.5 text-sm font-bold ${/^ENTREGADO$/i.test(row.entrega.trim()) ? "bg-card text-ink" : /^PENDIENTE$/i.test(row.entrega.trim()) ? "bg-pendiente text-ink" : "border border-line bg-card text-ink"}`}>
                 {row.entrega || "Sin entrega"}
               </span>
             </div>
@@ -1715,15 +1753,18 @@ function ArmadosView({
               <label className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-line bg-card px-3 text-sm font-bold">
                 <span>SEPARADO</span>
                 <select value={row.separado} onChange={(event) => void persist(row, { separado: event.target.value })} className="max-w-36 rounded-lg bg-paper px-2 py-2 outline-none">
-                  <option value="">Sin dato</option>
-                  {separadoOptions.map((value) => <option key={value} value={value}>{value}</option>)}
+                  <option value="">—</option>
+                  <option value="SI">SI</option>
+                  <option value="NO">NO</option>
                 </select>
               </label>
               <label className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-line bg-card px-3 text-sm font-bold">
                 <span>ESTADO</span>
-                <select value={row.estado} onChange={(event) => void persist(row, { estado: event.target.value })} className="max-w-44 rounded-lg bg-paper px-2 py-2 outline-none">
-                  <option value="">Sin dato</option>
-                  {estadoOptions.map((value) => <option key={value} value={value}>{value}</option>)}
+                <select value={stateValue} onChange={(event) => void persist(row, { estado: event.target.value })} className="max-w-44 rounded-lg bg-paper px-2 py-2 outline-none">
+                  <option value="">{separado === "SI" ? "Automático: DESARMADO" : "—"}</option>
+                  <option value="DESARMADO" disabled={separado !== "SI"}>DESARMADO</option>
+                  <option value="EN PROCESO" disabled={separado !== "SI"}>EN PROCESO</option>
+                  <option value="ARMADO" disabled={separado !== "SI"}>ARMADO</option>
                 </select>
               </label>
             </div>
@@ -1732,11 +1773,10 @@ function ArmadosView({
         );
       })}
       {shown.length === 0 ? <Empty text="No hay muebles armados con ese filtro." /> : null}
-      {shown.length < ordered.length ? <button type="button" className="min-h-11 rounded-xl bg-deposito font-bold text-paper" onClick={onMore}>Ver más</button> : null}
+      {shown.length < filtered.length ? <button type="button" className="min-h-11 rounded-xl bg-deposito font-bold text-paper" onClick={onMore}>Ver más</button> : null}
     </div>
   );
 }
-
 function FlexView({
   query,
   onQuery,

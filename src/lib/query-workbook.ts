@@ -1,4 +1,4 @@
-import { isOpenCaso, stockHasDiff, todaySheetDay, transporteVista } from "./parse-workbook.ts";
+import { armadoFechaTimestamp, isOpenCaso, stockHasDiff, todayArmadoDay, todaySheetDay, transporteVista } from "./parse-workbook.ts";
 import type {
   Armado,
   Caso,
@@ -97,11 +97,42 @@ export function querySheet(book: Workbook, sheet: SheetId, day?: string): SheetP
     };
   }
   if (sheet === "armados") {
+    const grouped = new Map<number, Armado[]>();
+    for (const row of book.armados) {
+      const stamp = armadoFechaTimestamp(row.fecha);
+      if (stamp === Number.MAX_SAFE_INTEGER) continue;
+      grouped.set(stamp, [...(grouped.get(stamp) ?? []), row]);
+    }
+    const days = [...grouped.entries()].sort(([a], [b]) => a - b).map(([stamp, datedRows]) => {
+      const date = new Date(stamp);
+      const id = `${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}`;
+      return {
+        id,
+        label: id,
+        count: datedRows.length,
+        dispatchCount: datedRows.filter((row) => !/^ENTREGADO$/i.test(row.entrega.trim())).length,
+      };
+    });
+    const requestedStamp = day ? armadoFechaTimestamp(day) : Number.MAX_SAFE_INTEGER;
+    const selected = day && days.some((item) => armadoFechaTimestamp(item.id) === requestedStamp)
+      ? day
+      : todayArmadoDay(days.map((item) => item.id));
+    const selectedStamp = armadoFechaTimestamp(selected);
+    const rows = selectedStamp === Number.MAX_SAFE_INTEGER
+      ? []
+      : book.armados.filter((row) => armadoFechaTimestamp(row.fecha) === selectedStamp);
+    const desarmadosSinEntregar = book.armados.filter((row) =>
+      !/^ENTREGADO$/i.test(row.entrega.trim())
+      && /^SI$/i.test(row.separado.trim())
+      && (!row.estado.trim() || /^DESARMADO$/i.test(row.estado.trim())),
+    ).length;
     return {
       sheet,
-      total: book.armados.length,
-      facets: facetsOf(book.armados.map((row) => ({ key: row.fecha || "Sin fecha" })), (row) => row.key),
-      rows: book.armados,
+      total: rows.length,
+      day: selected,
+      days,
+      armadosSummary: { desarmadosSinEntregar },
+      rows,
     };
   }
   if (sheet === "reclamar") return { sheet, total: book.reclamar.length, rows: book.reclamar };

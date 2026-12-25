@@ -44,8 +44,8 @@ export function resetScriptCache(): void {
   lastErrorAt = 0;
   targetedCache.clear();
   targetedReads.clear();
-  dayIndexCache = null;
-  dayIndexRead = null;
+  dayIndexCache.clear();
+  dayIndexReads.clear();
 }
 
 export async function getScriptUrl(): Promise<string | null> {
@@ -68,30 +68,46 @@ export async function getScriptUrl(): Promise<string | null> {
 }
 
 
-export type ScriptDay = { id: string; label: string; count: number; startRow?: number; endRow?: number };
-let dayIndexCache: { at: number; days: ScriptDay[]; version?: string } | null = null;
-let dayIndexRead: Promise<{ ok: true; days: ScriptDay[]; version?: string } | { ok: false; error: string } | null> | null = null;
+export type ScriptDay = { id: string; label: string; count: number; dispatchCount?: number; startRow?: number; endRow?: number };
+export type ScriptDayIndex = { days: ScriptDay[]; version?: string; desarmadosSinEntregar?: number };
+const dayIndexCache = new Map<"envios" | "armados", { at: number } & ScriptDayIndex>();
+const dayIndexReads = new Map<"envios" | "armados", Promise<{ ok: true } & ScriptDayIndex | { ok: false; error: string } | null>>();
 
-export async function readScriptDays(fresh = false): Promise<{ ok: true; days: ScriptDay[]; version?: string } | { ok: false; error: string } | null> {
-  if (!fresh && dayIndexCache && Date.now() - dayIndexCache.at < 8_000) return { ok: true, days: dayIndexCache.days, version: dayIndexCache.version };
-  if (dayIndexRead) return dayIndexRead;
-  dayIndexRead = (async () => {
+export async function readScriptDays(
+  fresh = false,
+  sheet: "envios" | "armados" = "envios",
+): Promise<{ ok: true } & ScriptDayIndex | { ok: false; error: string } | null> {
+  const cached = dayIndexCache.get(sheet);
+  if (!fresh && cached && Date.now() - cached.at < 8_000) return { ok: true, days: cached.days, version: cached.version, desarmadosSinEntregar: cached.desarmadosSinEntregar };
+  const inFlight = dayIndexReads.get(sheet);
+  if (inFlight) return inFlight;
+  const pending = (async () => {
     const url = await getScriptUrl();
     if (!url) return null;
-    const result = await pull(`${url}?days=1`);
+    const sheetName = sheet === "armados" ? "MUEBLES ARMADOS" : "ENVÍOS INTERIOR DIC";
+    const result = await pull(`${url}?days=1&sheet=${encodeURIComponent(sheetName)}`);
     if (!result.ok) return result;
     try {
-      const parsed = JSON.parse(result.text) as { ok?: boolean; error?: string; fingerprint?: unknown; days?: unknown };
+      const parsed = JSON.parse(result.text) as { ok?: boolean; error?: string; fingerprint?: unknown; days?: unknown; desarmadosSinEntregar?: unknown };
       if (parsed.ok !== true || !Array.isArray(parsed.days)) return { ok: false as const, error: parsed.error || "Apps Script no devolvió el índice de días." };
+      if (sheet === "armados" && typeof parsed.desarmadosSinEntregar !== "number") {
+        return { ok: false as const, error: "Apps Script todavía no ofrece el índice dirigido de Muebles Armados." };
+      }
       const days = parsed.days.filter((item): item is ScriptDay => Boolean(item && typeof item === "object" && typeof (item as ScriptDay).id === "string" && typeof (item as ScriptDay).count === "number"));
-      const answer = { ok: true as const, days, version: typeof parsed.fingerprint === "string" ? parsed.fingerprint : undefined };
-      dayIndexCache = { at: Date.now(), days, version: answer.version };
+      const answer = {
+        ok: true as const,
+        days,
+        version: typeof parsed.fingerprint === "string" ? parsed.fingerprint : undefined,
+        desarmadosSinEntregar: typeof parsed.desarmadosSinEntregar === "number" ? parsed.desarmadosSinEntregar : undefined,
+      };
+      dayIndexCache.set(sheet, { at: Date.now(), ...answer });
       return answer;
     } catch {
       return { ok: false as const, error: "Apps Script devolvió un índice de días inválido." };
     }
-  })().finally(() => { dayIndexRead = null; });
-  return dayIndexRead;
+  })().finally(() => { dayIndexReads.delete(sheet); });
+  dayIndexReads.set(sheet, pending);
+  return pending;
 }
 
 export async function readPresence(): Promise<PresenceUser[]> {
@@ -227,7 +243,7 @@ async function readScriptSheetRemote(sheet: SheetId, day: string | undefined, ta
     return { ok: false, error: "Apps Script aún no ofrece lectura por pestaña. Publicá la nueva versión para activar la sincronización rápida." };
   }
   const params = new URLSearchParams({ sheet: sheetNameForId(sheet) });
-  if (sheet === "envios" && day) params.set("day", day);
+  if ((sheet === "envios" || sheet === "armados") && day) params.set("day", day);
   const result = await pull(`${url}?${params.toString()}`);
   if (!result.ok) return result;
   const markers = [...result.text.matchAll(/^--- Sheet: (.*) ---$/gm)];
