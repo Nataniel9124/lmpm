@@ -4,7 +4,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check } from "lucide
 import { saveOverride } from "@/lib/overrides.functions";
 import { moveEnvio, processSyncOperation } from "@/lib/workbook.functions";
 import { MARKS, envioKey, markById, type SheetOverride } from "@/lib/marks";
-import { dayStamp, extractSku, mueblesFromMueble, quantityFromMueble, skuKey, todaySheetDay, transporteVista } from "@/lib/parse-workbook";
+import { dayStamp, extractSku, mueblesFromMueble, quantityFromMueble, skuCategoryRank, skuKey, todaySheetDay, transporteVista } from "@/lib/parse-workbook";
 import type { Envio, SheetPayload } from "@/lib/workbook-types";
 import { createSyncQueue } from "@/lib/sync-queue";
 import { liveStateIdForRow } from "@/lib/firebase-sync";
@@ -45,6 +45,8 @@ type Pending = {
   tagged: boolean;
   baseColor: string | null;
   baseTagged: boolean;
+  revision: number;
+  operationId?: string;
 };
 
 type ViewRow = {
@@ -111,14 +113,14 @@ export function EnviosBoard({
   const processOperation = useServerFn(processSyncOperation);
   const moveSheet = useServerFn(moveEnvio);
   const [pending, setPending] = useState<Record<string, Pending>>({});
-  const [markFilter, setMarkFilter] = useState("todos");
-  const [onlyUntagged, setOnlyUntagged] = useState(false);
+  const [summaryFilter, setSummaryFilter] = useState("todos");
   const [transportOpen, setTransportOpen] = useState(false);
   const [selectedSku, setSelectedSku] = useState("");
   const [rotulos, setRotulos] = useState<Set<string>>(new Set());
   const [despachos, setDespachos] = useState<Set<string>>(new Set());
   const [manualKeys, setManualKeys] = useState<string[] | null>(null);
   const [ordering, setOrdering] = useState(false);
+  const [categoryOrder, setCategoryOrder] = useState(false);
   const [pressed, setPressed] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [ghost, setGhost] = useState<{ x: number; y: number; width: number; cliente: string; mueble: string } | null>(null);
@@ -136,6 +138,8 @@ export function EnviosBoard({
   const movesLeft = useRef(0);
   const moveQueue = useRef(Promise.resolve());
   const liveRevisionRef = useRef(new Map<string, number>());
+  const confirmedPaintRef = useRef(new Map<string, { color: string | null; tagged: boolean }>());
+  const pendingWriteCountRef = useRef(new Map<string, number>());
 
   const rail = useMemo(() => latestWorkWeek(page.days ?? []), [page.days]);
   const chosen = selectedDay || page.day || "";
@@ -164,37 +168,33 @@ export function EnviosBoard({
   }, [chosen]);
 
   useEffect(() => {
+    const confirmed: Array<{ key: string; operationId?: string }> = [];
+    for (const row of page.rows as Envio[]) {
+      const key = envioKey(row);
+      const local = pending[key];
+      if (!local || pendingWriteCountRef.current.has(key)) continue;
+      if (liveRevisionRef.current.get(key) !== local.revision) continue;
+      if ((row.marcaHoja ?? null) !== local.color || row.etiquetadoHoja !== local.tagged) continue;
+      confirmed.push({ key, operationId: local.operationId });
+    }
+    if (!confirmed.length) return;
     setPending((current) => {
       const next = { ...current };
       let changed = false;
-      for (const row of page.rows as Envio[]) {
-        const key = envioKey(row);
-        const local = next[key];
-        if (!local) continue;
-        const sheetColor = row.marcaHoja ?? null;
-        const sheetTagged = row.etiquetadoHoja;
-        void import("@/lib/firebase-sync").then((firebase) => {
-          const result = firebase.reconcileLocalOperation({
-            desiredColor: local.color,
-            desiredTagged: local.tagged,
-            baseColor: local.baseColor,
-            baseTagged: local.baseTagged,
-            actualColor: sheetColor,
-            actualTagged: sheetTagged,
-          });
-          if (!result) return;
-          return firebase.updateOperationStatus(`${key}|ROW:${row.sheetRow}`, result.status, result.status === "fallido" ? { error: result.error } : { error: null });
-        }).catch(() => undefined);
-        const caughtUp = sheetColor === local.color && sheetTagged === local.tagged;
-        const moved = sheetColor !== local.baseColor || sheetTagged !== local.baseTagged;
-        if (caughtUp || moved) {
-          delete next[key];
-          changed = true;
-        }
+      for (const item of confirmed) {
+        if (next[item.key]?.revision !== liveRevisionRef.current.get(item.key)) continue;
+        delete next[item.key];
+        changed = true;
       }
       return changed ? next : current;
     });
-  }, [page.rows]);
+    for (const item of confirmed) {
+      if (!item.operationId) continue;
+      void import("@/lib/firebase-sync")
+        .then((firebase) => firebase.updateOperationStatus(item.operationId!, "confirmado", { error: null }))
+        .catch(() => undefined);
+    }
+  }, [page.rows, pending]);
 
   useEffect(() => {
     setSelected(null);
@@ -208,6 +208,8 @@ export function EnviosBoard({
   useEffect(() => {
     setPending({});
     liveRevisionRef.current.clear();
+    confirmedPaintRef.current.clear();
+    pendingWriteCountRef.current.clear();
   }, [chosen]);
 
   useEffect(() => {
@@ -291,31 +293,36 @@ export function EnviosBoard({
     );
   }, [viewed, facet]);
 
-  const filtered = useMemo(() => viewed.filter((row) => {
+  const filteredScope = useMemo(() => viewed.filter((row) => {
     if (selectedSku && skuKey(extractSku(row.mueble)) !== selectedSku) return false;
     if (transportScopeKeys && !transportScopeKeys.has(row.key)) return false;
-    if (onlyUntagged && row.tagged) return false;
-    if (markFilter === "sin" && row.color) return false;
-    if (markFilter !== "todos" && markFilter !== "sin" && row.color !== markFilter) return false;
     return matchesLoose(query, [row.cliente, row.mueble, row.trans]);
-  }), [viewed, selectedSku, transportScopeKeys, onlyUntagged, markFilter, query]);
+  }), [viewed, selectedSku, transportScopeKeys, query]);
   // Mantener una segunda guarda exacta evita que una transición de estado o un
   // ordenamiento manual pueda volver a incorporar filas de otro viaje.
   const visibleFiltered = useMemo(
-    () => facet === "todos" ? filtered : filtered.filter((row) => transporteVista(row) === facet),
-    [filtered, facet],
+    () => filteredScope.filter((row) => {
+      if (facet !== "todos" && transporteVista(row) !== facet) return false;
+      if (summaryFilter === "sin") return row.color === null;
+      if (summaryFilter === "sin-etiquetar") return row.tagged === false;
+      if (summaryFilter === "etiquetados") return row.tagged === true;
+      if (summaryFilter === "varios-bultos") return row.units > 1;
+      if (summaryFilter !== "todos") return row.color === summaryFilter;
+      return true;
+    }),
+    [filteredScope, facet, summaryFilter],
   );
   const selectedRows = selectedSku
     ? visibleFiltered.filter((row) => skuKey(extractSku(row.mueble)) === selectedSku)
     : [];
-  const resultUnits = visibleFiltered.reduce((total, row) => total + row.units, 0);
-  const taggedUnits = visibleFiltered.filter((row) => row.tagged).length;
-  const untaggedUnits = visibleFiltered.length - taggedUnits;
+  const resultUnits = filteredScope.reduce((total, row) => total + row.units, 0);
+  const taggedUnits = filteredScope.filter((row) => row.tagged === true).length;
+  const untaggedUnits = filteredScope.filter((row) => row.tagged === false).length;
   const stateCounts = MARKS.map((mark) => ({
     ...mark,
-    units: visibleFiltered.filter((row) => row.color === mark.id).length,
+    units: filteredScope.filter((row) => row.color === mark.id).length,
   })).filter((mark) => mark.units > 0);
-  const unmarkedUnits = visibleFiltered.filter((row) => !row.color).length;
+  const unmarkedUnits = filteredScope.filter((row) => row.color === null).length;
 
   const truck = facet === "todos" ? "" : facet.split(" · ")[0];
   const transportRows = !truck
@@ -324,7 +331,13 @@ export function EnviosBoard({
   const sheetOrderedTransportRows = transportRows.every((row) => row.sheetRow > 0)
     ? [...transportRows].sort((a, b) => a.sheetRow - b.sheetRow)
     : transportRows;
-  const sequence = manualKeys
+  const categoryOrderedTransportRows = [...sheetOrderedTransportRows]
+    .map((row, index) => ({ row, index, rank: skuCategoryRank(row.mueble) }))
+    .sort((a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER) || a.index - b.index)
+    .map(({ row }) => row);
+  const sequence = categoryOrder
+    ? categoryOrderedTransportRows
+    : manualKeys
     ? [
         ...manualKeys.map((key) => sheetOrderedTransportRows.find((row) => row.key === key)).filter((row): row is ViewRow => Boolean(row)),
         ...sheetOrderedTransportRows.filter((row) => !manualKeys.includes(row.key)),
@@ -335,7 +348,7 @@ export function EnviosBoard({
   const shown = sorted.slice(0, limit);
   const packNumbers = new Map(sorted.map((row, index) => [row.key, index + 1]));
   const packing = facet !== "todos";
-  const renderScopeKey = [chosen, facet, query, markFilter, onlyUntagged, selectedSku, limit].join("\u001f");
+  const renderScopeKey = [chosen, facet, query, summaryFilter, selectedSku, limit].join("\u001f");
   const sequenceRef = useRef(sequence);
   sequenceRef.current = sequence;
 
@@ -355,6 +368,10 @@ export function EnviosBoard({
     writeFlags(storage, next);
   }
 
+  function toggleSummaryFilter(filter: string) {
+    setSummaryFilter((current) => current === filter ? "todos" : filter);
+  }
+
   function setManual(keys: string[] | null) {
     manualRef.current = keys;
     setManualKeys(keys);
@@ -362,6 +379,7 @@ export function EnviosBoard({
 
   useEffect(() => {
     setOrdering(false);
+    setCategoryOrder(false);
     setSectionOf({});
     setManual(null);
   }, [facet, chosen]);
@@ -487,6 +505,11 @@ export function EnviosBoard({
   const active = viewed.find((row) => row.key === selected) ?? null;
 
   function remember(row: ViewRow, color: string | null, tagged: boolean) {
+    const previousRevision = liveRevisionRef.current.get(row.key) ?? 0;
+    const revision = Math.max(Date.now() * 1000, previousRevision + 1);
+    const operationId = `${row.key}|ROW:${row.sheetRow}|REV:${revision}`;
+    liveRevisionRef.current.set(row.key, revision);
+    pendingWriteCountRef.current.set(row.key, (pendingWriteCountRef.current.get(row.key) ?? 0) + 1);
     setPending((current) => {
       const previous = current[row.key];
       return {
@@ -496,23 +519,25 @@ export function EnviosBoard({
           tagged,
           baseColor: previous?.baseColor ?? row.marcaHoja,
           baseTagged: previous?.baseTagged ?? row.etiquetadoHoja,
+          revision,
+          operationId,
         },
       };
     });
+    return { revision, operationId };
   }
 
   function persist(row: ViewRow, color: string | null, tagged: boolean) {
     if (isRetiro(row)) return;
     onActivity("haciendo un cambio de estado");
     setSavingKeys((current) => new Set(current).add(row.key));
-    remember(row, color, tagged);
+    const { revision, operationId } = remember(row, color, tagged);
     setNotice(null);
-    const previousRevision = liveRevisionRef.current.get(row.key) ?? 0;
-    const revision = Math.max(Date.now() * 1000, previousRevision + 1);
-    liveRevisionRef.current.set(row.key, revision);
     const next = { ...blankOverride(row.key, color), nota: tagged ? "etiquetado" : null, cliente: row.cliente, mueble: row.mueble, trans: row.trans, venta: row.venta };
-    const operationId = `${row.key}|ROW:${row.sheetRow}|REV:${revision}`;
     const liveStateId = liveStateIdForRow(row.key);
+    if (!confirmedPaintRef.current.has(row.key)) {
+      confirmedPaintRef.current.set(row.key, { color: row.marcaHoja, tagged: row.etiquetadoHoja });
+    }
     const firebaseLiveState = import("@/lib/firebase-sync")
       .then(async (firebase) => {
         const updatedBy = typeof window !== "undefined"
@@ -574,7 +599,7 @@ export function EnviosBoard({
       const updates: Promise<unknown>[] = [];
       if (result.published) updates.push(result.firebase.updateOperationStatus(operationId, status, { error }));
       void firebaseLiveState.then((live) => {
-        if (live?.published) return live.firebase.updateLiveState(liveStateId, status);
+        if (live?.published && liveRevisionRef.current.get(row.key) === revision) return live.firebase.updateLiveState(liveStateId, status);
         return undefined;
       }).catch((updateError) => {
         console.error("No se pudo actualizar el estado vivo en Firebase", updateError);
@@ -583,64 +608,103 @@ export function EnviosBoard({
         console.error("No se pudo actualizar el estado de sincronización en Firebase", error);
       });
     };
+    const rollbackLatest = (message: string, conflict = false) => {
+      if (liveRevisionRef.current.get(row.key) !== revision) return;
+      const rollback = confirmedPaintRef.current.get(row.key) ?? { color: row.marcaHoja, tagged: row.etiquetadoHoja };
+      const rollbackRevision = Math.max(Date.now() * 1000, revision + 1);
+      liveRevisionRef.current.set(row.key, rollbackRevision);
+      setPending((current) => {
+        const local = current[row.key];
+        if (!local || local.revision !== revision) return current;
+        return {
+          ...current,
+          [row.key]: { ...local, color: rollback.color, tagged: rollback.tagged, revision: rollbackRevision, operationId: undefined },
+        };
+      });
+      setNotice(conflict
+        ? "Otro usuario actualizó este envío. Se recargó el estado actual; revisalo antes de volver a editar."
+        : message);
+      void import("@/lib/firebase-sync").then(async (firebase) => {
+        const updatedBy = typeof window !== "undefined"
+          ? window.localStorage.getItem("pys-presence-name")?.slice(0, 80) || "usuario"
+          : "usuario";
+        const originSessionId = typeof window !== "undefined"
+          ? window.sessionStorage.getItem("pys-presence-session")?.slice(0, 160) || undefined
+          : undefined;
+        await firebase.publishLiveState({
+          stateId: liveStateId,
+          rowKey: row.key,
+          sheetRow: row.sheetRow,
+          day: row.source.day,
+          cliente: row.cliente,
+          mueble: row.mueble,
+          trans: row.trans,
+          venta: row.venta,
+          color: rollback.color,
+          tagged: rollback.tagged,
+          status: "fallido",
+          updatedBy,
+          originSessionId,
+          revision: rollbackRevision,
+        });
+      }).catch((error) => console.error("No se pudo restaurar el estado vivo", error));
+    };
     void (async () => {
       try {
         const painted = await syncQueueRef.current.enqueue(async () => {
-        void firebaseOperation.then((result) => updateRemote(result, "procesando"));
-        return processOperation({
-          data: {
-            operationId,
-            row: row.sheetRow,
-            cliente: row.cliente,
-            mueble: row.mueble,
-            trans: row.trans,
-            venta: row.venta,
-            color,
-            tagged,
-            expectedColor: row.marcaHoja,
-            expectedTagged: row.etiquetadoHoja,
-          },
+          void firebaseOperation.then((result) => updateRemote(result, "procesando"));
+          const expected = confirmedPaintRef.current.get(row.key) ?? { color: row.marcaHoja, tagged: row.etiquetadoHoja };
+          const result = await processOperation({
+            data: {
+              operationId,
+              row: row.sheetRow,
+              cliente: row.cliente,
+              mueble: row.mueble,
+              trans: row.trans,
+              venta: row.venta,
+              color,
+              tagged,
+              expectedColor: expected.color,
+              expectedTagged: expected.tagged,
+            },
+          });
+          if (result.operationId !== operationId) throw new Error("La hoja devolvió una confirmación de operación distinta.");
+          if (result.ok) {
+            confirmedPaintRef.current.set(row.key, { color, tagged });
+            if (liveRevisionRef.current.get(row.key) === revision) {
+              try {
+                await save({ data: next });
+              } catch {
+                if (liveRevisionRef.current.get(row.key) === revision) setNotice("El cambio se guardó en la hoja, pero no se pudo actualizar el respaldo local.");
+              }
+            }
+          }
+          return result;
         });
-        });
-        if (painted.operationId !== operationId) throw new Error("La hoja devolvió una confirmación de operación distinta.");
         if (!painted.ok) {
-        void firebaseOperation.then((result) => updateRemote(result, "fallido", painted.error));
-        setPending((current) => {
-          const restored = { ...current };
-          delete restored[row.key];
-          return restored;
-        });
-        setNotice(painted.conflict
-          ? "Otro usuario actualizó este envío. Se recargó el estado actual; revisalo antes de volver a editar."
-          : painted.error);
-        onRefresh(true);
+          void firebaseOperation.then((result) => updateRemote(result, "fallido", painted.error));
+          rollbackLatest(painted.error, painted.conflict);
           return;
         }
         void firebaseOperation.then((result) => updateRemote(result, "confirmado"));
-        try {
-          await save({ data: next });
-        } catch {
-          setNotice("El cambio se guardó en la hoja, pero no se pudo actualizar el respaldo local.");
-        }
-        // Firebase ya publicó el estado vivo y mantiene la vista sincronizada.
-        // La reconciliación periódica leerá el Sheet sin interrumpir esta ruta
-        // con una lectura completa potencialmente atrasada.
       } catch {
-      void firebaseOperation.then((result) => updateRemote(result, "fallido", "No se pudo guardar el cambio en Apps Script."));
-      setPending((current) => {
-        const restored = { ...current };
-        delete restored[row.key];
-        return restored;
-      });
-      setNotice("No se pudo guardar el cambio. Se restauró el estado leído de la hoja.");
-        onRefresh(true);
+        const error = "No se pudo guardar el cambio en Apps Script.";
+        void firebaseOperation.then((result) => updateRemote(result, "fallido", error));
+        rollbackLatest("No se pudo guardar el cambio. Se restauró el último estado confirmado.");
       } finally {
-        onActivity("inactivo");
-        setSavingKeys((current) => {
-          const nextKeys = new Set(current);
-          nextKeys.delete(row.key);
-          return nextKeys;
-        });
+        const remaining = Math.max(0, (pendingWriteCountRef.current.get(row.key) ?? 1) - 1);
+        if (remaining > 0) {
+          pendingWriteCountRef.current.set(row.key, remaining);
+        } else {
+          pendingWriteCountRef.current.delete(row.key);
+          onActivity("inactivo");
+          setSavingKeys((current) => {
+            const nextKeys = new Set(current);
+            nextKeys.delete(row.key);
+            return nextKeys;
+          });
+          onRefresh(true);
+        }
       }
     })();
   }
@@ -708,16 +772,6 @@ export function EnviosBoard({
           placeholder="Buscar palabras sueltas: mueble, color o número"
           className="min-h-11 min-w-48 flex-1 rounded-xl border border-line bg-card px-3"
         />
-        <select value={markFilter} onChange={(event) => setMarkFilter(event.target.value)} className="min-h-11 rounded-xl border border-line bg-card px-3">
-          <option value="todos">Todos los estados</option>
-          <option value="sin">No separado</option>
-          {MARKS.map((mark) => (
-            <option key={mark.id} value={mark.id}>{mark.label}</option>
-          ))}
-        </select>
-        <button type="button" onClick={() => setOnlyUntagged((value) => !value)} className={`min-h-11 rounded-xl px-3 font-bold ${onlyUntagged ? "bg-deposito text-paper" : "border border-line bg-card"}`}>
-          No etiquetados
-        </button>
         <select
           value={selectedSku}
           onChange={(event) => {
@@ -785,32 +839,41 @@ export function EnviosBoard({
         </div>
       </div>
 
-      <div role="status" className="flex flex-wrap items-stretch gap-2 rounded-xl border border-line bg-card p-2 text-sm">
-        <div className="flex min-h-11 items-center rounded-lg bg-paper px-3"><strong className="mr-1">{filtered.length}</strong> Pedidos</div>
-        <div className="flex min-h-11 items-center rounded-lg bg-paper px-3"><strong className="mr-1">{resultUnits}</strong> Bultos</div>
+      <div role="status" aria-live="polite" className="flex flex-wrap items-stretch gap-2 rounded-xl border border-line bg-card p-2 text-sm">
+        <button type="button" aria-pressed={summaryFilter === "todos"} onClick={() => setSummaryFilter("todos")} className={`flex min-h-11 items-center rounded-lg px-3 font-bold transition-colors ${summaryFilter === "todos" ? "bg-deposito text-paper ring-2 ring-deposito ring-offset-1" : "bg-paper"}`}>
+          <strong className="mr-1">{filteredScope.length}</strong> Pedidos
+        </button>
+        <button type="button" aria-label="Filtrar pedidos con más de un bulto" aria-pressed={summaryFilter === "varios-bultos"} onClick={() => toggleSummaryFilter("varios-bultos")} title="Filtrar pedidos con más de un bulto" className={`flex min-h-11 items-center rounded-lg px-3 font-bold transition-colors ${summaryFilter === "varios-bultos" ? "bg-deposito text-paper ring-2 ring-deposito ring-offset-1" : "bg-paper"}`}>
+          <strong className="mr-1">{resultUnits}</strong> Bultos
+        </button>
         {unmarkedUnits > 0 ? (
-          <div className="flex min-h-11 items-center gap-2 rounded-lg border border-line bg-card px-3">
+          <button type="button" aria-pressed={summaryFilter === "sin"} onClick={() => toggleSummaryFilter("sin")} className={`flex min-h-11 items-center gap-2 rounded-lg border px-3 transition-colors ${summaryFilter === "sin" ? "border-deposito bg-deposito text-paper ring-2 ring-deposito ring-offset-1" : "border-line bg-card"}`}>
             <span className="size-3 shrink-0 rounded-sm bg-line" aria-hidden="true" />
             <span>No separado</span>
             <strong>{unmarkedUnits}</strong>
-          </div>
+          </button>
         ) : null}
-        {untaggedUnits > 0 ? <div className="flex min-h-11 items-center rounded-lg bg-paper px-3"><strong className="mr-1">{untaggedUnits}</strong> Sin etiquetar</div> : null}
-        {taggedUnits > 0 ? <div className="flex min-h-11 items-center rounded-lg bg-deposito-soft px-3"><strong className="mr-1">{taggedUnits}</strong> Etiquetados</div> : null}
+        {untaggedUnits > 0 ? <button type="button" aria-pressed={summaryFilter === "sin-etiquetar"} onClick={() => toggleSummaryFilter("sin-etiquetar")} className={`flex min-h-11 items-center rounded-lg px-3 font-bold transition-colors ${summaryFilter === "sin-etiquetar" ? "bg-deposito text-paper ring-2 ring-deposito ring-offset-1" : "bg-paper"}`}><strong className="mr-1">{untaggedUnits}</strong> Sin etiquetar</button> : null}
+        {taggedUnits > 0 ? <button type="button" aria-pressed={summaryFilter === "etiquetados"} onClick={() => toggleSummaryFilter("etiquetados")} className={`flex min-h-11 items-center rounded-lg px-3 font-bold transition-colors ${summaryFilter === "etiquetados" ? "bg-deposito text-paper ring-2 ring-deposito ring-offset-1" : "bg-deposito-soft"}`}><strong className="mr-1">{taggedUnits}</strong> Etiquetados</button> : null}
         {[...stateCounts].sort((a, b) => (a.id === "separado" ? -1 : b.id === "separado" ? 1 : 0)).map((state) => (
-          <div key={state.id} className={`flex min-h-11 items-center gap-2 rounded-lg px-3 ${state.soft}`}>
+          <button key={state.id} type="button" aria-pressed={summaryFilter === state.id} onClick={() => toggleSummaryFilter(state.id)} className={`flex min-h-11 items-center gap-2 rounded-lg px-3 transition-colors ${state.soft} ${summaryFilter === state.id ? "ring-2 ring-deposito ring-offset-1" : ""}`}>
             <span className={`size-3 shrink-0 rounded-sm ${state.swatch}`} aria-hidden="true" />
             <span>{state.label}</span>
             <strong>{state.units}</strong>
-          </div>
+          </button>
         ))}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         {packing ? (
-          <button type="button" onClick={() => setOrdering((value) => !value)} className={`min-h-11 rounded-xl px-3 font-bold ${ordering ? "bg-deposito text-paper" : "border border-line bg-card"}`}>
-            {ordering ? "Listo" : "Ordenar"}
-          </button>
+          <>
+            <button type="button" aria-pressed={categoryOrder} onClick={() => { setCategoryOrder((value) => !value); setOrdering(false); }} className={`min-h-11 rounded-xl px-3 font-bold ${categoryOrder ? "bg-deposito text-paper" : "border border-line bg-card"}`}>
+              {categoryOrder ? "Orden por categoría: activo" : "Ordenar por categoría"}
+            </button>
+            <button type="button" aria-pressed={ordering} onClick={() => { setOrdering((value) => !value); setCategoryOrder(false); }} className={`min-h-11 rounded-xl px-3 font-bold ${ordering ? "bg-deposito text-paper" : "border border-line bg-card"}`}>
+              {ordering ? "Listo" : "Orden manual"}
+            </button>
+          </>
         ) : null}
       </div>
       </div>
@@ -1263,24 +1326,24 @@ function StatusPop({
           <p id="status-dialog-title" className="font-bold">{row.cliente || "Sin cliente"}</p>
           <p className="text-sm text-muted"><MuebleText text={row.mueble} marks={row.resalte} /></p>
         </div>
-        <button type="button" onClick={onClose} disabled={saving} className="min-h-9 rounded-lg px-2 text-sm text-muted disabled:opacity-50">{saving ? "Guardando…" : "Cerrar"}</button>
+        <button type="button" onClick={onClose} className="min-h-9 rounded-lg px-2 text-sm text-muted">{saving ? "Sincronizando… · Cerrar" : "Cerrar"}</button>
       </div>
       {row.color === "cancelado" ? (
         <p className="mb-2 flex min-h-11 items-center justify-center rounded-xl bg-swatch-cancelado font-bold text-paper">Cancelado</p>
       ) : (
-        <button type="button" onClick={onTag} disabled={saving} className={`mb-2 min-h-11 w-full rounded-xl font-bold disabled:opacity-50 ${row.tagged ? "bg-deposito text-paper" : "border border-line"}`}>
+        <button type="button" onClick={onTag} className={`mb-2 min-h-11 w-full rounded-xl font-bold ${row.tagged ? "bg-deposito text-paper" : "border border-line"}`}>
           {row.tagged ? "Etiquetado" : "Marcar como etiquetado"}
         </button>
       )}
       <div className="grid grid-cols-1 gap-1">
         {MARKS.map((mark) => (
-          <button key={mark.id} type="button" onClick={() => onPaint(mark.id)} disabled={saving} className={`flex min-h-10 items-center gap-2 rounded-lg px-2 text-left text-sm font-bold disabled:opacity-50 ${row.color === mark.id ? "outline outline-deposito" : ""} ${mark.soft}`}>
+          <button key={mark.id} type="button" onClick={() => onPaint(mark.id)} className={`flex min-h-10 items-center gap-2 rounded-lg px-2 text-left text-sm font-bold ${row.color === mark.id ? "outline outline-deposito" : ""} ${mark.soft}`}>
             <span className={`h-4 w-4 rounded-sm ${mark.swatch}`} />
             {mark.label}
           </button>
         ))}
       </div>
-      <button type="button" onClick={onClear} disabled={saving} className="mt-2 min-h-11 w-full rounded-xl border border-line font-bold tracking-wide disabled:opacity-50">
+      <button type="button" onClick={onClear} className="mt-2 min-h-11 w-full rounded-xl border border-line font-bold tracking-wide">
         REESTABLECER
       </button>
     </div>

@@ -604,13 +604,13 @@ async function ensureCompareAndSet(url: string): Promise<{ ok: true } | { ok: fa
   const ping = await pull(`${url}?ping=1`);
   if (!ping.ok) return { ok: false, error: "No se pudo comprobar la versión del script de la hoja." };
   try {
-    supportsCompareAndSet = (JSON.parse(ping.text) as { compareAndSet?: number }).compareAndSet === 1;
+    supportsCompareAndSet = (JSON.parse(ping.text) as { compareAndSet?: number }).compareAndSet === 2;
   } catch {
     supportsCompareAndSet = false;
   }
   return supportsCompareAndSet
     ? { ok: true }
-    : { ok: false, error: "La edición segura requiere publicar la nueva versión de Apps Script y volver a probar." };
+    : { ok: false, error: "La protección ante cambios simultáneos requiere publicar la nueva versión de Apps Script y volver a probar." };
 }
 
 async function postScript(

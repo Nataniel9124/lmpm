@@ -1,5 +1,5 @@
 import { useServerFn } from "@tanstack/react-start";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   Archive,
   Bell,
@@ -295,6 +295,8 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const [notifications, setNotifications] = useState<AppNotification[]>(() => readNotifications());
   const [notificationToast, setNotificationToast] = useState<AppNotification | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const notificationButtonRef = useRef<HTMLButtonElement | null>(null);
+  const notificationPanelRef = useRef<HTMLDivElement | null>(null);
   const presenceSession = useRef<string>("");
   const lastUserActivityRef = useRef(Date.now());
   const isRealtimeActiveRef = useRef(true);
@@ -318,6 +320,18 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     isRealtimeActiveRef.current = active;
     setIsRealtimeActiveState(active);
   }, []);
+
+  useEffect(() => {
+    if (!notificationsOpen) return;
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (notificationButtonRef.current?.contains(target) || notificationPanelRef.current?.contains(target)) return;
+      setNotificationsOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOnOutsidePointer, true);
+    return () => document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
+  }, [notificationsOpen]);
 
   useEffect(() => {
     const saved = window.localStorage.getItem("pys-presence-name") || window.sessionStorage.getItem("pys-presence-name");
@@ -881,6 +895,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
               <div className="relative">
                 <button
                   type="button"
+                  ref={notificationButtonRef}
                   onClick={() => setNotificationsOpen((value) => !value)}
                   className="relative inline-flex size-11 items-center justify-center rounded-xl border border-line bg-card"
                   aria-label="Notificaciones"
@@ -915,7 +930,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
             </div>
             {presenceUsers.length > 0 ? <p className="truncate text-xs text-muted" aria-live="polite">{presenceUsers.map((user) => `${user.name}: ${user.action}`).join(" · ")}</p> : null}
           </header>
-          {notificationsOpen ? <NotificationPanel items={notifications} onRead={(id) => {
+          {notificationsOpen ? <NotificationPanel items={notifications} panelRef={notificationPanelRef} onRead={(id) => {
             dismissedNotificationIdsRef.current.add(id);
             dismissNotification(id);
             setNotifications((current) => {
@@ -1026,9 +1041,9 @@ function notificationText(item: AppNotification) {
   return `Se cargaron ${item.count} ${noun} para ${item.trans || "sin transporte"} · ${when}.`;
 }
 
-function NotificationPanel({ items, onRead }: { items: AppNotification[]; onRead: (id: string) => void }) {
+function NotificationPanel({ items, onRead, panelRef }: { items: AppNotification[]; onRead: (id: string) => void; panelRef: RefObject<HTMLDivElement | null> }) {
   return (
-    <div className="fixed left-2 right-2 top-20 z-[60] max-h-[calc(100vh-6rem)] overflow-y-auto rounded-2xl border border-line bg-card p-2 shadow-xl sm:left-auto sm:right-4 sm:top-24 sm:w-[22rem]">
+    <div ref={panelRef} className="fixed left-2 right-2 top-20 z-[60] max-h-[calc(100vh-6rem)] overflow-y-auto rounded-2xl border border-line bg-card p-2 shadow-xl sm:left-auto sm:right-4 sm:top-24 sm:w-[22rem]">
       <div className="flex items-center justify-between px-2 py-1">
         <p className="font-bold">Notificaciones</p>
         {items.length ? <span className="text-xs text-muted">Tocá para quitar</span> : null}
@@ -1461,6 +1476,7 @@ function ArmadosView({
   onFacet,
   onOnly,
   onMore,
+  onRefresh,
 }: {
   rows: Armado[];
   facets: { id: string; label: string; count: number }[];
@@ -1472,30 +1488,36 @@ function ArmadosView({
   onFacet: (value: string) => void;
   onOnly: (value: boolean) => void;
   onMore: () => void;
+  onRefresh: (fresh?: boolean) => void;
 }) {
   const update = useServerFn(updateArmado);
   const [statusFilter, setStatusFilter] = useState("todos");
   const [dateOrder, setDateOrder] = useState<"asc" | "desc">("asc");
   const [draft, setDraft] = useState<Record<string, { separado: string; estado: string }>>({});
-  const [saving, setSaving] = useState<string | null>(null);
+  const [saving, setSaving] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState<string | null>(null);
+  const draftRef = useRef(draft);
+  const revisionsRef = useRef(new Map<string, number>());
+  const confirmedValuesRef = useRef(new Map<string, { separado: string; estado: string }>());
+  const queuesRef = useRef(new Map<string, Promise<void>>());
 
   const keyOf = (row: Armado) => row.sheetRow ? `row:${row.sheetRow}` : `venta:${row.venta}|sku:${row.sku}|mueble:${row.mueble}`;
 
   useEffect(() => {
-    setDraft((current) => {
-      const next = { ...current };
-      let changed = false;
-      for (const row of rows) {
-        const key = keyOf(row);
-        const local = next[key];
-        if (local && local.separado === row.separado && local.estado === row.estado) {
-          delete next[key];
-          changed = true;
-        }
+    const next = { ...draftRef.current };
+    let changed = false;
+    for (const row of rows) {
+      const key = keyOf(row);
+      const local = next[key];
+      if (local && local.separado === row.separado && local.estado === row.estado) {
+        delete next[key];
+        changed = true;
       }
-      return changed ? next : current;
-    });
+    }
+    if (changed) {
+      draftRef.current = next;
+      setDraft(next);
+    }
   }, [rows]);
 
   const viewed = rows.map((row) => ({
@@ -1549,32 +1571,64 @@ function ArmadosView({
 
   async function persist(row: Armado, patch: { separado?: string; estado?: string }) {
     const key = keyOf(row);
-    const previous = draft[key] ?? { separado: row.separado, estado: row.estado };
+    const previous = draftRef.current[key] ?? { separado: row.separado, estado: row.estado };
     const next = {
       separado: patch.separado ?? previous.separado,
       estado: patch.estado ?? previous.estado,
     };
-    setDraft((current) => ({ ...current, [key]: next }));
-    setSaving(key);
+    draftRef.current = { ...draftRef.current, [key]: next };
+    setDraft(draftRef.current);
+    const previousRevision = revisionsRef.current.get(key) ?? 0;
+    const revision = Math.max(Date.now() * 1000, previousRevision + 1);
+    revisionsRef.current.set(key, revision);
+    if (!confirmedValuesRef.current.has(key)) {
+      confirmedValuesRef.current.set(key, { separado: row.separado, estado: row.estado });
+    }
+    setSaving((current) => new Set(current).add(key));
     setNotice(null);
-    const result = await update({
-      data: {
-        row: row.sheetRow,
-        venta: row.venta,
-        sku: row.sku,
-        mueble: row.mueble,
-        separado: next.separado,
-        estado: next.estado,
-      },
+    const rollbackLatest = (message: string) => {
+      if (revisionsRef.current.get(key) !== revision) return;
+      const confirmed = confirmedValuesRef.current.get(key) ?? previous;
+      draftRef.current = { ...draftRef.current, [key]: confirmed };
+      setDraft(draftRef.current);
+      setNotice(message);
+      onRefresh(true);
+    };
+    const previousTask = queuesRef.current.get(key) ?? Promise.resolve();
+    const task = previousTask.catch(() => undefined).then(async () => {
+      try {
+        const result = await update({
+          data: {
+            row: row.sheetRow,
+            venta: row.venta,
+            sku: row.sku,
+            mueble: row.mueble,
+            separado: next.separado,
+            estado: next.estado,
+          },
+        });
+        if (!result.ok) {
+          rollbackLatest(result.error);
+          return;
+        }
+        confirmedValuesRef.current.set(key, next);
+        if (revisionsRef.current.get(key) === revision) onRefresh(true);
+      } catch {
+        rollbackLatest("No se pudo guardar el cambio de armado. Se restauró el último estado confirmado.");
+      }
     });
-    setSaving(null);
-    if (!result.ok) {
-      setDraft((current) => {
-        const restored = { ...current };
-        delete restored[key];
-        return restored;
-      });
-      setNotice(result.error);
+    queuesRef.current.set(key, task);
+    try {
+      await task;
+    } finally {
+      if (queuesRef.current.get(key) === task) queuesRef.current.delete(key);
+      if (revisionsRef.current.get(key) === revision) {
+        setSaving((current) => {
+          const nextSaving = new Set(current);
+          nextSaving.delete(key);
+          return nextSaving;
+        });
+      }
     }
   }
 
@@ -1637,7 +1691,7 @@ function ArmadosView({
         else if (separado === "SI" && estado === "DESARMADO") cardClass = "border-desarmado bg-desarmado";
         else if (separado === "SI" && estado === "ARMADO") cardClass = "border-armado bg-armado";
         return (
-          <article key={key} className={`rounded-2xl border p-3 ${cardClass}`}>
+          <article key={key} aria-busy={saving.has(key)} className={`rounded-2xl border p-3 ${cardClass}`}>
             <div className="flex items-start justify-between gap-2">
               <div>
                 <p className="text-sm text-muted">Venta {row.venta || "Sin venta"}{row.sku ? ` · SKU ${row.sku}` : ""}</p>
@@ -1660,14 +1714,14 @@ function ArmadosView({
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <label className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-line bg-card px-3 text-sm font-bold">
                 <span>SEPARADO</span>
-                <select value={row.separado} onChange={(event) => void persist(row, { separado: event.target.value })} disabled={saving === key} className="max-w-36 rounded-lg bg-paper px-2 py-2 outline-none">
+                <select value={row.separado} onChange={(event) => void persist(row, { separado: event.target.value })} className="max-w-36 rounded-lg bg-paper px-2 py-2 outline-none">
                   <option value="">Sin dato</option>
                   {separadoOptions.map((value) => <option key={value} value={value}>{value}</option>)}
                 </select>
               </label>
               <label className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-line bg-card px-3 text-sm font-bold">
                 <span>ESTADO</span>
-                <select value={row.estado} onChange={(event) => void persist(row, { estado: event.target.value })} disabled={saving === key} className="max-w-44 rounded-lg bg-paper px-2 py-2 outline-none">
+                <select value={row.estado} onChange={(event) => void persist(row, { estado: event.target.value })} className="max-w-44 rounded-lg bg-paper px-2 py-2 outline-none">
                   <option value="">Sin dato</option>
                   {estadoOptions.map((value) => <option key={value} value={value}>{value}</option>)}
                 </select>

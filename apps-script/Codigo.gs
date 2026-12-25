@@ -21,7 +21,7 @@ function parameter_(event, name) {
 
 function doGet(e) {
   try {
-    if (parameter_(e, "ping") === "1") return jsonResponse_({ ok: true, fast: 1, move: 1, compareAndSet: 1, sheetExport: 1, fingerprint: fastFingerprint_() });
+    if (parameter_(e, "ping") === "1") return jsonResponse_({ ok: true, fast: 1, move: 1, compareAndSet: 2, sheetExport: 1, fingerprint: fastFingerprint_() });
     if (parameter_(e, "tail") === "1") return jsonResponse_(tail_());
     if (parameter_(e, "events") === "1") return jsonResponse_(changeFeed_(String(parameter_(e, "since") || "")));
     if (parameter_(e, "presence") === "1") return jsonResponse_(readPresence_());
@@ -626,8 +626,7 @@ function csvCell_(value) {
 }
 
 function pintarEnvio_(data) {
-  // LockService serializa escrituras simultáneas. No se bloquea por un
-  // expectedColor antiguo: el último cambio válido que llega prevalece.
+  // LockService mantiene la comparación y la escritura como una operación atómica.
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(10000);
@@ -664,6 +663,17 @@ function pintarEnvio_(data) {
   if (found < 0) return { ok: false, conflict: true, error: "El envío cambió o fue eliminado. Actualizá la vista antes de editar." };
 
   var previousPaint = envioPaintState_(sheet, found);
+  var expectedMismatch =
+    (data.expectedColor !== undefined && previousPaint.color !== (data.expectedColor || null)) ||
+    (data.expectedTagged !== undefined && previousPaint.tagged !== Boolean(data.expectedTagged));
+  if (expectedMismatch) {
+    return {
+      ok: false,
+      conflict: true,
+      operationId: String(data.operationId || ""),
+      error: "Otro usuario actualizó este envío. Actualizá la vista antes de volver a editar.",
+    };
+  }
   sheet.getRange(found, 2).setFontColor(data.muebleColor || null);
   sheet.getRange(found, 1).setFontColor(data.nombreColor || null);
   SpreadsheetApp.flush();
@@ -675,10 +685,7 @@ function pintarEnvio_(data) {
     ok: true,
     row: found,
     operationId: String(data.operationId || ""),
-    overwritten: Boolean(
-      (data.expectedColor !== undefined && previousPaint.color !== (data.expectedColor || null)) ||
-      (data.expectedTagged !== undefined && previousPaint.tagged !== Boolean(data.expectedTagged))
-    ),
+    overwritten: false,
     color: nextPaint.color || null,
     tagged: nextPaint.tagged === true,
   };

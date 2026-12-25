@@ -70,6 +70,51 @@ export function quantityFromMueble(value: string): number {
   return mueblesFromMueble(text) * bultosForMueble(text);
 }
 
+function normalizedCategoryText(value: string): string {
+  return clean(value)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleUpperCase("es")
+    .replace(/\b1\s*½\s*PL\b/g, "1.5 PL")
+    .replace(/\b1\s*1\s*\/\s*2\s*PL\b/g, "1.5 PL")
+    .replace(/\b1\s*\.\s*5\s*PL\b/g, "1.5 PL")
+    .replace(/BOX\s+BENETHON/g, "BOX BENETTON")
+    .replace(/(\d)\s*PLZ\b/g, "$1 PLZ")
+    .replace(/(\d)\s*PL\b/g, "$1 PL")
+    .replace(/[^A-Z0-9.]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Devuelve el índice solicitado para una categoría de transporte, o null si no coincide. */
+export function skuCategoryRank(value: string): number | null {
+  const text = normalizedCategoryText(value);
+  const hasBoxBenetton = text.includes("BOX BENETTON");
+
+  // Queen debe detectarse antes del Box Benetton 2PL genérico.
+  if (hasBoxBenetton && text.includes("2 PL") && /\bQUEEN\b/.test(text)) return 1;
+  if (hasBoxBenetton && text.includes("2 PL")) return 0;
+  if (hasBoxBenetton && text.includes("1.5 PL")) return 2;
+  if (hasBoxBenetton && text.includes("1 PL")) return 3;
+
+  if (text.includes("BOX PACK") && text.includes("2 PLZ")) return 4;
+  if (text.includes("BOX PACK") && text.includes("1 PLZ")) return 5;
+
+  const isPlacard = text.includes("PLACARD") || text.includes("PLACARES");
+  if (isPlacard && text.includes("23 PACK")) return 6;
+  if (isPlacard && text.includes("22 PACK")) return 7;
+  if (isPlacard && text.includes("24 PACK")) return 8;
+  if (isPlacard && text.includes("26 PACK")) return 9;
+
+  if (/\bLIBE\s*40\s*BL\b/.test(text)) return 10;
+  if (/\bLIBE\s*40\s*N\b/.test(text)) return 11;
+  if (/\bLIBE\s*30\s*BL\b/.test(text)) return 12;
+  if (/\bLIBE\s*30\s*N\b/.test(text)) return 13;
+  if (/\bC160BL\b/.test(text)) return 14;
+
+  return null;
+}
+
 export function armadoFechaTimestamp(value: string, now = new Date()): number {
   const text = clean(value);
   if (!text) return Number.MAX_SAFE_INTEGER;

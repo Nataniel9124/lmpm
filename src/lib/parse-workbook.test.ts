@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bultosForMueble, mueblesFromMueble, multiplierFromMueble, quantityFromMueble } from "./parse-workbook.ts";
+import { bultosForMueble, mueblesFromMueble, multiplierFromMueble, quantityFromMueble, skuCategoryRank } from "./parse-workbook.ts";
 
 test("una medida 80x190 no se interpreta como cantidad", () => {
   assert.equal(multiplierFromMueble("COLCHON 80x190"), 1);
@@ -48,4 +48,30 @@ test("la denominación anterior BOX BENETHON 1/2 PL 100 X 200 queda anulada", ()
 test("las medidas con espacios tampoco activan el multiplicador", () => {
   assert.equal(multiplierFromMueble("SOMMIER 100 x 200"), 1);
   assert.equal(multiplierFromMueble("SOMMIER 140 x 160"), 1);
+});
+
+test("el orden por categoría distingue Box Benetton 2PL Queen del genérico", () => {
+  assert.equal(skuCategoryRank("MO-57134 - BOX BENETHON 2 PL 1.40 TISSA"), 0);
+  assert.equal(skuCategoryRank("MO-57134 - BOX BENETTON 2PL QUEEN 160 X 200"), 1);
+});
+
+test("el orden por categoría normaliza 1 ½ PL y Box Pack", () => {
+  assert.equal(skuCategoryRank("BOX BENETHON 1 1/2PL 100 X 200"), 2);
+  assert.equal(skuCategoryRank("Box Benetton 1½ PL 100 x 200"), 2);
+  assert.equal(skuCategoryRank("BOX BENETTON 1.5 PL 100 X 200"), 2);
+  assert.equal(skuCategoryRank("CAMA BOX PACK 140 X 190 2PLZ BLANCO"), 4);
+  assert.equal(skuCategoryRank("CAMA BOX PACK 80 X 190 1 PLZ BLANCO"), 5);
+});
+
+test("el orden por categoría conserva el orden solicitado de placares y roperos", () => {
+  assert.equal(skuCategoryRank("PLACARD ART. 23 PACK BLANCO"), 6);
+  assert.equal(skuCategoryRank("PLACARD ART. 22 PACK"), 7);
+  assert.equal(skuCategoryRank("PLACARD ART. 24 PACK"), 8);
+  assert.equal(skuCategoryRank("PLACARD ART. 26 PACK"), 9);
+  assert.equal(skuCategoryRank("CE-LIBE40BL - ROPERO LIBE 40 BLANCO"), 10);
+  assert.equal(skuCategoryRank("CE-LIBE40N - ROPERO LIBE 40 NEGRO"), 11);
+  assert.equal(skuCategoryRank("CE-LIBE30BL - ROPERO LIBE 30 BLANCO"), 12);
+  assert.equal(skuCategoryRank("CE-LIBE30N - ROPERO LIBE 30 NEGRO"), 13);
+  assert.equal(skuCategoryRank("C160BL"), 14);
+  assert.equal(skuCategoryRank("SKU SIN CATEGORÍA"), null);
 });
