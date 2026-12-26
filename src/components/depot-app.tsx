@@ -24,7 +24,7 @@ import { redirectToLoginIfRequired, useRefetchWhenConnectorReady } from "@/lib/a
 import { catchUpSheet, fetchPresence, fetchSheet, fetchSummary, sendPresence, updateArmado } from "@/lib/workbook.functions";
 import { EnviosBoard } from "@/components/envios-board";
 import { envioKey } from "@/lib/marks";
-import { armadoFechaTimestamp, isOpenCaso, laneOf, stockHasDiff, todayArmadoDay, workWeekArmadoDays } from "@/lib/parse-workbook";
+import { armadoFechaTimestamp, isOpenCaso, laneOf, stockHasDiff, todayArmadoDay } from "@/lib/parse-workbook";
 import type {
   Armado,
   Caso,
@@ -1286,7 +1286,7 @@ function SheetBody(props: {
   if (page.sheet === "armados") return (
     <ArmadosView
       rows={page.rows as Armado[]}
-      facets={page.facets ?? []}
+      days={page.days ?? []}
       query={props.query}
       limit={props.limit}
       onQuery={props.onQuery}
@@ -1514,7 +1514,7 @@ function Note({ tone, title, text }: { tone: "oficina" | "deposito"; title: stri
 
 function ArmadosView({
   rows,
-  facets,
+  days,
   query,
   limit,
   onQuery,
@@ -1526,7 +1526,7 @@ function ArmadosView({
   armadosSummary,
 }: {
   rows: Armado[];
-  facets: { id: string; label: string; count: number; dispatchCount?: number }[];
+  days: { id: string; label: string; count: number; dispatchCount?: number }[];
   query: string;
   limit: number;
   onQuery: (value: string) => void;
@@ -1548,27 +1548,11 @@ function ArmadosView({
   const queuesRef = useRef(new Map<string, Promise<void>>());
 
   const keyOf = (row: Armado) => row.sheetRow ? `row:${row.sheetRow}` : `venta:${row.venta}|sku:${row.sku}|mueble:${row.mueble}`;
-  const availableDates = useMemo(() => [...facets].sort((a, b) => armadoFechaTimestamp(a.id) - armadoFechaTimestamp(b.id)), [facets]);
+  const availableDates = useMemo(() => [...days].sort((a, b) => armadoFechaTimestamp(a.id) - armadoFechaTimestamp(b.id)), [days]);
   const chosen = selectedDay || currentDay || todayArmadoDay(availableDates.map((item) => item.id));
-  const week = useMemo(() => workWeekArmadoDays(availableDates, chosen), [availableDates, chosen]);
-  const previousWeek = useMemo(() => {
-    for (let offset = -1; offset >= -52; offset -= 1) {
-      const days = workWeekArmadoDays(availableDates, chosen, offset);
-      if (days.length) return days;
-    }
-    return [];
-  }, [availableDates, chosen]);
-  const nextWeek = useMemo(() => {
-    for (let offset = 1; offset <= 52; offset += 1) {
-      const days = workWeekArmadoDays(availableDates, chosen, offset);
-      if (days.length) return days;
-    }
-    return [];
-  }, [availableDates, chosen]);
-  const rail = week.length ? week : availableDates;
-  const railIndex = Math.max(0, rail.findIndex((item) => item.id === chosen));
-  const previousDate = rail[railIndex - 1];
-  const followingDate = rail[railIndex + 1];
+  const selectedIndex = availableDates.findIndex((item) => item.id === chosen);
+  const previousDate = selectedIndex > 0 ? availableDates[selectedIndex - 1] : undefined;
+  const followingDate = selectedIndex >= 0 ? availableDates[selectedIndex + 1] : undefined;
   const selectedFacet = availableDates.find((item) => item.id === chosen);
   const dispatchCount = selectedFacet?.dispatchCount ?? rows.filter((row) => !/^ENTREGADO$/i.test(row.entrega.trim())).length;
 
@@ -1607,14 +1591,10 @@ function ArmadosView({
   const shown = filtered.slice(0, limit);
 
   function goPrevious() {
-    if (previousDate) return onDay(previousDate.id);
-    const prior = previousWeek.at(-1);
-    if (prior) onDay(prior.id);
+    if (previousDate) onDay(previousDate.id);
   }
   function goFollowing() {
-    if (followingDate) return onDay(followingDate.id);
-    const next = nextWeek[0];
-    if (next) onDay(next.id);
+    if (followingDate) onDay(followingDate.id);
   }
 
   async function persist(row: Armado, patch: { separado?: string; estado?: string }) {
@@ -1683,17 +1663,18 @@ function ArmadosView({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center gap-2">
-        <button type="button" className="grid size-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!previousDate && !previousWeek.length} onClick={goPrevious} aria-label="Semana anterior">
+        <button type="button" className="grid size-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!previousDate} onClick={goPrevious} aria-label="Día anterior">
           <ChevronLeft className="size-5" />
         </button>
-        <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto">
-          {rail.map((item) => (
+        <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto" aria-label="Fechas de muebles armados">
+          {availableDates.map((item) => (
             <button key={item.id} type="button" onClick={() => onDay(item.id)} className={`shrink-0 rounded-xl px-3 py-2 text-left ${item.id === chosen ? "bg-deposito text-paper" : "border border-line bg-card"}`} data-current={item.id === chosen ? "true" : undefined}>
               <span className="block whitespace-nowrap text-sm font-bold">{titleDay(item.label)}</span>
+              <span className={`block whitespace-nowrap text-xs ${item.id === chosen ? "text-paper" : "text-muted"}`}>{item.dispatchCount ?? item.count} a despachar</span>
             </button>
           ))}
         </div>
-        <button type="button" className="grid size-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!followingDate && !nextWeek.length} onClick={goFollowing} aria-label="Semana siguiente">
+        <button type="button" className="grid size-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!followingDate} onClick={goFollowing} aria-label="Día siguiente">
           <ChevronRight className="size-5" />
         </button>
       </div>
