@@ -154,3 +154,17 @@ test("el parser Armados hereda la fecha del encabezado y conserva las filas fís
   ]);
   assert.deepEqual(page.rows.flatMap((row) => "sheetRow" in row ? [row.sheetRow] : []), [18, 19]);
 });
+
+test("Armados considera desarmadas las filas sin SEPARADO y excluye entregadas del resumen", () => {
+  const book = parseExport([
+    "--- Sheet: MUEBLES ARMADOS ---",
+    "VENTA,MUEBLE,FECHA,SEPARADO,ESTADO,ENTREGA,URGENTE",
+    "1001,MO-100 CAMA,25/12/2026,,,PENDIENTE,,@@ROW:18",
+    "1002,MO-200 ROPERO,25/12/2026,SI,EN PROCESO,PENDIENTE,,@@ROW:19",
+    "1003,MO-300 MESA,25/12/2026,,,ENTREGADO,,@@ROW:20",
+  ].join("\n"));
+  const page = querySheet(book, "armados", "25/12/2026");
+
+  assert.equal(page.armadosSummary?.desarmadosSinEntregar, 1);
+  assert.equal(page.total, 3);
+});

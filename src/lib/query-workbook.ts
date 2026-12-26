@@ -123,8 +123,7 @@ export function querySheet(book: Workbook, sheet: SheetId, day?: string): SheetP
       : book.armados.filter((row) => armadoFechaTimestamp(row.fecha) === selectedStamp);
     const desarmadosSinEntregar = book.armados.filter((row) =>
       !/^ENTREGADO$/i.test(row.entrega.trim())
-      && /^SI$/i.test(row.separado.trim())
-      && (!row.estado.trim() || /^DESARMADO$/i.test(row.estado.trim())),
+      && (!/^SI$/i.test(row.separado.trim()) || !row.estado.trim() || /^DESARMADO$/i.test(row.estado.trim())),
     ).length;
     return {
       sheet,

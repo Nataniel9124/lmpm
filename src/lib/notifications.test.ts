@@ -71,6 +71,42 @@ test("un número de venta distinto en la misma fila representa un pedido nuevo",
   assert.deepEqual(compareEnvioSnapshots([previous], [replacement]).map((item) => item.kind), ["nuevo"]);
 });
 
+test("un reordenamiento con cambios de texto no genera altas masivas", () => {
+  const previous = Array.from({ length: 55 }, (_, index) => envio({
+    venta: `VENTA-${index + 1}`, sheetRow: index + 10, cliente: `Cliente ${index + 1}`, mueble: `Mueble ${index + 1}`,
+  }));
+  const reordered = [...previous].reverse().map((row, index) => ({
+    ...row,
+    sheetRow: index + 200,
+    mueble: `${row.mueble} — corregido`,
+  }));
+
+  assert.deepEqual(compareEnvioSnapshots(previous, reordered), []);
+});
+
+test("si hay muchas filas sin pareja pero creció una sola fila, notifica solo esa alta", () => {
+  const previous = Array.from({ length: 55 }, (_, index) => envio({
+    venta: `VENTA-${index + 1}`, sheetRow: index + 10, cliente: `Cliente ${index + 1}`, mueble: `Mueble ${index + 1}`,
+  }));
+  const shifted = previous.map((row, index) => ({ ...row, sheetRow: index + 300, mueble: `${row.mueble} actualizado` }));
+  const added = envio({ venta: "VENTA-NUEVA", sheetRow: 400, cliente: "Nueva", mueble: "Mueble nuevo" });
+
+  assert.deepEqual(compareEnvioSnapshots(previous, [...shifted, added]).map((item) => item.venta), ["VENTA-NUEVA"]);
+});
+
+test("no anuncia altas cuando cambian campos/orden pero el total del snapshot no crece", () => {
+  const previous = [
+    envio({ venta: "", sheetRow: 42, cliente: "Cliente A", mueble: "Mesa A" }),
+    envio({ venta: "", sheetRow: 43, cliente: "Cliente B", mueble: "Mesa B" }),
+  ];
+  const changed = [
+    envio({ venta: "", sheetRow: 44, cliente: "Cliente B corregido", mueble: "Mesa B" }),
+    envio({ venta: "", sheetRow: 45, cliente: "Cliente A corregido", mueble: "Mesa A" }),
+  ];
+
+  assert.deepEqual(compareEnvioSnapshots(previous, changed), []);
+});
+
 test("crea un aviso armado explícito con fecha, venta y mueble", () => {
   const notification = armadoNotificationFromEvent({
     kind: "armado", id: "evento-7", day: "2026-12-25",

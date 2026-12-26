@@ -134,7 +134,7 @@ function applyLiveStateOverlay(page: SheetPayload, states: Map<string, LiveState
     const envio = row as Envio;
     const state = states.get(envioKey(envio));
     const stateTime = firebaseTimestampMillis(state?.updatedAt ?? state?.createdAt);
-    if (!state || state.day !== envio.day || normalizedIdentity(state.trans) !== normalizedIdentity(envio.trans)
+    if (!state || state.status === "fallido" || state.day !== envio.day || normalizedIdentity(state.trans) !== normalizedIdentity(envio.trans)
       || normalizedIdentity(state.cliente) !== normalizedIdentity(envio.cliente)
       || normalizedIdentity(state.mueble) !== normalizedIdentity(envio.mueble)
       || normalizedIdentity(state.venta) !== normalizedIdentity(envio.venta)
@@ -1555,6 +1555,12 @@ function ArmadosView({
   const followingDate = selectedIndex >= 0 ? availableDates[selectedIndex + 1] : undefined;
   const selectedFacet = availableDates.find((item) => item.id === chosen);
   const dispatchCount = selectedFacet?.dispatchCount ?? rows.filter((row) => !/^ENTREGADO$/i.test(row.entrega.trim())).length;
+  const dayRailRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const selected = dayRailRef.current?.querySelector<HTMLElement>("[data-current='true']");
+    selected?.scrollIntoView({ inline: "center", block: "nearest" });
+  }, [chosen]);
 
   useEffect(() => {
     const next = { ...draftRef.current };
@@ -1577,7 +1583,7 @@ function ArmadosView({
   const effectiveState = (row: Pick<Armado, "separado" | "estado">) => {
     const separado = row.separado.trim().toLocaleUpperCase("es");
     const estado = row.estado.trim().toLocaleUpperCase("es");
-    if (separado !== "SI") return "";
+    if (separado !== "SI") return "DESARMADO";
     if (!estado || estado === "DESARMADO") return "DESARMADO";
     return estado === "ARMADO" || estado === "EN PROCESO" ? estado : "";
   };
@@ -1601,7 +1607,7 @@ function ArmadosView({
     const key = keyOf(row);
     const previous = draftRef.current[key] ?? { separado: row.separado, estado: row.estado };
     const next = {
-      separado: patch.separado ?? previous.separado,
+      separado: patch.separado ?? (previous.separado.trim().toLocaleUpperCase("es") === "SI" ? "SI" : "NO"),
       estado: patch.separado === "NO" ? "" : patch.estado ?? previous.estado,
     };
     draftRef.current = { ...draftRef.current, [key]: next };
@@ -1666,7 +1672,7 @@ function ArmadosView({
         <button type="button" className="grid size-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!previousDate} onClick={goPrevious} aria-label="Día anterior">
           <ChevronLeft className="size-5" />
         </button>
-        <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto" aria-label="Fechas de muebles armados">
+        <div ref={dayRailRef} className="flex min-w-0 flex-1 gap-2 overflow-x-auto" aria-label="Fechas de muebles armados">
           {availableDates.map((item) => (
             <button key={item.id} type="button" onClick={() => onDay(item.id)} className={`shrink-0 rounded-xl px-3 py-2 text-left ${item.id === chosen ? "bg-deposito text-paper" : "border border-line bg-card"}`} data-current={item.id === chosen ? "true" : undefined}>
               <span className="block whitespace-nowrap text-sm font-bold">{titleDay(item.label)}</span>
@@ -1707,12 +1713,12 @@ function ArmadosView({
       {notice ? <p className="rounded-xl bg-alert-soft px-3 py-2 text-sm text-alert">{notice}</p> : null}
       {shown.map((row) => {
         const key = keyOf(row);
-        const separado = row.separado.trim().toLocaleUpperCase("es");
+        const separado = row.separado.trim().toLocaleUpperCase("es") === "SI" ? "SI" : "NO";
         const estado = row.estado.trim().toLocaleUpperCase("es");
         const state = effectiveState(row);
         const cardClass = state === "DESARMADO" ? "border-desarmado bg-desarmado" : state === "EN PROCESO" ? "border-en-proceso bg-en-proceso" : state === "ARMADO" ? "border-armado bg-armado" : "border-line bg-card";
         const stateClass = state === "ARMADO" ? "bg-armado text-ink" : state === "EN PROCESO" ? "bg-en-proceso text-ink" : state === "DESARMADO" ? "bg-desarmado text-ink" : "border border-line bg-card text-muted";
-        const stateValue = separado === "SI" && ["ARMADO", "DESARMADO", "EN PROCESO"].includes(estado) ? estado : "";
+        const stateValue = separado === "SI" && ["ARMADO", "DESARMADO", "EN PROCESO"].includes(estado) ? estado : "DESARMADO";
         return (
           <article key={key} aria-busy={saving.has(key)} className={`rounded-2xl border p-3 ${cardClass}`}>
             <div className="flex items-start justify-between gap-2">
@@ -1733,17 +1739,15 @@ function ArmadosView({
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <label className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-line bg-card px-3 text-sm font-bold">
                 <span>SEPARADO</span>
-                <select value={row.separado} onChange={(event) => void persist(row, { separado: event.target.value })} className="max-w-36 rounded-lg bg-paper px-2 py-2 outline-none">
-                  <option value="">—</option>
-                  <option value="SI">SI</option>
+                <select value={separado} onChange={(event) => void persist(row, { separado: event.target.value })} className="max-w-36 rounded-lg bg-paper px-2 py-2 outline-none">
                   <option value="NO">NO</option>
+                  <option value="SI">SI</option>
                 </select>
               </label>
               <label className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-line bg-card px-3 text-sm font-bold">
                 <span>ESTADO</span>
                 <select value={stateValue} onChange={(event) => void persist(row, { estado: event.target.value })} className="max-w-44 rounded-lg bg-paper px-2 py-2 outline-none">
-                  <option value="">{separado === "SI" ? "Automático: DESARMADO" : "—"}</option>
-                  <option value="DESARMADO" disabled={separado !== "SI"}>DESARMADO</option>
+                  <option value="DESARMADO" disabled={separado !== "SI"}>{separado === "SI" ? "Automático: DESARMADO" : "DESARMADO"}</option>
                   <option value="EN PROCESO" disabled={separado !== "SI"}>EN PROCESO</option>
                   <option value="ARMADO" disabled={separado !== "SI"}>ARMADO</option>
                 </select>

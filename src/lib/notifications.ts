@@ -187,16 +187,23 @@ export function compareEnvioSnapshots(previous: Envio[], next: Envio[]): AppNoti
   const oldByRow = matchEnvioSnapshots(previous, next);
   const events: AppNotification[] = [];
   const now = new Date().toISOString();
+  // Un cambio de orden/identidad puede dejar muchas filas sin pareja. Solo
+  // aceptamos altas hasta el crecimiento neto observado en la hoja.
+  let newRowsRemaining = Math.max(0, next.length - previous.length);
 
   for (const row of next) {
     const old = oldByRow.get(row);
     const wasCancelled = old ? isCancelledEnvio(old) : false;
     const cancelled = isCancelledEnvio(row);
     if (!old) {
+      const replacementInSameSheetRow = row.sheetRow > 0 && previous.some((candidate) =>
+        candidate.sheetRow === row.sheetRow && clean(candidate.venta) !== clean(row.venta),
+      );
       if (cancelled) {
         events.push({ id: eventId("cancelado", row), kind: "cancelado", day: row.day, trans: row.trans, count: 1, sku: skuFrom(row.mueble), mueble: furnitureName(row.mueble), venta: row.venta, createdAt: now, read: false });
-      } else {
-        events.push({ id: eventId("nuevo", row), kind: "nuevo", day: row.day, trans: row.trans, count: 1, createdAt: now, read: false });
+      } else if (replacementInSameSheetRow || newRowsRemaining > 0) {
+        events.push({ id: eventId("nuevo", row), kind: "nuevo", day: row.day, trans: row.trans, count: 1, sku: skuFrom(row.mueble), mueble: furnitureName(row.mueble), venta: row.venta, createdAt: now, read: false });
+        if (newRowsRemaining > 0) newRowsRemaining -= 1;
       }
       continue;
     }
