@@ -42,6 +42,14 @@ test("2X del BOX BENETHON 1 1/2PL 100 X 200 cuenta cuatro bultos", () => {
   assert.equal(quantityFromMueble(value), 4);
 });
 
+test("pieza de un mueble estandarizado no aplica bultos ni multiplicador", () => {
+  assert.equal(quantityFromMueble("Pieza de: C160BL 4X"), 1);
+});
+
+test("piezas de un mueble estandarizado no aplica bultos ni multiplicador", () => {
+  assert.equal(quantityFromMueble("PIEZAS DE: 3X OR-3122"), 1);
+});
+
 test("la denominación anterior BOX BENETHON 1/2 PL 100 X 200 queda anulada", () => {
   assert.equal(bultosForMueble("MO-57029 - BOX BENETHON 1/2 PL 100 X 200 BLANCO"), 1);
 });

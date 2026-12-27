@@ -67,6 +67,8 @@ export function quantityFromMueble(value: string): number {
   const text = clean(value);
   if (!text) return 0;
 
+  if (/\bpiezas?\s+de\s*:/i.test(text)) return 1;
+
   return mueblesFromMueble(text) * bultosForMueble(text);
 }
 
