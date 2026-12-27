@@ -106,7 +106,7 @@ export type SheetId =
   | "reserva"
   | "claveles";
 
-export type Facet = { id: string; label: string; count: number; dispatchCount?: number };
+export type Facet = { id: string; label: string; count: number; dispatchCount?: number; unassembledCount?: number };
 
 export type ArmadosSummary = { desarmadosSinEntregar: number };
 

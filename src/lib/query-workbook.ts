@@ -111,6 +111,9 @@ export function querySheet(book: Workbook, sheet: SheetId, day?: string): SheetP
         label: id,
         count: datedRows.length,
         dispatchCount: datedRows.filter((row) => !/^ENTREGADO$/i.test(row.entrega.trim())).length,
+        unassembledCount: datedRows.filter((row) =>
+          !/^ENTREGADO$/i.test(row.entrega.trim()) && !/^ARMADO$/i.test(row.estado.trim()),
+        ).length,
       };
     });
     const requestedStamp = day ? armadoFechaTimestamp(day) : Number.MAX_SAFE_INTEGER;
@@ -123,7 +126,7 @@ export function querySheet(book: Workbook, sheet: SheetId, day?: string): SheetP
       : book.armados.filter((row) => armadoFechaTimestamp(row.fecha) === selectedStamp);
     const desarmadosSinEntregar = book.armados.filter((row) =>
       !/^ENTREGADO$/i.test(row.entrega.trim())
-      && (!/^SI$/i.test(row.separado.trim()) || !row.estado.trim() || /^DESARMADO$/i.test(row.estado.trim())),
+      && !/^ARMADO$/i.test(row.estado.trim()),
     ).length;
     return {
       sheet,

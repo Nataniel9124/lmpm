@@ -68,7 +68,7 @@ export async function getScriptUrl(): Promise<string | null> {
 }
 
 
-export type ScriptDay = { id: string; label: string; count: number; dispatchCount?: number; startRow?: number; endRow?: number };
+export type ScriptDay = { id: string; label: string; count: number; dispatchCount?: number; unassembledCount?: number; startRow?: number; endRow?: number };
 export type ScriptDayIndex = { days: ScriptDay[]; version?: string; desarmadosSinEntregar?: number };
 const dayIndexCache = new Map<"envios" | "armados", { at: number } & ScriptDayIndex>();
 const dayIndexReads = new Map<"envios" | "armados", Promise<{ ok: true } & ScriptDayIndex | { ok: false; error: string } | null>>();

@@ -576,13 +576,17 @@ function armadoDayIndex_() {
     for (var j = 0; j < last; j++) {
       if (!(String(ab[j][0] || "").trim() || String(ab[j][1] || "").trim())) continue;
       var vals = cg[j] || [], delivered = vals.some(function (v) { return norm_(v) === "ENTREGADO"; });
-      if (!delivered && norm_(vals[1]) === "SI" && (!norm_(vals[2]) || norm_(vals[2]) === "DESARMADO")) desarmados++;
+      var state = norm_(vals[2]);
+      var unassembled = state !== "ARMADO";
+      if (!delivered && unassembled) desarmados++;
       var day = rowDays[j]; if (!day) continue;
-      if (!grouped[day]) grouped[day] = { count: 0, dispatchCount: 0 };
-      grouped[day].count++; if (!delivered) grouped[day].dispatchCount++;
+      if (!grouped[day]) grouped[day] = { count: 0, dispatchCount: 0, unassembledCount: 0 };
+      grouped[day].count++;
+      if (!delivered) grouped[day].dispatchCount++;
+      if (!delivered && unassembled) grouped[day].unassembledCount++;
     }
   }
-  var days = Object.keys(grouped).map(function (day) { return { id: day, label: day, count: grouped[day].count, dispatchCount: grouped[day].dispatchCount }; });
+  var days = Object.keys(grouped).map(function (day) { return { id: day, label: day, count: grouped[day].count, dispatchCount: grouped[day].dispatchCount, unassembledCount: grouped[day].unassembledCount }; });
   var result = { ok: true, fingerprint: fp, days: days, desarmadosSinEntregar: desarmados };
   try { CacheService.getScriptCache().put(key, JSON.stringify(result), 300); } catch (error) {}
   return result;

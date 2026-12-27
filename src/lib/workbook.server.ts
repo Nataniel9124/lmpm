@@ -241,7 +241,7 @@ export async function loadSheet(sheet: SheetId, day?: string, fresh = false): Pr
       if (sheet === "armados") {
         const index = await readScriptDays(fresh, "armados");
         if (index?.ok) {
-          page.days = index.days.map((item) => ({ id: item.id, label: item.label, count: item.count, dispatchCount: item.dispatchCount }));
+          page.days = index.days.map((item) => ({ id: item.id, label: item.label, count: item.count, dispatchCount: item.dispatchCount, unassembledCount: item.unassembledCount }));
           page.armadosSummary = { desarmadosSinEntregar: index.desarmadosSinEntregar ?? 0 };
         }
       }
