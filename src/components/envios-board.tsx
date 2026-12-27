@@ -912,7 +912,9 @@ export function EnviosBoard({
 
       <button
         className={`fixed left-5 bottom-5 z-30 grid h-12 w-12 place-items-center rounded-full bg-deposito text-paper shadow-lg transition duration-300 ${compact ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-4 opacity-0"}`}
-        aria-label="Volver a los filtros"
+        type="button"
+        onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+        aria-label="Volver arriba"
       >
         <ChevronUp className="h-6 w-6" />
       </button>
