@@ -428,8 +428,8 @@ function exportDayKey_(value) {
   return match ? match[1] + " " + Number(match[2]) + " DE " + match[3] : "";
 }
 
-function armadoDayKey_(value) {
-  var text = norm_(value).replace(/\s+/g, " ").trim();
+function armadoDayKey_(value, referenceDay) {
+  var text = norm_(value).replace(/\s*([/-])\s*/g, "$1").replace(/\s+/g, " ").trim();
   var months = { ENERO: 1, FEBRERO: 2, MARZO: 3, ABRIL: 4, MAYO: 5, JUNIO: 6, JULIO: 7, AGOSTO: 8, SEPTIEMBRE: 9, OCTUBRE: 10, NOVIEMBRE: 11, DICIEMBRE: 12 };
   var serial = /^\d{5}$/.test(text) ? Number(text) : 0;
   if (serial >= 30000 && serial <= 80000) {
@@ -441,9 +441,23 @@ function armadoDayKey_(value) {
   var words = /(?:LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO|DOMINGO)?\s*(\d{1,2})\s+DE\s+(ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE)(?:\s+DE\s+(\d{4}))?/.exec(text);
   var day, month, year;
   if (iso) { year = Number(iso[1]); month = Number(iso[2]); day = Number(iso[3]); }
-  else if (numeric) { day = Number(numeric[1]); month = Number(numeric[2]); year = numeric[3] ? Number(numeric[3].length === 2 ? "20" + numeric[3] : numeric[3]) : new Date().getFullYear(); }
-  else if (words) { day = Number(words[1]); month = months[words[2]]; year = Number(words[3] || new Date().getFullYear()); }
+  else if (numeric) { day = Number(numeric[1]); month = Number(numeric[2]); year = numeric[3] ? Number(numeric[3].length === 2 ? "20" + numeric[3] : numeric[3]) : 0; }
+  else if (words) { day = Number(words[1]); month = months[words[2]]; year = Number(words[3] || 0); }
   else return "";
+  if (!year) {
+    var reference = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(referenceDay || ""));
+    if (reference) {
+      year = Number(reference[3]);
+      var referenceMonth = Number(reference[2]);
+      if (referenceMonth >= 10 && month <= 3) year++;
+      else if (referenceMonth <= 3 && month >= 10) year--;
+    } else {
+      var today = new Date(), todayMonth = today.getMonth() + 1;
+      year = today.getFullYear();
+      if (todayMonth >= 10 && month <= 3) year++;
+      else if (todayMonth <= 3 && month >= 10) year--;
+    }
+  }
   var date = new Date(year, month - 1, day);
   if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return "";
   return String(day) + "/" + String(month) + "/" + String(year);
@@ -572,7 +586,7 @@ function armadoDayIndex_() {
   var grouped = {}, desarmados = 0;
   if (last > 0) {
     var cg = sheet.getRange(1, 3, last, 5).getDisplayValues(), ab = sheet.getRange(1, 1, last, 2).getDisplayValues(), rowDays = {}, current = "";
-    for (var r = 0; r < last; r++) { var candidate = armadoDayKey_(cg[r][0]); if (candidate) current = candidate; if (current) rowDays[r] = current; }
+    for (var r = 0; r < last; r++) { var candidate = armadoDayKey_(cg[r][0], current); if (candidate) current = candidate; if (current) rowDays[r] = current; }
     for (var j = 0; j < last; j++) {
       if (!(String(ab[j][0] || "").trim() || String(ab[j][1] || "").trim())) continue;
       var vals = cg[j] || [], delivered = vals.some(function (v) { return norm_(v) === "ENTREGADO"; });
@@ -596,7 +610,7 @@ function exportArmadosDay_(sheet, day, parts) {
   var selected = armadoDayKey_(day), last = sheet.getLastRow(); if (!selected || last < 1) return;
   var dates = sheet.getRange(1, 3, last, 1).getDisplayValues(), current = "", ranges = [], start = 0;
   for (var i = 0; i < dates.length; i++) {
-    var found = armadoDayKey_(dates[i][0]); if (found) current = found;
+    var found = armadoDayKey_(dates[i][0], current); if (found) current = found;
     if (current === selected) { if (!start) start = i + 1; }
     else if (start) { ranges.push({ start: start, end: i }); start = 0; }
   }

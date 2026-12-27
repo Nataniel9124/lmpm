@@ -118,7 +118,7 @@ export function skuCategoryRank(value: string): number | null {
 }
 
 export function armadoFechaTimestamp(value: string, now = new Date()): number {
-  const text = clean(value).normalize("NFD").replace(/\p{M}/gu, "").toLocaleUpperCase("es");
+  const text = clean(value).normalize("NFD").replace(/\p{M}/gu, "").toLocaleUpperCase("es").replace(/\s*([/-])\s*/g, "$1");
   if (!text) return Number.MAX_SAFE_INTEGER;
   const timestamp = (year: number, month: number, day: number) => {
     const date = new Date(year, month - 1, day);

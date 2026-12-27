@@ -147,6 +147,14 @@ test("Armados normaliza fechas con weekday, mes escrito y serial de Sheets sin a
   assert.equal(armadoFechaTimestamp("31/02/2026", now), Number.MAX_SAFE_INTEGER);
 });
 
+test("Armados normaliza fechas numéricas con ceros y espacios, incluyendo el cambio de año", () => {
+  const now = new Date("2026-12-27T12:00:00-03:00");
+  const expected = new Date(2027, 0, 2).getTime();
+  for (const value of ["02/01/2027", "2/01/2027", "02/1/2027", " 02 / 01 / 2027 ", "2 / 1"]) {
+    assert.equal(armadoFechaTimestamp(value, now), expected, value);
+  }
+});
+
 test("el parser Armados hereda la fecha del encabezado y conserva las filas físicas dirigidas", () => {
   const book = parseExport([
     "--- Fingerprint: test ---",
