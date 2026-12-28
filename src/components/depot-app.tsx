@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import {
   Archive,
   Bell,
+  BookOpen,
   Boxes,
   CalendarClock,
   ChevronLeft,
@@ -18,6 +19,7 @@ import {
   Tag,
   Truck,
   Undo2,
+  UserRound,
   X,
 } from "lucide-react";
 import { redirectToLoginIfRequired, useRefetchWhenConnectorReady } from "@/lib/app-data";
@@ -43,7 +45,7 @@ import type {
 import type { LiveState } from "@/lib/firebase-sync";
 import { armadoNotificationFromEvent, dismissNotification, notificationDayLabel, notificationEventId, readDismissedNotificationIds, readNotifications, syncNotifications, writeNotifications, type AppNotification } from "@/lib/notifications";
 
-type NavId = "tablero" | SheetId;
+type NavId = "tablero" | "ayuda" | SheetId;
 type Mode = "deposito" | "oficina";
 
 const PRESENCE_TTL_MS = 45_000;
@@ -665,9 +667,10 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
 
   const refresh = useCallback(async (fresh = false) => {
     const gen = ++requestRef.current;
-    const requestedDay = dayRef.current;
-    const current = navRef.current;
-    setMeta((value) => ({ ...value, pending: true }));
+      const requestedDay = dayRef.current;
+      const current = navRef.current;
+      if (current === "ayuda") return;
+      setMeta((value) => ({ ...value, pending: true }));
     try {
       if (current !== "tablero") {
         const loaded = await sheetFn({
@@ -834,6 +837,11 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       if (pageRef.current) void refresh(false);
       return;
     }
+    if (nav === "ayuda") {
+      setLoadingPage(false);
+      setTransitionLabel(null);
+      return;
+    }
     const gen = ++requestRef.current;
     let cancel = false;
     const requestedDay = nav === "envios" || nav === "armados" ? day : undefined;
@@ -894,7 +902,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     return [...first, ...second];
   }, [mode]);
 
-  const activeName = nav === "tablero" ? "Tablero" : (NAV.find((item) => item.id === nav)?.name ?? "");
+  const activeName = nav === "tablero" ? "Tablero" : nav === "ayuda" ? "Guía de ayuda" : (NAV.find((item) => item.id === nav)?.name ?? "");
 
   return (
     <div className="min-h-screen bg-paper text-ink">
@@ -932,7 +940,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                 </p>
                 <h1 className="truncate text-xl font-bold">{activeName}</h1>
               </div>
-              <button
+              {nav !== "ayuda" ? <button
                 type="button"
                 onClick={() => {
                   setSyncing(true);
@@ -943,7 +951,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                 aria-label="Actualizar desde la hoja"
               >
                 <RefreshCw className={`size-5 ${syncing ? "animate-spin" : ""}`} />
-              </button>
+              </button> : null}
               <div className="relative">
                 <button
                   type="button"
@@ -957,7 +965,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                   {notifications.length > 0 ? <span className="absolute -right-1 -top-1 min-w-5 rounded-full bg-red-600 px-1 text-center text-xs font-bold text-white">{notifications.length > 99 ? "99+" : notifications.length}</span> : null}
                 </button>
               </div>
-              <a
+              {nav !== "ayuda" ? <a
                 href={meta.fileUrl}
                 target="_blank"
                 rel="noreferrer"
@@ -965,7 +973,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
               >
                 Ver hoja
                 <ExternalLink className="size-4" aria-hidden="true" />
-              </a>
+              </a> : null}
             </div>
             <p className="mt-2 text-sm text-muted">
               {meta.live
@@ -1012,7 +1020,9 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
             </div>
           ) : null}
           <main className="px-4 py-4">
-            {nav === "tablero" ? (
+            {nav === "ayuda" ? (
+              <HelpGuide onOpen={openNav} />
+            ) : nav === "tablero" ? (
               <Tablero
                 summary={summary}
                 mode={mode}
@@ -1216,8 +1226,97 @@ function NavList({
           </div>
         );
       })}
+      <div className="mt-3 border-t border-line pt-3">
+        <button
+          type="button"
+          onClick={() => onOpen("ayuda")}
+          className={`flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-sm font-bold ${current === "ayuda" ? "bg-deposito text-paper" : "hover:bg-paper"}`}
+        >
+          <BookOpen className="size-4 shrink-0" aria-hidden="true" />
+          Guía de ayuda
+        </button>
+      </div>
     </nav>
   );
+}
+
+function HelpGuide({ onOpen }: { onOpen: (id: NavId) => void }) {
+  return (
+    <article className="mx-auto flex max-w-4xl flex-col gap-5 rounded-3xl border border-line bg-card p-4 shadow-sm sm:p-7">
+      <header className="overflow-hidden rounded-2xl bg-deposito p-5 text-paper sm:p-7">
+        <p className="text-xs font-bold uppercase tracking-[0.18em] text-white/75">LMPM · ayuda rápida</p>
+        <h2 className="mt-2 text-2xl font-bold sm:text-3xl">Guía simple para usar la app</h2>
+        <p className="mt-2 max-w-2xl text-sm text-white/90 sm:text-base">Encontrá pedidos, marcá avances y consultá quién hizo los últimos cambios. Esta guía se abre aquí mismo y podés volver a ella cuando quieras.</p>
+      </header>
+
+      <section className="rounded-2xl border border-oficina/30 bg-oficina-soft p-4 sm:p-5">
+        <h3 className="flex items-center gap-2 text-lg font-bold"><UserRound className="size-5" aria-hidden="true" /> 1. Tu nombre y la actividad</h3>
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-relaxed">
+          <li>Al entrar, escribí el nombre con el que querés identificar tus cambios. Se guarda en este dispositivo durante el día.</li>
+          <li>Al comenzar un nuevo día, la app vuelve a pedir el nombre.</li>
+          <li>Después de 15 minutos sin actividad, dejás de aparecer como activo y se pausa la sincronización en vivo. Cuando volvés a usar la app, se reactiva sin pedirte el nombre otra vez.</li>
+        </ul>
+      </section>
+
+      <section className="rounded-2xl border border-deposito/20 bg-deposito-soft p-4 sm:p-5">
+        <h3 className="flex items-center gap-2 text-lg font-bold"><Truck className="size-5" aria-hidden="true" /> 2. Envíos Interior</h3>
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm leading-relaxed">
+          <li>Elegí un día en la franja. Usá las flechas para ir a días y semanas anteriores o siguientes.</li>
+          <li>Buscá por cliente, mueble o número; también podés filtrar por transporte o por estado.</li>
+          <li>Tocá un pedido para abrir las opciones. Elegí la marca de estado, activá o quitá el etiquetado, o usá “REESTABLECER” para borrar la marca.</li>
+          <li>El número de bultos aparece en cada pedido. En la lista de un transporte, el tilde permite marcar el despacho.</li>
+          <li>Para ver autoría, mantené apretado un pedido por un segundo. En computadora también podés hacer clic derecho.</li>
+        </ol>
+        <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          <HelpColor color="bg-swatch-incompleto" label="Azul: incompleto en el pallet" />
+          <HelpColor color="bg-swatch-completo" label="Fucsia: completo en el pallet" />
+          <HelpColor color="bg-swatch-separado" label="Verde: separado" />
+          <HelpColor color="bg-swatch-bajar" label="Amarillo: hay que bajar" />
+          <HelpColor color="bg-swatch-control1" label="Naranja: primer control" />
+          <HelpColor color="bg-swatch-control2" label="Celeste: segundo control" />
+          <HelpColor color="bg-swatch-cancelado" label="Rojo: cancelado" />
+        </div>
+        <div className="mt-4 rounded-xl border border-white/70 bg-white/80 p-3 text-sm leading-relaxed">
+          <p className="font-bold">Sobre el informe de cambios</p>
+          <p className="mt-1">El informe separa quién cambió el estado y quién etiquetó. Compara los nombres ingresados y dice si coinciden; no verifica la identidad. Los pedidos anteriores a esta función pueden indicar “Sin registro previo”.</p>
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-armado/40 bg-armado/15 p-4 sm:p-5">
+        <h3 className="flex items-center gap-2 text-lg font-bold"><Hammer className="size-5" aria-hidden="true" /> 3. Muebles Armados</h3>
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm leading-relaxed">
+          <li>Elegí la fecha en la franja y usá las flechas para moverte entre fechas cargadas.</li>
+          <li>“Desarmados” incluye también los muebles “En proceso”. Usá los botones para filtrar todos, armados, desarmados o separados.</li>
+          <li>El orden es: primero marcá “Separado: Sí”; después podés elegir “En proceso” o “Armado”. Si está en proceso o armado, el dato de separado queda bloqueado para evitar pasos fuera de orden.</li>
+        </ol>
+        <div className="mt-4 grid gap-2 sm:grid-cols-3">
+          <HelpColor color="border border-line bg-white" label="Blanco: desarmado" />
+          <HelpColor color="bg-en-proceso" label="Amarillo: en proceso" />
+          <HelpColor color="bg-armado" label="Verde: armado" />
+        </div>
+      </section>
+
+      <section className="grid gap-3 sm:grid-cols-2">
+        <div className="rounded-2xl border border-line bg-paper p-4">
+          <h3 className="font-bold">¿No ves un cambio?</h3>
+          <p className="mt-1 text-sm leading-relaxed">Revisá la conexión y tocá el botón de actualizar (la flecha circular). Si aparece un aviso de error, comprobá el pedido en la hoja antes de repetir el cambio.</p>
+        </div>
+        <div className="rounded-2xl border border-line bg-paper p-4">
+          <h3 className="font-bold">Un consejo</h3>
+          <p className="mt-1 text-sm leading-relaxed">Usá el nombre habitual del equipo en cada dispositivo para que la comparación del informe sea más fácil de leer.</p>
+        </div>
+      </section>
+
+      <footer className="flex flex-wrap gap-2 border-t border-line pt-4">
+        <button type="button" onClick={() => onOpen("envios")} className="min-h-11 rounded-xl bg-deposito px-4 text-sm font-bold text-paper">Ir a Envíos Interior</button>
+        <button type="button" onClick={() => onOpen("armados")} className="min-h-11 rounded-xl border border-line bg-card px-4 text-sm font-bold">Ir a Muebles Armados</button>
+      </footer>
+    </article>
+  );
+}
+
+function HelpColor({ color, label }: { color: string; label: string }) {
+  return <div className="flex items-center gap-2 rounded-xl border border-line/70 bg-white/75 px-3 py-2 text-sm"><span className={`size-4 shrink-0 rounded-sm ${color}`} aria-hidden="true" /><span>{label}</span></div>;
 }
 
 function Tablero({
