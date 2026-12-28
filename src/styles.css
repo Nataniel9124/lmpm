@@ -53,6 +53,7 @@
 
   html,
   body {
+    overscroll-behavior-y: none;
     background: var(--color-paper);
     color: var(--color-ink);
     font-family: var(--font-sans);

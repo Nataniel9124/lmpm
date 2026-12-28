@@ -709,13 +709,14 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     let startY: number | null = null;
     let startX = 0;
     let tracking = false;
+    const atTop = () => (document.scrollingElement?.scrollTop ?? window.scrollY) <= 0;
 
     const onTouchStart = (event: TouchEvent) => {
       tracking = false;
       startY = null;
-      if (event.touches.length !== 1 || window.scrollY > 0 || navRef.current === "ayuda" || pullRefreshBusyRef.current) return;
+      if (event.touches.length !== 1 || !atTop() || navRef.current === "ayuda" || pullRefreshBusyRef.current) return;
       const target = event.target;
-      if (target instanceof Element && target.closest("button, a, input, select, textarea, [role='dialog']")) return;
+      if (target instanceof Element && target.closest("input, select, textarea, [contenteditable='true'], [role='dialog']")) return;
       startY = event.touches[0].clientY;
       startX = event.touches[0].clientX;
       tracking = true;
@@ -723,7 +724,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
 
     const onTouchMove = (event: TouchEvent) => {
       if (!tracking || startY === null) return;
-      if (event.touches.length !== 1 || window.scrollY > 0) {
+      if (event.touches.length !== 1 || !atTop()) {
         tracking = false;
         return;
       }
@@ -751,15 +752,15 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       startY = null;
     };
 
-    window.addEventListener("touchstart", onTouchStart, { passive: true });
-    window.addEventListener("touchmove", onTouchMove, { passive: false });
-    window.addEventListener("touchend", onTouchEnd, { passive: true });
-    window.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    document.addEventListener("touchstart", onTouchStart, { passive: true, capture: true });
+    document.addEventListener("touchmove", onTouchMove, { passive: false, capture: true });
+    document.addEventListener("touchend", onTouchEnd, { passive: true, capture: true });
+    document.addEventListener("touchcancel", onTouchEnd, { passive: true, capture: true });
     return () => {
-      window.removeEventListener("touchstart", onTouchStart);
-      window.removeEventListener("touchmove", onTouchMove);
-      window.removeEventListener("touchend", onTouchEnd);
-      window.removeEventListener("touchcancel", onTouchEnd);
+      document.removeEventListener("touchstart", onTouchStart, true);
+      document.removeEventListener("touchmove", onTouchMove, true);
+      document.removeEventListener("touchend", onTouchEnd, true);
+      document.removeEventListener("touchcancel", onTouchEnd, true);
     };
   }, [refresh]);
 
