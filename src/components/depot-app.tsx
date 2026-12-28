@@ -315,6 +315,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const isRealtimeActiveRef = useRef(true);
   const presenceExpiredRef = useRef(false);
   const notificationToastTimerRef = useRef<number | null>(null);
+  const pullRefreshBusyRef = useRef(false);
   const notificationSnapshotsRef = useRef(new Map<string, Envio[]>());
   const notificationOriginsRef = useRef(new Map<string, string>());
   const dismissedNotificationIdsRef = useRef(readDismissedNotificationIds());
@@ -697,12 +698,70 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
       setMeta((value) => ({
         ...value,
         pending: false,
-        scriptError: "La conexión se cortó antes de recibir la hoja. Tocá Actualizar.",
+        scriptError: "La conexión se cortó antes de recibir la hoja. Deslizá hacia abajo para reintentar.",
       }));
       setLoadingPage(false);
       finishTransition();
     }
   }, [consumeNotifications, finishTransition, sheetFn, summaryFn]);
+
+  useEffect(() => {
+    let startY: number | null = null;
+    let startX = 0;
+    let tracking = false;
+
+    const onTouchStart = (event: TouchEvent) => {
+      tracking = false;
+      startY = null;
+      if (event.touches.length !== 1 || window.scrollY > 0 || navRef.current === "ayuda" || pullRefreshBusyRef.current) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest("button, a, input, select, textarea, [role='dialog']")) return;
+      startY = event.touches[0].clientY;
+      startX = event.touches[0].clientX;
+      tracking = true;
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (!tracking || startY === null) return;
+      if (event.touches.length !== 1 || window.scrollY > 0) {
+        tracking = false;
+        return;
+      }
+      const touch = event.touches[0];
+      const deltaY = touch.clientY - startY;
+      const deltaX = touch.clientX - startX;
+      if (deltaY <= 0 || Math.abs(deltaX) > Math.max(12, deltaY)) {
+        tracking = false;
+        return;
+      }
+      if (deltaY > 8) event.preventDefault();
+      if (deltaY < 76 || pullRefreshBusyRef.current) return;
+
+      tracking = false;
+      pullRefreshBusyRef.current = true;
+      setSyncing(true);
+      void refresh(true).finally(() => {
+        pullRefreshBusyRef.current = false;
+        setSyncing(false);
+      });
+    };
+
+    const onTouchEnd = () => {
+      tracking = false;
+      startY = null;
+    };
+
+    window.addEventListener("touchstart", onTouchStart, { passive: true });
+    window.addEventListener("touchmove", onTouchMove, { passive: false });
+    window.addEventListener("touchend", onTouchEnd, { passive: true });
+    window.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    return () => {
+      window.removeEventListener("touchstart", onTouchStart);
+      window.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("touchend", onTouchEnd);
+      window.removeEventListener("touchcancel", onTouchEnd);
+    };
+  }, [refresh]);
 
   useEffect(() => () => {
     if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
@@ -905,7 +964,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const activeName = nav === "tablero" ? "Tablero" : nav === "ayuda" ? "Guía de ayuda" : (NAV.find((item) => item.id === nav)?.name ?? "");
 
   return (
-    <div className="min-h-screen bg-paper text-ink">
+    <div className="min-h-screen overscroll-y-contain bg-paper text-ink">
       {!presenceName || editingPresence ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-paper/95 p-4">
           <form className="w-full max-w-sm rounded-2xl border border-line bg-card p-5 shadow-lg" onSubmit={(event) => { event.preventDefault(); confirmPresenceName(); }}>
@@ -940,18 +999,6 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                 </p>
                 <h1 className="truncate text-xl font-bold">{activeName}</h1>
               </div>
-              {nav !== "ayuda" ? <button
-                type="button"
-                onClick={() => {
-                  setSyncing(true);
-                  void refresh(true).finally(() => setSyncing(false));
-                }}
-                disabled={syncing}
-                className="inline-flex size-11 items-center justify-center rounded-xl border border-line bg-card disabled:opacity-70"
-                aria-label="Actualizar desde la hoja"
-              >
-                <RefreshCw className={`size-5 ${syncing ? "animate-spin" : ""}`} />
-              </button> : null}
               <div className="relative">
                 <button
                   type="button"

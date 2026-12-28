@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { armadoFechaTimestamp, bultosForMueble, furnitureSkuItems, isPieceOrder, mueblesFromMueble, multiplierFromMueble, parseExport, quantityFromMueble, skuCategoryRank, todayArmadoDay, todaySheetDay, workWeekArmadoDays, workWeekDays } from "./parse-workbook.ts";
+import { armadoFechaTimestamp, bultosForMueble, furnitureSkuItems, isPieceOrder, mueblesFromMueble, multiplierFromMueble, parseExport, quantityFromMueble, skuCategoryRank, skuCategorySortLabel, todayArmadoDay, todaySheetDay, workWeekArmadoDays, workWeekDays } from "./parse-workbook.ts";
 import { querySheet } from "./query-workbook.ts";
 
 test("una medida 80x190 no se interpreta como cantidad", () => {
@@ -34,6 +34,19 @@ test("BOX BENETHON 1 1/2PL 100 X 200 cuenta dos bultos", () => {
   const value = "MO-57029 - BOX BENETHON 1 1/2PL 100 X 200 BLANCO";
   assert.equal(bultosForMueble(value), 2);
   assert.equal(quantityFromMueble(value), 2);
+});
+
+test("todos los colores de Placard Art. 24 Pack cuentan dos bultos, también con multiplicador", () => {
+  const colors = [
+    "MO-57061 - PLACARD ART. 24 PACK BLANCO",
+    "MO-57077 - PLACARD ART. 24 PACK CHOCOLATE",
+    "SKU MO-57090 - PLACARD ART 24 PACK GRAFITO",
+  ];
+  for (const value of colors) {
+    assert.equal(bultosForMueble(value), 2);
+    assert.equal(quantityFromMueble(value), 2);
+    assert.equal(quantityFromMueble(`2X ${value}`), 4);
+  }
 });
 
 test("2X del BOX BENETHON 1 1/2PL 100 X 200 cuenta cuatro bultos", () => {
@@ -100,6 +113,14 @@ test("el orden por categoría conserva el orden solicitado de placares y roperos
   assert.equal(skuCategoryRank("CE-LIBE30N - ROPERO LIBE 30 NEGRO"), 13);
   assert.equal(skuCategoryRank("C160BL"), 14);
   assert.equal(skuCategoryRank("SKU SIN CATEGORÍA"), null);
+});
+
+test("la clave secundaria agrupa un mismo mueble aunque cambien SKU y color", () => {
+  assert.equal(
+    skuCategorySortLabel("SKU MO-12345 - MESA AUXILIAR BLANCO"),
+    skuCategorySortLabel("MO-67890 - MESA AUXILIAR NEGRO"),
+  );
+  assert.ok(skuCategorySortLabel("SILLA COMEDOR") < skuCategorySortLabel("SILLON 2 CUERPOS"));
 });
 
 test("la semana anterior muestra solo sus días disponibles de lunes a sábado", () => {

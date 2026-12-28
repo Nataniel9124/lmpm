@@ -24,6 +24,7 @@ export function extractSku(value: string): string {
 
 const BULTO_RULES: Array<{ match: RegExp; bultos: number }> = [
   { match: /\bMA[-_]5601[01]\b/i, bultos: 3 },
+  { match: /PLACARD\s+ART\.?\s*24\s+PACK/i, bultos: 2 },
   { match: /PLACARD\s+ART\.?\s*26\s+PACK/i, bultos: 2 },
   { match: /\bC160BL\b/i, bultos: 2 },
   { match: /BOX\s+BENETHON\s+1\s*PL\b/i, bultos: 2 },
@@ -142,6 +143,18 @@ export function skuCategoryRank(value: string): number | null {
   if (/\bC160BL\b/.test(text)) return 14;
 
   return null;
+}
+
+/** Clave estable para agrupar variantes y categorías sin prioridad explícita. */
+export function skuCategorySortLabel(value: string): string {
+  const withoutSku = clean(value)
+    .replace(/\bSKU\s*:?\s*/gi, " ")
+    .replace(/\b[A-Z]{2,}[-_][A-Z0-9]+\b/gi, " ")
+    .replace(/^\s*(?:\d+\s*[xX]\s*)+/, " ");
+  return normalizedCategoryText(withoutSku)
+    .replace(/\b(BLANCO|BLANCA|NEGRO|NEGRA|CHOCOLATE|GRAFITO|GRIS|BEIGE|CAOBA|CENIZA|NATURAL|WENGUE|ROBLE|HAYA|CEDRO|TECA|OREGON|GOLDEN)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export function armadoFechaTimestamp(value: string, now = new Date()): number {

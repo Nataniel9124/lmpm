@@ -4,7 +4,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check } from "lucide
 import { saveOverride } from "@/lib/overrides.functions";
 import { processSyncOperation } from "@/lib/workbook.functions";
 import { MARKS, envioKey, markById, type SheetOverride } from "@/lib/marks";
-import { dayStamp, extractSku, furnitureSkuItems, isPieceOrder, mueblesFromMueble, quantityFromMueble, skuCategoryRank, skuKey, todaySheetDay, transporteVista, workWeekDays } from "@/lib/parse-workbook";
+import { dayStamp, extractSku, furnitureSkuItems, isPieceOrder, mueblesFromMueble, quantityFromMueble, skuCategoryRank, skuCategorySortLabel, skuKey, todaySheetDay, transporteVista, workWeekDays } from "@/lib/parse-workbook";
 import type { Envio, SheetPayload } from "@/lib/workbook-types";
 import { createSyncQueue } from "@/lib/sync-queue";
 import { listenTransportDispatches, liveStateIdForRow, publishTransportDispatch } from "@/lib/firebase-sync";
@@ -320,8 +320,10 @@ export function EnviosBoard({
     ? [...transportRows].sort((a, b) => a.sheetRow - b.sheetRow)
     : transportRows;
   const categoryOrderedTransportRows = [...sheetOrderedTransportRows]
-    .map((row, index) => ({ row, index, rank: skuCategoryRank(row.mueble) }))
-    .sort((a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER) || a.index - b.index)
+    .map((row, index) => ({ row, index, rank: skuCategoryRank(row.mueble), category: skuCategorySortLabel(row.mueble) }))
+    .sort((a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER)
+      || a.category.localeCompare(b.category, "es", { sensitivity: "base", numeric: true })
+      || a.index - b.index)
     .map(({ row }) => row);
   const sequence = categoryOrder ? categoryOrderedTransportRows : sheetOrderedTransportRows;
   const rank = new Map(sequence.map((row, index) => [row.key, index]));
