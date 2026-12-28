@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { armadoFechaTimestamp, bultosForMueble, mueblesFromMueble, multiplierFromMueble, parseExport, quantityFromMueble, skuCategoryRank, todayArmadoDay, todaySheetDay, workWeekArmadoDays, workWeekDays } from "./parse-workbook.ts";
+import { armadoFechaTimestamp, bultosForMueble, furnitureSkuItems, isPieceOrder, mueblesFromMueble, multiplierFromMueble, parseExport, quantityFromMueble, skuCategoryRank, todayArmadoDay, todaySheetDay, workWeekArmadoDays, workWeekDays } from "./parse-workbook.ts";
 import { querySheet } from "./query-workbook.ts";
 
 test("una medida 80x190 no se interpreta como cantidad", () => {
@@ -42,12 +42,29 @@ test("2X del BOX BENETHON 1 1/2PL 100 X 200 cuenta cuatro bultos", () => {
   assert.equal(quantityFromMueble(value), 4);
 });
 
+test("un pedido con un SKU de dos bultos y otro de un bulto suma tres", () => {
+  const value = "SKU: MO-57128 - BOX BENETHON 1 PL 80 X 190 SKU: OR-4037 - ALACENA COMBO 2025 1,20";
+  assert.equal(quantityFromMueble(value), 3);
+  assert.equal(mueblesFromMueble(value), 2);
+  assert.deepEqual(furnitureSkuItems(value).map(({ sku, units }) => ({ sku, units })), [
+    { sku: "MO-57128", units: 1 },
+    { sku: "OR-4037", units: 1 },
+  ]);
+});
+
+test("MA-56010 y MA-56011 cuentan tres bultos estándar", () => {
+  assert.equal(bultosForMueble("MA-56010 - ROPERO 6P GRAFITO/TECA"), 3);
+  assert.equal(quantityFromMueble("MA-56011 - ROPERO 6P GOLDEN/OREGON"), 3);
+});
+
 test("pieza de un mueble estandarizado no aplica bultos ni multiplicador", () => {
   assert.equal(quantityFromMueble("Pieza de: C160BL 4X"), 1);
 });
 
 test("piezas de un mueble estandarizado no aplica bultos ni multiplicador", () => {
   assert.equal(quantityFromMueble("PIEZAS DE: 3X OR-3122"), 1);
+  assert.equal(isPieceOrder("PIEZA DE: SKU MO-57029"), true);
+  assert.equal(isPieceOrder("SKU MO-57029 - BOX BENETHON"), false);
 });
 
 test("la denominación anterior BOX BENETHON 1/2 PL 100 X 200 queda anulada", () => {

@@ -23,6 +23,7 @@ export function extractSku(value: string): string {
 }
 
 const BULTO_RULES: Array<{ match: RegExp; bultos: number }> = [
+  { match: /\bMA[-_]5601[01]\b/i, bultos: 3 },
   { match: /PLACARD\s+ART\.?\s*26\s+PACK/i, bultos: 2 },
   { match: /\bC160BL\b/i, bultos: 2 },
   { match: /BOX\s+BENETHON\s+1\s*PL\b/i, bultos: 2 },
@@ -37,6 +38,24 @@ const BULTO_RULES: Array<{ match: RegExp; bultos: number }> = [
 export function bultosForMueble(value: string): number {
   const text = clean(value);
   return BULTO_RULES.find((rule) => rule.match.test(text))?.bultos ?? 1;
+}
+
+function productSegments(value: string): string[] {
+  const text = clean(value);
+  const skuMatches = [...text.matchAll(/\b(?:SKU\s*[:]?\s*)?([A-Za-z]{2,}[-_][A-Za-z0-9]+)\b/gi)];
+  if (skuMatches.length < 2) return text ? [text] : [];
+  return skuMatches.map((match, index) => {
+    const start = index === 0 ? 0 : (match.index ?? 0);
+    const end = skuMatches[index + 1]?.index ?? text.length;
+    return text.slice(start, end).trim();
+  }).filter(Boolean);
+}
+
+export function furnitureSkuItems(value: string): Array<{ sku: string; units: number; mueble: string }> {
+  return productSegments(value).flatMap((segment) => {
+    const sku = extractSku(segment);
+    return sku ? [{ sku, units: multiplierFromMueble(segment), mueble: segment }] : [];
+  });
 }
 
 export function multiplierFromMueble(value: string): number {
@@ -58,18 +77,26 @@ export function multiplierFromMueble(value: string): number {
 export function mueblesFromMueble(value: string): number {
   const text = clean(value);
   if (!text) return 0;
-  const bultos = bultosForMueble(text);
-  const multiplier = multiplierFromMueble(text);
-  return extractSku(text) || multiplier > 1 || bultos > 1 ? multiplier : 0;
+  return productSegments(text).reduce((total, segment) => {
+    const bultos = bultosForMueble(segment);
+    const multiplier = multiplierFromMueble(segment);
+    return total + (extractSku(segment) || multiplier > 1 || bultos > 1 ? multiplier : 0);
+  }, 0);
 }
 
 export function quantityFromMueble(value: string): number {
   const text = clean(value);
   if (!text) return 0;
+  if (isPieceOrder(text)) return 1;
+  return productSegments(text).reduce((total, segment) => {
+    const multiplier = multiplierFromMueble(segment);
+    const isFurniture = Boolean(extractSku(segment)) || multiplier > 1 || bultosForMueble(segment) > 1;
+    return total + (isFurniture ? multiplier * bultosForMueble(segment) : 0);
+  }, 0);
+}
 
-  if (/\bpiezas?\s+de\s*:/i.test(text)) return 1;
-
-  return mueblesFromMueble(text) * bultosForMueble(text);
+export function isPieceOrder(value: string): boolean {
+  return /\bpiezas?\s+de\s*:/i.test(clean(value));
 }
 
 function normalizedCategoryText(value: string): string {

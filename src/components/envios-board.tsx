@@ -4,13 +4,12 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check } from "lucide
 import { saveOverride } from "@/lib/overrides.functions";
 import { processSyncOperation } from "@/lib/workbook.functions";
 import { MARKS, envioKey, markById, type SheetOverride } from "@/lib/marks";
-import { dayStamp, extractSku, mueblesFromMueble, quantityFromMueble, skuCategoryRank, skuKey, todaySheetDay, transporteVista, workWeekDays } from "@/lib/parse-workbook";
+import { dayStamp, extractSku, furnitureSkuItems, isPieceOrder, mueblesFromMueble, quantityFromMueble, skuCategoryRank, skuKey, todaySheetDay, transporteVista, workWeekDays } from "@/lib/parse-workbook";
 import type { Envio, SheetPayload } from "@/lib/workbook-types";
 import { createSyncQueue } from "@/lib/sync-queue";
-import { liveStateIdForRow } from "@/lib/firebase-sync";
+import { listenTransportDispatches, liveStateIdForRow, publishTransportDispatch } from "@/lib/firebase-sync";
 
 const ROTULO_KEY = "pys-rotulado";
-const DESPACHO_KEY = "pys-despacho";
 
 function latestWorkWeek(days: { id: string; label: string; count: number }[]) {
   const dated = days
@@ -131,8 +130,13 @@ export function EnviosBoard({
 
   useEffect(() => {
     setRotulos(readFlags(ROTULO_KEY));
-    setDespachos(readFlags(DESPACHO_KEY));
   }, []);
+
+  useEffect(() => listenTransportDispatches(chosen, (items) => {
+    setDespachos(new Set(items.filter((item) => item.done).map((item) => `${chosen}|${item.transport}`)));
+  }, (error) => {
+    console.error("No se pudo sincronizar el despacho de transportes", error);
+  }), [chosen]);
 
   useEffect(() => {
     const node = dayBarRef.current;
@@ -227,32 +231,29 @@ export function EnviosBoard({
     });
   }, [page.rows, pending]);
 
-  const repeatedScope = useMemo(() => {
-    if (facet === "todos") return viewed;
-    return viewed.filter((row) => transporteVista(row) === facet);
-  }, [viewed, facet]);
+  const repeatedScope = viewed;
 
   const furnitureOptions = useMemo(() => {
     const options = new Map<string, { sku: string; mueble: string; units: number; markedUnits: number; missingUnits: number; mark: string | null }>();
     for (const row of repeatedScope) {
-      const originalSku = extractSku(row.mueble);
-      const sku = skuKey(originalSku);
-      if (!sku) continue;
-        const units = mueblesFromMueble(row.mueble);
-      const current = options.get(sku);
-      if (current) {
-        current.units += units;
-        if (row.color) current.markedUnits += units;
-        else current.missingUnits += units;
-      } else {
-        options.set(sku, {
-          sku: originalSku,
-          mueble: row.mueble,
-          units,
-          markedUnits: row.color ? units : 0,
-          missingUnits: row.color ? 0 : units,
-          mark: row.color,
-        });
+      if (isPieceOrder(row.mueble)) continue;
+      for (const product of furnitureSkuItems(row.mueble)) {
+        const sku = skuKey(product.sku);
+        const current = options.get(sku);
+        if (current) {
+          current.units += product.units;
+          if (row.color) current.markedUnits += product.units;
+          else current.missingUnits += product.units;
+        } else {
+          options.set(sku, {
+            sku: product.sku,
+            mueble: product.mueble,
+            units: product.units,
+            markedUnits: row.color ? product.units : 0,
+            missingUnits: row.color ? 0 : product.units,
+            mark: row.color,
+          });
+        }
       }
     }
     return [...options.entries()]
@@ -296,7 +297,7 @@ export function EnviosBoard({
     [filteredScope, facet, summaryFilter],
   );
   const selectedRows = selectedSku
-    ? visibleFiltered.filter((row) => skuKey(extractSku(row.mueble)) === selectedSku)
+    ? repeatedScope.filter((row) => !isPieceOrder(row.mueble) && furnitureSkuItems(row.mueble).some((product) => skuKey(product.sku) === selectedSku))
     : [];
   const resultUnits = filteredScope.reduce((total, row) => total + row.units, 0);
   const taggedUnits = filteredScope.filter((row) => row.tagged === true).length;
@@ -333,6 +334,32 @@ export function EnviosBoard({
     else next.add(key);
     set(next);
     writeFlags(storage, next);
+  }
+
+  function toggleDispatch(day: string, transport: string) {
+    const key = `${day}|${transport}`;
+    const nextDone = !despachos.has(key);
+    setDespachos((current) => {
+      const next = new Set(current);
+      if (nextDone) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+    const updatedBy = typeof window !== "undefined"
+      ? window.localStorage.getItem("pys-presence-name")?.slice(0, 80) || "usuario"
+      : "usuario";
+    void publishTransportDispatch({ day, transport, done: nextDone, updatedBy }).then((ok) => {
+      if (!ok) throw new Error("No se pudo autenticar Firebase para guardar el despacho.");
+    }).catch((error) => {
+      console.error("No se pudo guardar el despacho del transporte", error);
+      setDespachos((current) => {
+        const rollback = new Set(current);
+        if (nextDone) rollback.delete(key);
+        else rollback.add(key);
+        return rollback;
+      });
+      setNotice("No se pudo sincronizar el despacho entre usuarios. Revisá la conexión e intentá de nuevo.");
+    });
   }
 
   function toggleSummaryFilter(filter: string) {
@@ -597,7 +624,7 @@ export function EnviosBoard({
   return (
     <div className="flex flex-col gap-3">
       <div
-        className={`sticky top-[9.5rem] z-10 transition-all duration-500 ease-out ${compact ? "translate-x-0 opacity-100" : "pointer-events-none h-0 -translate-x-8 overflow-hidden opacity-0"}`}
+        className={`${selectedSku ? "hidden" : ""} sticky top-[9.5rem] z-10 transition-all duration-500 ease-out ${compact ? "translate-x-0 opacity-100" : "pointer-events-none h-0 -translate-x-8 overflow-hidden opacity-0"}`}
       >
         <div className="inline-flex items-center rounded-full border border-line bg-card/95 px-4 py-2 shadow-md backdrop-blur">
           <span className="text-sm font-bold">{dateLabel}</span>
@@ -605,7 +632,7 @@ export function EnviosBoard({
         </div>
       </div>
 
-      <div className="flex flex-col gap-3">
+      <div className={`flex flex-col gap-3 ${selectedSku ? "hidden" : ""}`}>
       <div ref={dayBarRef} className="flex items-center gap-2">
         <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!canGoPrevious} onClick={goPrevious} aria-label={previous ? "Día anterior" : "Semana anterior"}>
           <ChevronLeft className="h-5 w-5" />
@@ -693,7 +720,7 @@ export function EnviosBoard({
                         setTransportOpen(false);
                         onFacet(item.id);
                       }}
-                      onDone={() => toggleFlag(`${chosen}|${item.id}`, despachos, setDespachos, DESPACHO_KEY)}
+                      onDone={() => toggleDispatch(chosen, item.id)}
                     />
                   ))}
                 </div>
@@ -741,6 +768,16 @@ export function EnviosBoard({
       {notice ? <p className="rounded-xl bg-alert-soft px-3 py-2 text-sm text-alert">{notice}</p> : null}
 
       {selectedSku && selectedOption ? (
+        <>
+        <div className="flex items-center gap-3 rounded-2xl border border-line bg-card p-3 shadow-sm">
+          <button type="button" onClick={() => setSelectedSku("")} aria-label="Volver al listado general" className="grid size-11 shrink-0 place-items-center rounded-xl bg-deposito text-paper">
+            <ChevronLeft className="size-5" />
+          </button>
+          <div className="min-w-0">
+            <p className="text-xs font-bold uppercase tracking-wide text-muted">Muebles repetidos</p>
+            <p className="truncate font-bold">{selectedOption.sku} · {selectedOption.units} muebles</p>
+          </div>
+        </div>
         <div className="flex flex-col gap-2">
           {selectedRows.map((row) => {
               const mark = markById(row.color);
@@ -788,6 +825,7 @@ export function EnviosBoard({
           })}
           {selectedRows.length === 0 ? <p className="rounded-xl border border-dashed border-line bg-card px-4 py-8 text-center text-muted">No hay pedidos relacionados con este mueble.</p> : null}
         </div>
+        </>
       ) : (
       <>
       <div className="hidden md:block">

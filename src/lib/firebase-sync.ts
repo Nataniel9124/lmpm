@@ -91,6 +91,7 @@ export type FirebaseNotification = {
 
 const OPERATIONS_COLLECTION = "lmpm_operations";
 const LIVE_STATE_COLLECTION = "lmpm_live_state";
+const DISPATCH_COLLECTION = "lmpm_dispatch";
 const PRESENCE_COLLECTION = "lmpm_presence";
 const NOTIFICATIONS_COLLECTION = "lmpm_notifications";
 
@@ -130,6 +131,55 @@ export function liveStateIdForRow(rowKey: string): string {
     second = Math.imul(second ^ (code + index), 2246822519);
   }
   return `live-${(first >>> 0).toString(16).padStart(8, "0")}${(second >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+export type TransportDispatch = { id: string; day: string; transport: string; done: boolean; updatedBy: string };
+
+export function transportDispatchId(day: string, transport: string): string {
+  const value = `${clean(day)}|${clean(transport).toLocaleUpperCase("es")}`;
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) hash = Math.imul(hash ^ value.charCodeAt(index), 16777619);
+  return `dispatch-${(hash >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+export async function publishTransportDispatch(input: Omit<TransportDispatch, "id">, db?: Firestore): Promise<boolean> {
+  const resolvedDb = await resolveDb(db);
+  if (!resolvedDb) return false;
+  const id = transportDispatchId(input.day, input.transport);
+  await setDoc(doc(resolvedDb, DISPATCH_COLLECTION, id), {
+    ...input,
+    id,
+    day: clean(input.day),
+    transport: clean(input.transport),
+    updatedBy: clean(input.updatedBy).slice(0, 80) || "usuario",
+    updatedAt: serverTimestamp(),
+  }, { merge: true });
+  return true;
+}
+
+export function listenTransportDispatches(
+  day: string,
+  listener: (dispatches: TransportDispatch[]) => void,
+  onError?: (error: unknown) => void,
+  db?: Firestore,
+): Unsubscribe {
+  let stopped = false;
+  let unsubscribe: Unsubscribe = () => undefined;
+  void resolveDb(db).then((resolvedDb) => {
+    if (stopped || !resolvedDb || !day) return;
+    unsubscribe = onSnapshot(
+      query(collection(resolvedDb, DISPATCH_COLLECTION), where("day", "==", clean(day))),
+      (snapshot) => {
+        if (stopped) return;
+        listener(snapshot.docs.map((item) => item.data() as TransportDispatch));
+      },
+      (error) => onError?.(error),
+    );
+  }).catch((error) => onError?.(error));
+  return () => {
+    stopped = true;
+    unsubscribe();
+  };
 }
 
 export function createOperation(input: Omit<SyncOperation, "createdAt" | "updatedAt">): SyncOperation {

@@ -107,6 +107,21 @@ service cloud.firestore {
         && request.resource.data.createdAt == resource.data.createdAt;
     }
 
+    function validDispatch(dispatchId) {
+      return request.resource.data.id == dispatchId
+        && shortString(request.resource.data, 'id', 80)
+        && shortString(request.resource.data, 'day', 80)
+        && shortString(request.resource.data, 'transport', 160)
+        && request.resource.data.done is bool
+        && shortString(request.resource.data, 'updatedBy', 80);
+    }
+
+    function dispatchIdentityUnchanged() {
+      return request.resource.data.id == resource.data.id
+        && request.resource.data.day == resource.data.day
+        && request.resource.data.transport == resource.data.transport;
+    }
+
     match /lmpm_operations/{operationId} {
       allow read: if signedIn();
       allow create: if signedIn() && validOperation(operationId);
@@ -137,6 +152,13 @@ service cloud.firestore {
       allow update: if signedIn()
         && validNotification(notificationId)
         && notificationImmutableFieldsUnchanged();
+      allow delete: if false;
+    }
+
+    match /lmpm_dispatch/{dispatchId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && validDispatch(dispatchId);
+      allow update: if signedIn() && validDispatch(dispatchId) && dispatchIdentityUnchanged();
       allow delete: if false;
     }
 
