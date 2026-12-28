@@ -49,6 +49,10 @@ export type Envio = {
   marcaHoja: string | null;
   etiquetadoHoja: boolean;
   resalte: string;
+  statusChangedBy?: string | null;
+  statusChangedAt?: number | null;
+  taggedChangedBy?: string | null;
+  taggedChangedAt?: number | null;
   sheetRow: number;
 };
 

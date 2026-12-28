@@ -35,6 +35,32 @@ test("createLiveState normaliza el estado vigente sin alterar su estado lógico"
   });
 });
 
+test("createLiveState conserva la atribución independiente de estado y etiquetado", () => {
+  const state = createLiveState({
+    stateId: "state-2",
+    rowKey: "row-2",
+    sheetRow: 43,
+    day: "Martes",
+    cliente: "Cliente 2",
+    mueble: "Cama",
+    trans: "Transporte B",
+    venta: "V-101",
+    color: "separado",
+    tagged: true,
+    status: "pendiente",
+    updatedBy: "  Ana   Pérez ",
+    statusChangedBy: "  Ana   Pérez ",
+    statusChangedAt: 1798420000000,
+    taggedChangedBy: "Luis",
+    taggedChangedAt: 1798420005000,
+  });
+
+  assert.equal(state.statusChangedBy, "Ana Pérez");
+  assert.equal(state.statusChangedAt, 1798420000000);
+  assert.equal(state.taggedChangedBy, "Luis");
+  assert.equal(state.taggedChangedAt, 1798420005000);
+});
+
 test("operationIdForEnvio es estable para el mismo envío y fila", () => {
   const row = {
     day: "Lunes",

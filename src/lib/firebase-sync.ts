@@ -52,11 +52,19 @@ export type LiveState = {
   tagged: boolean;
   status: LiveStateStatus;
   updatedBy: string;
+  statusChangedBy?: string | null;
+  statusChangedAt?: unknown;
+  taggedChangedBy?: string | null;
+  taggedChangedAt?: unknown;
   originSessionId?: string;
   revision?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 };
+
+export type LiveStateAuditPatch = Partial<Pick<LiveState,
+  "statusChangedBy" | "statusChangedAt" | "taggedChangedBy" | "taggedChangedAt"
+>>;
 
 export type PresenceAction =
   | "viendo un transporte"
@@ -264,6 +272,10 @@ export function createLiveState(input: Omit<LiveState, "updatedAt">): Omit<LiveS
     color: input.color?.trim() || null,
     updatedBy: clean(input.updatedBy).slice(0, 80) || "usuario",
   };
+  if (input.statusChangedBy !== undefined) normalized.statusChangedBy = input.statusChangedBy === null ? null : clean(input.statusChangedBy).slice(0, 80);
+  if (input.statusChangedAt !== undefined) normalized.statusChangedAt = input.statusChangedAt;
+  if (input.taggedChangedBy !== undefined) normalized.taggedChangedBy = input.taggedChangedBy === null ? null : clean(input.taggedChangedBy).slice(0, 80);
+  if (input.taggedChangedAt !== undefined) normalized.taggedChangedAt = input.taggedChangedAt;
   if (input.originSessionId) normalized.originSessionId = clean(input.originSessionId).slice(0, 160);
   if (Number.isInteger(input.revision) && (input.revision ?? 0) >= 0) normalized.revision = input.revision;
   return normalized;
@@ -293,10 +305,15 @@ export function latestLiveStates(states: LiveState[]): LiveState[] {
   return [...latest.values()];
 }
 
-export async function updateLiveState(stateId: string, status: LiveStateStatus, db?: Firestore): Promise<boolean> {
+export async function updateLiveState(
+  stateId: string,
+  status: LiveStateStatus,
+  auditPatch: LiveStateAuditPatch = {},
+  db?: Firestore,
+): Promise<boolean> {
   const resolvedDb = await resolveDb(db);
   if (!resolvedDb) return false;
-  await updateDoc(doc(resolvedDb, LIVE_STATE_COLLECTION, stateId), { status, updatedAt: serverTimestamp() });
+  await updateDoc(doc(resolvedDb, LIVE_STATE_COLLECTION, stateId), { status, ...auditPatch, updatedAt: serverTimestamp() });
   return true;
 }
 

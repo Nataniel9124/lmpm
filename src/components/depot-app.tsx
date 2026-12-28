@@ -23,6 +23,7 @@ import {
 import { redirectToLoginIfRequired, useRefetchWhenConnectorReady } from "@/lib/app-data";
 import { catchUpSheet, fetchPresence, fetchSheet, fetchSummary, sendPresence, updateArmado } from "@/lib/workbook.functions";
 import { EnviosBoard } from "@/components/envios-board";
+import { dailyPresenceDay, isNameValidForDailySession } from "@/lib/daily-presence";
 import { envioKey } from "@/lib/marks";
 import { armadoFechaTimestamp, isOpenCaso, laneOf, stockHasDiff, todayArmadoDay } from "@/lib/parse-workbook";
 import type {
@@ -141,7 +142,15 @@ function applyLiveStateOverlay(page: SheetPayload, states: Map<string, LiveState
       || (envio.marcaHoja === "cancelado" && state.color !== "cancelado" && state.color !== null)
       || (stateTime > 0 && Date.now() - stateTime > LIVE_STATE_TTL_MS)) return row;
     changed = true;
-    return { ...envio, marcaHoja: state.color, etiquetadoHoja: state.tagged };
+    return {
+      ...envio,
+      marcaHoja: state.color,
+      etiquetadoHoja: state.tagged,
+      statusChangedBy: state.statusChangedBy ?? null,
+      statusChangedAt: firebaseTimestampMillis(state.statusChangedAt) || null,
+      taggedChangedBy: state.taggedChangedBy ?? null,
+      taggedChangedAt: firebaseTimestampMillis(state.taggedChangedAt) || null,
+    };
   });
   return changed ? { ...page, rows } : page;
 }
@@ -336,30 +345,24 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   }, [notificationsOpen]);
 
   useEffect(() => {
-    const saved = window.localStorage.getItem("pys-presence-name") || window.sessionStorage.getItem("pys-presence-name");
+    const saved = window.localStorage.getItem("pys-presence-name");
+    const savedDay = window.localStorage.getItem("pys-presence-name-day");
     const savedAt = Number(window.localStorage.getItem("pys-presence-name-at") || 0);
     const now = Date.now();
-    const sessionOnlyName = !window.localStorage.getItem("pys-presence-name")
-      ? window.sessionStorage.getItem("pys-presence-name")
-      : null;
-    const validSavedName = saved && (
-      sessionOnlyName
-      || (Number.isFinite(savedAt) && savedAt > 0 && savedAt <= now && now - savedAt < USER_INACTIVITY_TIMEOUT_MS)
-    ) ? saved : null;
+    const validSavedName = isNameValidForDailySession(saved, savedDay, new Date(now)) ? saved : null;
     if (validSavedName) {
-      lastUserActivityRef.current = sessionOnlyName ? now : savedAt;
+      lastUserActivityRef.current = Number.isFinite(savedAt) && savedAt > 0 && savedAt <= now ? savedAt : now;
       presenceExpiredRef.current = false;
-      setRealtimeActive(document.visibilityState === "visible");
+      setRealtimeActive(document.visibilityState === "visible" && now - lastUserActivityRef.current < USER_INACTIVITY_TIMEOUT_MS);
       setPresenceName(validSavedName);
       setPresenceInput(validSavedName);
       window.localStorage.setItem("pys-presence-name", validSavedName);
       window.localStorage.setItem("pys-presence-name-at", String(lastUserActivityRef.current));
     } else {
-      if (saved) {
-        presenceExpiredRef.current = true;
-        setRealtimeActive(false);
-      }
+      presenceExpiredRef.current = true;
+      setRealtimeActive(false);
       window.localStorage.removeItem("pys-presence-name");
+      window.localStorage.removeItem("pys-presence-name-day");
       window.localStorage.removeItem("pys-presence-name-at");
       window.sessionStorage.removeItem("pys-presence-name");
     }
@@ -369,15 +372,32 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     window.sessionStorage.setItem("pys-presence-session", session);
   }, [setRealtimeActive]);
 
+  useEffect(() => {
+    const expireNameAfterDayChange = () => {
+      if (!presenceName || window.localStorage.getItem("pys-presence-name-day") === dailyPresenceDay()) return;
+      presenceExpiredRef.current = true;
+      setRealtimeActive(false);
+      window.localStorage.removeItem("pys-presence-name");
+      window.localStorage.removeItem("pys-presence-name-day");
+      window.localStorage.removeItem("pys-presence-name-at");
+      window.sessionStorage.removeItem("pys-presence-name");
+      setPresenceName(null);
+      setPresenceInput("");
+      setPresenceUsers([]);
+      setPresenceAction("inactivo");
+      setEditingPresence(false);
+    };
+    const timer = window.setInterval(expireNameAfterDayChange, 30_000);
+    document.addEventListener("visibilitychange", expireNameAfterDayChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", expireNameAfterDayChange);
+    };
+  }, [presenceName, setRealtimeActive]);
+
   const recordActivity = useCallback((action: string) => setPresenceAction(action), []);
   const expirePresence = useCallback(() => {
-    presenceExpiredRef.current = true;
     setRealtimeActive(false);
-    window.localStorage.removeItem("pys-presence-name");
-    window.localStorage.removeItem("pys-presence-name-at");
-    window.sessionStorage.removeItem("pys-presence-name");
-    setPresenceName(null);
-    setPresenceInput("");
     setPresenceUsers([]);
     setPresenceAction("inactivo");
   }, [setRealtimeActive]);
@@ -460,6 +480,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     const activityEvents = ["pointerdown", "keydown", "touchstart", "scroll"] as const;
     activityEvents.forEach((event) => window.addEventListener(event, markActivity, { passive: true }));
     const inactivityTimer = window.setInterval(() => {
+      if (!isRealtimeActiveRef.current) return;
       if (Date.now() - lastUserActivityRef.current < USER_INACTIVITY_TIMEOUT_MS) return;
       expirePresence();
     }, 5000);
@@ -617,7 +638,9 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     const now = Date.now();
     presenceExpiredRef.current = false;
     window.localStorage.setItem("pys-presence-name", clean);
+    window.localStorage.setItem("pys-presence-name-day", dailyPresenceDay(new Date(now)));
     window.localStorage.setItem("pys-presence-name-at", String(now));
+    window.sessionStorage.setItem("pys-presence-name", clean);
     lastUserActivityRef.current = now;
     setRealtimeActive(document.visibilityState === "visible");
     setPresenceName(clean);

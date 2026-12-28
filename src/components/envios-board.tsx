@@ -101,6 +101,7 @@ export function EnviosBoard({
   const [despachos, setDespachos] = useState<Set<string>>(new Set());
   const [categoryOrder, setCategoryOrder] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const [auditRow, setAuditRow] = useState<ViewRow | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [savingKeys, setSavingKeys] = useState<Set<string>>(new Set());
   const syncQueueRef = useRef(createSyncQueue());
@@ -111,6 +112,9 @@ export function EnviosBoard({
   const liveRevisionRef = useRef(new Map<string, number>());
   const confirmedPaintRef = useRef(new Map<string, { color: string | null; tagged: boolean }>());
   const pendingWriteCountRef = useRef(new Map<string, number>());
+  const holdTimerRef = useRef<number | null>(null);
+  const holdTriggeredRef = useRef(false);
+  const suppressClickRef = useRef(false);
 
   const currentRail = useMemo(() => latestWorkWeek(page.days ?? []), [page.days]);
   const chosen = selectedDay || page.day || "";
@@ -406,9 +410,17 @@ export function EnviosBoard({
     setNotice(null);
     const next = { ...blankOverride(row.key, color), nota: tagged ? "etiquetado" : null, cliente: row.cliente, mueble: row.mueble, trans: row.trans, venta: row.venta };
     const liveStateId = liveStateIdForRow(row.key);
+    const confirmedBefore = confirmedPaintRef.current.get(row.key) ?? { color: row.marcaHoja, tagged: row.etiquetadoHoja };
     if (!confirmedPaintRef.current.has(row.key)) {
       confirmedPaintRef.current.set(row.key, { color: row.marcaHoja, tagged: row.etiquetadoHoja });
     }
+    const changedStatus = confirmedBefore.color !== color;
+    const changedTagged = confirmedBefore.tagged !== tagged;
+    const actor = typeof window !== "undefined" ? window.localStorage.getItem("pys-presence-name")?.trim().replace(/\s+/g, " ").slice(0, 80) || null : null;
+    const auditPatch = {
+      ...(changedStatus && actor ? { statusChangedBy: actor, statusChangedAt: Date.now() } : {}),
+      ...(changedTagged && actor ? { taggedChangedBy: actor, taggedChangedAt: Date.now() } : {}),
+    };
     const firebaseLiveState = import("@/lib/firebase-sync")
       .then(async (firebase) => {
         const updatedBy = typeof window !== "undefined"
@@ -430,6 +442,10 @@ export function EnviosBoard({
           tagged,
           status: "pendiente",
           updatedBy,
+          statusChangedBy: row.source.statusChangedBy ?? null,
+          statusChangedAt: row.source.statusChangedAt ?? null,
+          taggedChangedBy: row.source.taggedChangedBy ?? null,
+          taggedChangedAt: row.source.taggedChangedAt ?? null,
           originSessionId,
           revision,
         });
@@ -470,7 +486,7 @@ export function EnviosBoard({
       const updates: Promise<unknown>[] = [];
       if (result.published) updates.push(result.firebase.updateOperationStatus(operationId, status, { error }));
       void firebaseLiveState.then((live) => {
-        if (live?.published && liveRevisionRef.current.get(row.key) === revision) return live.firebase.updateLiveState(liveStateId, status);
+        if (live?.published && liveRevisionRef.current.get(row.key) === revision) return live.firebase.updateLiveState(liveStateId, status, status === "confirmado" ? auditPatch : {});
         return undefined;
       }).catch((updateError) => {
         console.error("No se pudo actualizar el estado vivo en Firebase", updateError);
@@ -515,6 +531,10 @@ export function EnviosBoard({
           tagged: rollback.tagged,
           status: "fallido",
           updatedBy,
+          statusChangedBy: row.source.statusChangedBy ?? null,
+          statusChangedAt: row.source.statusChangedAt ?? null,
+          taggedChangedBy: row.source.taggedChangedBy ?? null,
+          taggedChangedAt: row.source.taggedChangedAt ?? null,
           originSessionId,
           revision: rollbackRevision,
         });
@@ -583,6 +603,55 @@ export function EnviosBoard({
   function open(row: ViewRow) {
     if (isRetiro(row)) return;
     setSelected(row.key);
+  }
+
+  function clearHold() {
+    if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
+    holdTimerRef.current = null;
+  }
+
+  function holdHandlers(row: ViewRow) {
+    return {
+      onPointerDown: (event: React.PointerEvent<HTMLElement>) => {
+        if (event.button !== 0 || isRetiro(row)) return;
+        clearHold();
+        holdTriggeredRef.current = false;
+        holdTimerRef.current = window.setTimeout(() => {
+          holdTriggeredRef.current = true;
+          holdTimerRef.current = null;
+        }, 1000);
+      },
+      onPointerUp: () => {
+        clearHold();
+        if (holdTriggeredRef.current) {
+          holdTriggeredRef.current = false;
+          suppressClickRef.current = true;
+          setAuditRow(row);
+        }
+      },
+      onPointerCancel: () => {
+        clearHold();
+        holdTriggeredRef.current = false;
+      },
+      onPointerMove: (event: React.PointerEvent<HTMLElement>) => {
+        if (Math.abs(event.movementX) + Math.abs(event.movementY) > 8) {
+          clearHold();
+          holdTriggeredRef.current = false;
+        }
+      },
+      onContextMenu: (event: React.MouseEvent<HTMLElement>) => {
+        event.preventDefault();
+        setAuditRow(row);
+      },
+    };
+  }
+
+  function handleRowClick(row: ViewRow) {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    open(row);
   }
 
   useEffect(() => {
@@ -787,7 +856,8 @@ export function EnviosBoard({
               data-envio={row.key}
               role="button"
               tabIndex={0}
-              onClick={() => open(row)}
+              {...holdHandlers(row)}
+              onClick={() => handleRowClick(row)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
@@ -855,7 +925,7 @@ export function EnviosBoard({
                       <td colSpan={packing ? 7 : 6} className="px-3 py-2 text-sm font-bold">{band ? `${band} · ${row.trans}` : `Sin separar · ${row.trans}`}</td>
                     </tr>
                   ) : null}
-                  <tr data-envio={row.key} onClick={() => open(row)} className={`cursor-pointer border-t border-line transition-colors ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : row.color ? markById(row.color)?.soft : ""} ${selected === row.key ? "outline outline-deposito" : ""}`}>
+                  <tr data-envio={row.key} {...holdHandlers(row)} onClick={() => handleRowClick(row)} className={`cursor-pointer border-t border-line transition-colors ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : row.color ? markById(row.color)?.soft : ""} ${selected === row.key ? "outline outline-deposito" : ""}`}>
                     {packing ? (
                       <td className="px-3 py-2">
                         <PackMark
@@ -891,7 +961,7 @@ export function EnviosBoard({
           return (
             <Fragment key={row.key}>
               {split ? <p className="rounded-xl bg-deposito-soft px-3 py-2 text-sm font-bold">{band ? `${band} · ${row.trans}` : `Sin separar · ${row.trans}`}</p> : null}
-              <div data-envio={row.key} onClick={() => open(row)} className={`relative cursor-pointer rounded-xl border p-3 pb-11 text-left transition-colors ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : mark?.soft ?? "bg-card"}`}>
+              <div data-envio={row.key} {...holdHandlers(row)} onClick={() => handleRowClick(row)} className={`relative cursor-pointer rounded-xl border p-3 pb-11 text-left transition-colors ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : mark?.soft ?? "bg-card"}`}>
                 <span className={`mb-2 block h-2 w-16 rounded-sm ${mark?.swatch ?? "bg-line"}`} />
                 <div className="flex items-start justify-between gap-2">
                   <p className="font-bold">
@@ -948,6 +1018,20 @@ export function EnviosBoard({
         />
       ) : null}
 
+      {auditRow ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4" onClick={() => setAuditRow(null)}>
+          <section role="dialog" aria-modal="true" aria-labelledby="audit-title" className="w-full max-w-sm rounded-2xl border border-line bg-card p-5 shadow-xl" onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div><h2 id="audit-title" className="font-bold">Últimos cambios registrados</h2><p className="mt-1 text-sm text-muted">{auditRow.cliente} · {auditRow.mueble}</p></div>
+              <button type="button" autoFocus onClick={() => setAuditRow(null)} className="rounded-lg border border-line px-3 py-1 text-sm">Cerrar</button>
+            </div>
+            <AuditLine label="Estado" name={auditRow.source.statusChangedBy} current={typeof window !== "undefined" ? window.localStorage.getItem("pys-presence-name") : null} />
+            <AuditLine label="Etiquetado" name={auditRow.source.taggedChangedBy} current={typeof window !== "undefined" ? window.localStorage.getItem("pys-presence-name") : null} />
+            <p className="mt-4 text-xs text-muted">La comparación usa el nombre ingresado; no verifica la identidad de la persona.</p>
+          </section>
+        </div>
+      ) : null}
+
       <button
         className={`fixed left-5 bottom-5 z-30 grid h-12 w-12 place-items-center rounded-full bg-deposito text-paper shadow-lg transition duration-300 ${compact ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-4 opacity-0"}`}
         type="button"
@@ -958,6 +1042,11 @@ export function EnviosBoard({
       </button>
     </div>
   );
+}
+
+function AuditLine({ label, name, current }: { label: string; name?: string | null; current: string | null }) {
+  const normalized = (value: string | null | undefined) => value?.trim().replace(/\s+/g, " ").toLocaleLowerCase("es") ?? "";
+  return <div className="mt-4 rounded-xl bg-paper p-3"><p className="text-xs font-bold uppercase text-muted">{label}</p><p className="mt-1 font-semibold">{name ? `Último cambio: ${name}` : "Sin registro previo"}</p>{name && current ? <p className="mt-1 text-sm text-muted">{normalized(name) === normalized(current) ? "Coincide el nombre ingresado" : "Nombres distintos"}</p> : null}</div>;
 }
 
 function isRetiro(row: Pick<ViewRow, "cliente" | "mueble" | "venta" | "trans" | "estado">): boolean {
