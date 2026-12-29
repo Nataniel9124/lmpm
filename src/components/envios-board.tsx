@@ -8,7 +8,7 @@ import { MARKS, envioKey, markById, type SheetOverride } from "@/lib/marks";
 import { dayStamp, extractSku, furnitureSkuItems, isPieceOrder, mueblesFromMueble, quantityFromMueble, skuCategoryRank, skuCategorySortLabel, skuKey, todaySheetDay, transporteVista, workWeekDays } from "@/lib/parse-workbook";
 import type { Envio, SheetPayload } from "@/lib/workbook-types";
 import { createSyncQueue } from "@/lib/sync-queue";
-import { listenTransportDispatches, liveStateIdForRow, publishTransportDispatch } from "@/lib/firebase-sync";
+import { listenTransportDispatches, liveStateIdForRow, publishTransportDispatch, reconcileLocalOperation } from "@/lib/firebase-sync";
 
 const ROTULO_KEY = "pys-rotulado";
 
@@ -28,6 +28,7 @@ type Pending = {
   tagged: boolean;
   baseColor: string | null;
   baseTagged: boolean;
+  baseSheetRevision?: number;
   revision: number;
   operationId?: string;
 };
@@ -212,20 +213,45 @@ export function EnviosBoard({
 
   useEffect(() => {
     const confirmed: Array<{ key: string; operationId?: string }> = [];
+    const superseded: Array<{ key: string; operationId?: string; revision: number; color: string | null; tagged: boolean }> = [];
     for (const row of page.rows as Envio[]) {
       const key = envioKey(row);
       const local = pending[key];
       if (!local || pendingWriteCountRef.current.has(key)) continue;
       if (liveRevisionRef.current.get(key) !== local.revision) continue;
-      if ((row.marcaHoja ?? null) !== local.color || row.etiquetadoHoja !== local.tagged) continue;
-      confirmed.push({ key, operationId: local.operationId });
+      const actualColor = row.marcaHoja ?? null;
+      const actualTagged = row.etiquetadoHoja;
+      const reconciliation = reconcileLocalOperation({
+        desiredColor: local.color,
+        desiredTagged: local.tagged,
+        baseColor: local.baseColor,
+        baseTagged: local.baseTagged,
+        actualColor,
+        actualTagged,
+        baseSheetRevision: local.baseSheetRevision,
+        actualSheetRevision: row.sheetRevision,
+      });
+      if (reconciliation?.status === "confirmado") {
+        confirmed.push({ key, operationId: local.operationId });
+      } else if (reconciliation?.status === "fallido") {
+        superseded.push({ key, operationId: local.operationId, revision: local.revision, color: actualColor, tagged: actualTagged });
+      }
     }
-    if (!confirmed.length) return;
+    if (!confirmed.length && !superseded.length) return;
+    for (const item of superseded) {
+      liveRevisionRef.current.set(item.key, Math.max(Date.now() * 1000, item.revision + 1));
+      confirmedPaintRef.current.set(item.key, { color: item.color, tagged: item.tagged });
+    }
     setPending((current) => {
       const next = { ...current };
       let changed = false;
       for (const item of confirmed) {
         if (next[item.key]?.revision !== liveRevisionRef.current.get(item.key)) continue;
+        delete next[item.key];
+        changed = true;
+      }
+      for (const item of superseded) {
+        if (next[item.key]?.revision !== item.revision) continue;
         delete next[item.key];
         changed = true;
       }
@@ -245,7 +271,10 @@ export function EnviosBoard({
         return next;
       });
     }
-  }, [page.rows, pending]);
+    if (superseded.length) {
+      setNotice("Otro usuario hizo un cambio posterior en este envío; ya se muestra el último estado recibido.");
+    }
+  }, [page.rows, pending, savingKeys]);
 
   useEffect(() => {
     setSelected(null);
@@ -456,6 +485,7 @@ export function EnviosBoard({
           tagged,
           baseColor: previous?.baseColor ?? row.marcaHoja,
           baseTagged: previous?.baseTagged ?? row.etiquetadoHoja,
+          baseSheetRevision: previous?.baseSheetRevision ?? row.source.sheetRevision,
           revision,
           operationId,
         },
@@ -499,13 +529,18 @@ export function EnviosBoard({
       ...(changedStatus && actor ? { statusChangedBy: actor, statusChangedAt: Date.now() } : {}),
       ...(changedTagged && actor ? { taggedChangedBy: actor, taggedChangedAt: Date.now() } : {}),
     };
-    const firebaseLiveState = import("@/lib/firebase-sync")
-      .then(async (firebase) => {
+    const publishConfirmedLiveState = async (result: { revision?: number; color?: string | null; tagged?: boolean }) => {
+      if (typeof result.revision !== "number" || !Number.isSafeInteger(result.revision) || result.revision < 0) {
+        console.error("Apps Script confirmó el cambio sin una revisión válida; no se publica el estado vivo.");
+        return;
+      }
+      try {
+        const firebase = await import("@/lib/firebase-sync");
         const updatedBy = actorEmail.slice(0, 254);
         const originSessionId = typeof window !== "undefined"
           ? window.sessionStorage.getItem("pys-presence-session")?.slice(0, 160) || undefined
           : undefined;
-        const published = await firebase.publishLiveState({
+        await firebase.publishLiveState({
           stateId: liveStateId,
           rowKey: row.key,
           sheetRow: row.sheetRow,
@@ -514,19 +549,19 @@ export function EnviosBoard({
           mueble: row.mueble,
           trans: row.trans,
           venta: row.venta,
-          color,
-          tagged,
-          status: "pendiente",
+          color: result.color ?? color,
+          tagged: result.tagged ?? tagged,
+          status: "confirmado",
           updatedBy,
           originSessionId,
-          revision,
+          revision: result.revision,
+          sheetRevision: result.revision,
+          ...auditPatch,
         });
-        return { firebase, published };
-      })
-      .catch((error) => {
-        console.error("No se pudo publicar el estado vivo en Firebase", error);
-        return null;
-      });
+      } catch (error) {
+        console.error("No se pudo publicar en Firebase el estado confirmado por Apps Script", error);
+      }
+    };
     const firebaseOperation = import("@/lib/firebase-sync")
       .then(async (firebase) => {
         const operation = firebase.createOperation({
@@ -560,12 +595,6 @@ export function EnviosBoard({
       if (!result) return;
       const updates: Promise<unknown>[] = [];
       if (result.published) updates.push(result.firebase.updateOperationStatus(operationId, status, { error }));
-      void firebaseLiveState.then((live) => {
-        if (live?.published && liveRevisionRef.current.get(row.key) === revision) return live.firebase.updateLiveState(liveStateId, status, status === "confirmado" ? auditPatch : {});
-        return undefined;
-      }).catch((updateError) => {
-        console.error("No se pudo actualizar el estado vivo en Firebase", updateError);
-      });
       void Promise.all(updates).catch((error) => {
         console.error("No se pudo actualizar el estado de sincronización en Firebase", error);
       });
@@ -586,28 +615,6 @@ export function EnviosBoard({
       setNotice(conflict
         ? "Otro usuario actualizó este envío. Se recargó el estado actual; revisalo antes de volver a editar."
         : message);
-      void import("@/lib/firebase-sync").then(async (firebase) => {
-        const updatedBy = actorEmail.slice(0, 254);
-        const originSessionId = typeof window !== "undefined"
-          ? window.sessionStorage.getItem("pys-presence-session")?.slice(0, 160) || undefined
-          : undefined;
-        await firebase.publishLiveState({
-          stateId: liveStateId,
-          rowKey: row.key,
-          sheetRow: row.sheetRow,
-          day: row.source.day,
-          cliente: row.cliente,
-          mueble: row.mueble,
-          trans: row.trans,
-          venta: row.venta,
-          color: rollback.color,
-          tagged: rollback.tagged,
-          status: "fallido",
-          updatedBy,
-          originSessionId,
-          revision: rollbackRevision,
-        });
-      }).catch((error) => console.error("No se pudo restaurar el estado vivo", error));
     };
     const verifyOperation = async () => {
       for (let attempt = 0; attempt < 15; attempt++) {
@@ -626,6 +633,7 @@ export function EnviosBoard({
               return nextPending;
             });
             void firebaseOperation.then((result) => updateRemote(result, "confirmado"));
+            await publishConfirmedLiveState({ revision: audit.revision, color: actual.color, tagged: actual.tagged });
             try { await save({ data: { ...next, color: actual.color, nota: actual.tagged ? "etiquetado" : null, authToken: await getAuthorizedGoogleIdToken() } }); } catch { /* La hoja y la auditoría ya confirmaron el cambio. */ }
             setNotice(`Cambio confirmado en la hoja para ${row.cliente}.`);
             onRefresh(true);
@@ -636,6 +644,7 @@ export function EnviosBoard({
             if (audit.color !== undefined && audit.tagged !== undefined) {
               const actual = { color: audit.color, tagged: audit.tagged };
               confirmedPaintRef.current.set(row.key, actual);
+              await publishConfirmedLiveState({ revision: audit.revision, ...actual });
               const actualRevision = revision + 1;
               liveRevisionRef.current.set(row.key, actualRevision);
               setPending((current) => ({ ...current, [row.key]: { ...actual, baseColor: actual.color, baseTagged: actual.tagged, revision: actualRevision } }));
@@ -712,6 +721,7 @@ export function EnviosBoard({
             const actual = painted.tagged !== undefined && "color" in painted
               ? { color: painted.color ?? null, tagged: painted.tagged }
               : undefined;
+            if (actual && painted.revision !== undefined) void publishConfirmedLiveState({ revision: painted.revision, ...actual });
             rollbackLatest(painted.error, true, actual);
           } else if (painted.error.includes("requieren publicar la nueva versión de Apps Script")) {
             updateRecentChange({ ...recentChange, status: "fallido" });
@@ -725,6 +735,7 @@ export function EnviosBoard({
         }
         updateRecentChange({ ...recentChange, status: "confirmado" });
         void firebaseOperation.then((result) => updateRemote(result, "confirmado"));
+        await publishConfirmedLiveState(painted);
       } catch {
         const error = "No se pudo guardar el cambio en Apps Script.";
         void firebaseOperation.then((result) => updateRemote(result, "procesando", error));

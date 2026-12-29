@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createLiveState, createOperation, latestLiveStates, liveStateIdForRow, operationIdForEnvio, reconcileLocalOperation } from "./firebase-sync.ts";
+import { createLiveState, createOperation, isStaleSheetRevision, latestLiveStates, liveStateIdForRow, operationIdForEnvio, reconcileLocalOperation } from "./firebase-sync.ts";
 import { envioKey } from "./marks.ts";
 
 test("createLiveState normaliza el estado vigente sin alterar su estado lógico", () => {
@@ -108,6 +108,10 @@ test("latestLiveStates prioriza el timestamp del servidor sobre la revisión loc
   const older = { ...base, color: "completo", revision: 999, createdAt: { toMillis: () => 1000 } };
   const newer = { ...base, color: "cancelado", revision: 1, createdAt: { toMillis: () => 2000 } };
   assert.equal(latestLiveStates([newer, older])[0]?.color, "cancelado");
+
+  const olderSheetWriteArrivedLast = { ...base, color: "completo", revision: 9999, sheetRevision: 11, updatedAt: { toMillis: () => 3000 } };
+  const newerSheetWriteArrivedFirst = { ...base, color: "cancelado", revision: 1, sheetRevision: 12, updatedAt: { toMillis: () => 2000 } };
+  assert.equal(latestLiveStates([olderSheetWriteArrivedLast, newerSheetWriteArrivedFirst])[0]?.color, "cancelado");
 });
 
 test("createOperation normaliza campos humanos sin cambiar el contrato", () => {
@@ -175,6 +179,35 @@ test("reconcileLocalOperation marca fallido un cambio manual distinto", () => {
     actualTagged: false,
   });
   assert.equal(result?.status, "fallido");
+});
+
+test("una acción posterior de otro usuario supera el pending local cuando difiere de su base", () => {
+  assert.deepEqual(reconcileLocalOperation({
+    desiredColor: "completo",
+    desiredTagged: false,
+    baseColor: null,
+    baseTagged: false,
+    actualColor: "cancelado",
+    actualTagged: false,
+  }), { status: "fallido", error: "Google Sheets fue modificado por otro usuario." });
+  assert.deepEqual(reconcileLocalOperation({
+    desiredColor: "completo",
+    desiredTagged: false,
+    baseColor: null,
+    baseTagged: false,
+    actualColor: null,
+    actualTagged: false,
+    baseSheetRevision: 20,
+    actualSheetRevision: 22,
+  }), { status: "fallido", error: "Google Sheets fue modificado por otro usuario." });
+});
+
+test("la revisión de Sheet descarta una publicación vieja o sin revisión tras una confirmada", () => {
+  assert.equal(isStaleSheetRevision(100, 101), true);
+  assert.equal(isStaleSheetRevision(undefined, 101), true);
+  assert.equal(isStaleSheetRevision(101, 101), false);
+  assert.equal(isStaleSheetRevision(102, 101), false);
+  assert.equal(isStaleSheetRevision(100, undefined), false);
 });
 
 

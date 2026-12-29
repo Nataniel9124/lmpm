@@ -22,7 +22,7 @@ function parameter_(event, name) {
 
 function doGet(e) {
   try {
-    if (parameter_(e, "ping") === "1") return jsonResponse_({ ok: true, fast: 1, move: 1, compareAndSet: 2, durableAudit: 1, sheetExport: 1, fingerprint: fastFingerprint_() });
+    if (parameter_(e, "ping") === "1") return jsonResponse_({ ok: true, fast: 1, move: 1, lastWriteWins: 1, durableAudit: 1, sheetExport: 1, fingerprint: fastFingerprint_() });
     if (parameter_(e, "tail") === "1") return jsonResponse_(tail_());
     if (parameter_(e, "events") === "1") return jsonResponse_(changeFeed_(String(parameter_(e, "since") || "")));
     if (parameter_(e, "operation")) return jsonResponse_(operationStatus_(String(parameter_(e, "operation"))));
@@ -184,7 +184,8 @@ function instalar() {
 
 function marcarCambio(e) {
   var props = PropertiesService.getScriptProperties();
-  var revision = String(new Date().getTime());
+  var previousRevision = Number(props.getProperty("version") || 0);
+  var revision = String(Math.max(new Date().getTime(), previousRevision + 1));
   props.setProperty("version", revision);
   invalidarCache_();
   // onChange puede no incluir range: revisar igualmente el crecimiento del final.
@@ -818,9 +819,6 @@ function pintarEnvio_(data) {
   var previousAuditRow = operationId ? findAuditRow_(auditSheet, operationId) : 0;
   if (previousAuditRow) {
     var prior = auditSheet.getRange(previousAuditRow, 1, 1, 15).getValues()[0];
-    if (String(prior[3]) === "CONFIRMADA") {
-      return { ok: true, row: Number(prior[4]), operationId: operationId, color: prior[12] || null, tagged: prior[13] === true, idempotent: true };
-    }
   }
   var last = sheet.getLastRow();
   if (last < 2) return { ok: false, error: "La hoja de envíos está vacía." };
@@ -853,28 +851,23 @@ function pintarEnvio_(data) {
     var auditStatus = String(prior[3]);
     var desiredAlreadyApplied = previousPaint.color === (prior[12] || null) && previousPaint.tagged === (prior[13] === true);
     if (desiredAlreadyApplied) {
-      finishAudit_(auditSheet, previousAuditRow, "CONFIRMADA", found);
-      return { ok: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, idempotent: true };
+      if (auditStatus !== "CONFIRMADA") finishAudit_(auditSheet, previousAuditRow, "CONFIRMADA", found);
+      return { ok: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0), idempotent: true };
+    }
+    // Repetir una operación ya confirmada nunca debe reponer un estado viejo.
+    // Una acción nueva tiene otro operationId y siempre puede sobrescribir.
+    if (auditStatus === "CONFIRMADA") {
+      return { ok: false, conflict: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0), error: "Esta operación ya fue confirmada pero quedó superada por una acción posterior." };
     }
     var auditBeforeStillCurrent = previousPaint.color === (prior[10] || null) && previousPaint.tagged === (prior[11] === true);
     if (!auditBeforeStillCurrent || auditStatus === "CONFLICTO") {
       finishAudit_(auditSheet, previousAuditRow, "CONFLICTO", found);
-      return { ok: false, conflict: true, operationId: operationId, error: "Otro usuario actualizó este envío. Actualizá la vista antes de volver a editar." };
+      return { ok: false, conflict: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0), error: "Esta repetición quedó superada por una acción posterior. Realizá una nueva acción para volver a aplicar el estado." };
     }
   }
-  var expectedMismatch =
+  var overwritten =
     (data.expectedColor !== undefined && previousPaint.color !== (data.expectedColor || null)) ||
     (data.expectedTagged !== undefined && previousPaint.tagged !== Boolean(data.expectedTagged));
-  if (expectedMismatch) {
-    return {
-      ok: false,
-      conflict: true,
-      operationId: String(data.operationId || ""),
-      color: previousPaint.color || null,
-      tagged: previousPaint.tagged === true,
-      error: "Otro usuario actualizó este envío. Actualizá la vista antes de volver a editar.",
-    };
-  }
   var dayLabels = dayLabelsUntil_(sheet, found);
   var auditRow = previousAuditRow || appendAuditStarted_(auditSheet, {
     operationId: operationId || Utilities.getUuid(),
@@ -897,15 +890,17 @@ function pintarEnvio_(data) {
   var nextPaint = envioPaintState_(sheet, found);
   finishAudit_(auditSheet, auditRow, "CONFIRMADA", found);
   marcarCambio();
+  var sheetRevision = Number(PropertiesService.getScriptProperties().getProperty("version") || 0);
   registrarEventoFila_(sheet, found, previousPaint, nextPaint);
   invalidarCache_();
   return {
     ok: true,
     row: found,
     operationId: operationId,
-    overwritten: false,
+    overwritten: overwritten,
     color: nextPaint.color || null,
     tagged: nextPaint.tagged === true,
+    revision: sheetRevision,
   };
   } finally {
     try { lock.releaseLock(); } catch (error) {}
@@ -967,14 +962,18 @@ function operationStatus_(operationId) {
     row = matches[0];
     var actual = envioPaintState_(envioSheet, row);
     var desired = actual.color === (record[12] || null) && actual.tagged === (record[13] === true);
+    if (status === "CONFIRMADA") {
+      if (desired) return { ok: true, status: "confirmada", row: row, color: actual.color, tagged: actual.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0) };
+      return { ok: true, status: "conflicto", row: row, color: actual.color, tagged: actual.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0) };
+    }
     if (desired) {
-      if (status !== "CONFIRMADA") finishAudit_(audit, auditRow, "CONFIRMADA", row);
-      return { ok: true, status: "confirmada", row: row, color: actual.color, tagged: actual.tagged };
+      finishAudit_(audit, auditRow, "CONFIRMADA", row);
+      return { ok: true, status: "confirmada", row: row, color: actual.color, tagged: actual.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0) };
     }
     var before = actual.color === (record[10] || null) && actual.tagged === (record[11] === true);
     if (before && status === "INICIADA") return { ok: true, status: "iniciada" };
     finishAudit_(audit, auditRow, "CONFLICTO", row);
-    return { ok: true, status: "conflicto", row: row, color: actual.color, tagged: actual.tagged };
+    return { ok: true, status: "conflicto", row: row, color: actual.color, tagged: actual.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0) };
   } catch (error) {
     return { ok: false, error: String(error) };
   } finally {

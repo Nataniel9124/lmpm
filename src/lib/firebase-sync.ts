@@ -62,6 +62,7 @@ export type LiveState = {
   taggedChangedAt?: unknown;
   originSessionId?: string;
   revision?: number;
+  sheetRevision?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 };
@@ -218,14 +219,22 @@ export function reconcileLocalOperation(input: {
   baseTagged: boolean;
   actualColor: string | null;
   actualTagged: boolean;
+  baseSheetRevision?: number;
+  actualSheetRevision?: number;
 }): { status: "confirmado" } | { status: "fallido"; error: string } | null {
   if (input.actualColor === input.desiredColor && input.actualTagged === input.desiredTagged) {
     return { status: "confirmado" };
   }
-  if (input.actualColor !== input.baseColor || input.actualTagged !== input.baseTagged) {
+  if ((typeof input.baseSheetRevision === "number" && typeof input.actualSheetRevision === "number" && input.actualSheetRevision > input.baseSheetRevision)
+    || input.actualColor !== input.baseColor || input.actualTagged !== input.baseTagged) {
     return { status: "fallido", error: "Google Sheets fue modificado por otro usuario." };
   }
   return null;
+}
+
+export function isStaleSheetRevision(incomingRevision: unknown, currentRevision: unknown): boolean {
+  if (typeof currentRevision !== "number" || !Number.isSafeInteger(currentRevision) || currentRevision < 0) return false;
+  return typeof incomingRevision !== "number" || !Number.isSafeInteger(incomingRevision) || incomingRevision < currentRevision;
 }
 
 export async function publishOperation(operation: SyncOperation, db?: Firestore): Promise<boolean> {
@@ -259,12 +268,21 @@ export async function publishLiveState(state: Omit<LiveState, "updatedAt">, db?:
   const resolvedDb = await resolveDb(db);
   if (!resolvedDb) return false;
   const normalized = createLiveState(state);
-  await setDoc(doc(resolvedDb, LIVE_STATE_COLLECTION, normalized.stateId), {
-    ...normalized,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  }, { merge: true });
-  return true;
+  const reference = doc(resolvedDb, LIVE_STATE_COLLECTION, normalized.stateId);
+  let published = false;
+  await runTransaction(resolvedDb, async (transaction) => {
+    published = false;
+    const snapshot = await transaction.get(reference);
+    const current = snapshot.exists() ? snapshot.data() as LiveState : null;
+    if (current && isStaleSheetRevision(normalized.sheetRevision, current.sheetRevision)) return;
+    transaction.set(reference, {
+      ...normalized,
+      createdAt: current?.createdAt ?? serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }, { merge: true });
+    published = true;
+  });
+  return published;
 }
 
 export function createLiveState(input: Omit<LiveState, "updatedAt">): Omit<LiveState, "updatedAt"> {
@@ -286,6 +304,7 @@ export function createLiveState(input: Omit<LiveState, "updatedAt">): Omit<LiveS
   if (input.taggedChangedAt !== undefined) normalized.taggedChangedAt = input.taggedChangedAt;
   if (input.originSessionId) normalized.originSessionId = clean(input.originSessionId).slice(0, 160);
   if (Number.isInteger(input.revision) && (input.revision ?? 0) >= 0) normalized.revision = input.revision;
+  if (Number.isSafeInteger(input.sheetRevision) && (input.sheetRevision ?? -1) >= 0) normalized.sheetRevision = input.sheetRevision;
   return normalized;
 }
 
@@ -298,8 +317,11 @@ function timestampMillis(value: unknown): number {
 }
 
 function isNewerLiveState(next: LiveState, previous: LiveState): boolean {
-  const nextTime = timestampMillis(next.createdAt ?? next.updatedAt);
-  const previousTime = timestampMillis(previous.createdAt ?? previous.updatedAt);
+  if (typeof next.sheetRevision === "number" && typeof previous.sheetRevision === "number" && next.sheetRevision !== previous.sheetRevision) {
+    return next.sheetRevision > previous.sheetRevision;
+  }
+  const nextTime = timestampMillis(next.updatedAt ?? next.createdAt);
+  const previousTime = timestampMillis(previous.updatedAt ?? previous.createdAt);
   if (nextTime !== previousTime) return nextTime > previousTime;
   return (next.revision ?? 0) >= (previous.revision ?? 0);
 }

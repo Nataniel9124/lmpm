@@ -53,6 +53,7 @@ export type Envio = {
   statusChangedAt?: number | null;
   taggedChangedBy?: string | null;
   taggedChangedAt?: number | null;
+  sheetRevision?: number;
   sheetRow: number;
 };
 

@@ -21,7 +21,7 @@ let checking = false;
 let lastPollAt = 0;
 let supportsMove = false;
 let supportsSheetExport: boolean | null = null;
-let supportsCompareAndSet = false;
+let supportsLastWriteWins = false;
 let lastError = "";
 let lastErrorAt = 0;
 let hydrating: Promise<void> | null = null;
@@ -39,7 +39,7 @@ export function resetScriptCache(): void {
   checking = false;
   supportsMove = false;
   supportsSheetExport = null;
-  supportsCompareAndSet = false;
+  supportsLastWriteWins = false;
   lastError = "";
   lastErrorAt = 0;
   targetedCache.clear();
@@ -129,16 +129,17 @@ export async function readOperationAudit(operationId: string): Promise<{
   row?: number;
   color?: string | null;
   tagged?: boolean;
+  revision?: number;
 }> {
   const url = await getScriptUrl();
   if (!url) return { ok: false, status: "no_encontrada" };
   const result = await pull(`${url}?operation=${encodeURIComponent(operationId)}`);
   if (!result.ok) return { ok: false, status: "no_encontrada" };
   try {
-    const parsed = JSON.parse(result.text) as { ok?: boolean; status?: string; row?: number; color?: string | null; tagged?: boolean };
+    const parsed = JSON.parse(result.text) as { ok?: boolean; status?: string; row?: number; color?: string | null; tagged?: boolean; revision?: number };
     const statuses = ["confirmada", "iniciada", "conflicto", "no_encontrada"] as const;
     if (parsed.ok !== true || !statuses.includes(parsed.status as (typeof statuses)[number])) return { ok: false, status: "no_encontrada" };
-    return { ok: true, status: parsed.status as (typeof statuses)[number], row: parsed.row, color: parsed.color, tagged: parsed.tagged };
+    return { ok: true, status: parsed.status as (typeof statuses)[number], row: parsed.row, color: parsed.color, tagged: parsed.tagged, revision: parsed.revision };
   } catch {
     return { ok: false, status: "no_encontrada" };
   }
@@ -584,7 +585,7 @@ export type SheetPaint = {
   beforeTagged?: boolean;
 };
 
-type ScriptResult = { ok: true; row?: number; operationId?: string; overwritten?: boolean; color?: string | null; tagged?: boolean } | { ok: false; error: string; conflict?: boolean; operationId?: string; color?: string | null; tagged?: boolean };
+type ScriptResult = { ok: true; row?: number; operationId?: string; overwritten?: boolean; color?: string | null; tagged?: boolean; revision?: number } | { ok: false; error: string; conflict?: boolean; operationId?: string; color?: string | null; tagged?: boolean; revision?: number };
 
 export async function moveSheetRow(from: number, to: number): Promise<{ ok: true } | { ok: false; error: string }> {
   const url = await getScriptUrl();
@@ -621,7 +622,7 @@ export async function updateArmadoRow(input: ArmadoUpdate): Promise<{ ok: true }
 export async function paintSheetRow(input: SheetPaint): Promise<ScriptResult> {
   const url = await getScriptUrl();
   if (!url) return { ok: false, error: "El color quedó en la app. Conectá Apps Script para pintarlo en la hoja." };
-  const ready = await ensureCompareAndSet(url);
+  const ready = await ensureLastWriteWins(url);
   if (!ready.ok) return ready;
   const hex = input.color ? (markById(input.color)?.sheet ?? "") : "";
   const body = JSON.stringify({
@@ -646,19 +647,19 @@ export async function paintSheetRow(input: SheetPaint): Promise<ScriptResult> {
   return posted;
 }
 
-async function ensureCompareAndSet(url: string): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (supportsCompareAndSet) return { ok: true };
+async function ensureLastWriteWins(url: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (supportsLastWriteWins) return { ok: true };
   const ping = await pull(`${url}?ping=1`);
   if (!ping.ok) return { ok: false, error: "No se pudo comprobar la versión del script de la hoja." };
   try {
-    const capabilities = JSON.parse(ping.text) as { compareAndSet?: number; durableAudit?: number };
-    supportsCompareAndSet = capabilities.compareAndSet === 2 && capabilities.durableAudit === 1;
+    const capabilities = JSON.parse(ping.text) as { lastWriteWins?: number; durableAudit?: number };
+    supportsLastWriteWins = capabilities.lastWriteWins === 1 && capabilities.durableAudit === 1;
   } catch {
-    supportsCompareAndSet = false;
+    supportsLastWriteWins = false;
   }
-  return supportsCompareAndSet
+  return supportsLastWriteWins
     ? { ok: true }
-    : { ok: false, error: "La protección y la auditoría durable requieren publicar la nueva versión de Apps Script y volver a probar." };
+    : { ok: false, error: "La sobrescritura ordenada y la auditoría durable requieren publicar la nueva versión de Apps Script." };
 }
 
 async function postScript(
@@ -717,9 +718,14 @@ function readPaintResult(text: string): ScriptResult {
   const end = trimmed.lastIndexOf("}");
   if (start >= 0 && end > start) {
     try {
-      const parsed = JSON.parse(trimmed.slice(start, end + 1)) as { ok?: boolean; row?: number; conflict?: boolean; error?: string; operationId?: string; overwritten?: boolean; color?: string | null; tagged?: boolean };
-      if (parsed.ok) return { ok: true, row: parsed.row, operationId: parsed.operationId, overwritten: parsed.overwritten, color: parsed.color, tagged: parsed.tagged };
-      if (parsed.ok === false) return { ok: false, error: parsed.error || "No se pudo pintar la fila.", conflict: parsed.conflict === true, operationId: parsed.operationId, color: parsed.color, tagged: parsed.tagged };
+      const parsed = JSON.parse(trimmed.slice(start, end + 1)) as { ok?: boolean; row?: number; conflict?: boolean; error?: string; operationId?: string; overwritten?: boolean; color?: string | null; tagged?: boolean; revision?: number };
+      if (parsed.ok) {
+        if (typeof parsed.revision !== "number" || !Number.isSafeInteger(parsed.revision) || parsed.revision < 0) {
+          return { ok: false, error: "Apps Script confirmó el cambio sin revisión monotónica. Publicá la nueva versión del script." };
+        }
+        return { ok: true, row: parsed.row, operationId: parsed.operationId, overwritten: parsed.overwritten, color: parsed.color, tagged: parsed.tagged, revision: parsed.revision };
+      }
+      if (parsed.ok === false) return { ok: false, error: parsed.error || "No se pudo pintar la fila.", conflict: parsed.conflict === true, operationId: parsed.operationId, color: parsed.color, tagged: parsed.tagged, revision: parsed.revision };
     } catch {
       // Google sometimes wraps the real answer in HTML after the script already ran.
     }

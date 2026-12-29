@@ -81,7 +81,9 @@ service cloud.firestore {
         && shortString(request.resource.data, 'venta', 120)
         && (request.resource.data.color == null || shortString(request.resource.data, 'color', 80))
         && request.resource.data.tagged is bool
-        && request.resource.data.status in ['pendiente', 'procesando', 'confirmado', 'fallido']
+        && request.resource.data.status == 'confirmado'
+        && request.resource.data.sheetRevision is int
+        && request.resource.data.sheetRevision >= 0
         && request.resource.data.updatedBy == request.auth.token.email
         && shortString(request.resource.data, 'updatedBy', 254)
         && (request.resource.data.get('originSessionId', null) == null || shortString(request.resource.data, 'originSessionId', 160));
@@ -171,6 +173,7 @@ service cloud.firestore {
       allow update: if googleUser()
         && validLiveState(stateId)
         && liveStateImmutableFieldsUnchanged()
+        && request.resource.data.sheetRevision >= resource.data.get('sheetRevision', 0)
         && (request.resource.data.get('statusChangedBy', null) == resource.data.get('statusChangedBy', null)
           || request.resource.data.get('statusChangedBy', null) == request.auth.token.email)
         && (request.resource.data.get('taggedChangedBy', null) == resource.data.get('taggedChangedBy', null)

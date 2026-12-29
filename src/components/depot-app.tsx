@@ -141,7 +141,7 @@ function applyLiveStateOverlay(page: SheetPayload, states: Map<string, LiveState
     const envio = row as Envio;
     const state = states.get(envioKey(envio));
     const stateTime = firebaseTimestampMillis(state?.updatedAt ?? state?.createdAt);
-    if (!state || state.status === "fallido" || state.day !== envio.day || normalizedIdentity(state.trans) !== normalizedIdentity(envio.trans)
+    if (!state || state.status !== "confirmado" || state.day !== envio.day || normalizedIdentity(state.trans) !== normalizedIdentity(envio.trans)
       || normalizedIdentity(state.cliente) !== normalizedIdentity(envio.cliente)
       || normalizedIdentity(state.mueble) !== normalizedIdentity(envio.mueble)
       || normalizedIdentity(state.venta) !== normalizedIdentity(envio.venta)
@@ -156,6 +156,7 @@ function applyLiveStateOverlay(page: SheetPayload, states: Map<string, LiveState
       statusChangedAt: firebaseTimestampMillis(state.statusChangedAt) || null,
       taggedChangedBy: state.taggedChangedBy ?? null,
       taggedChangedAt: firebaseTimestampMillis(state.taggedChangedAt) || null,
+      sheetRevision: state.sheetRevision,
     };
   });
   return changed ? { ...page, rows } : page;
