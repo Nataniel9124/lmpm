@@ -7,6 +7,7 @@ import {
   type User,
 } from "firebase/auth";
 import { getFirestore, type Firestore } from "firebase/firestore";
+import { isAuthorizedGoogleEmail } from "./authorized-google.ts";
 
 export type FirebaseClientConfig = {
   apiKey: string;
@@ -76,7 +77,7 @@ export async function signInWithGoogle(): Promise<User> {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
   const credential = await signInWithPopup(auth, provider);
-  if (credential.user.isAnonymous || !credential.user.email) {
+  if (credential.user.isAnonymous || !credential.user.email || !credential.user.providerData.some((provider) => provider.providerId === "google.com")) {
     throw new Error("La cuenta no devolvió un correo Google verificable. Probá con otra cuenta.");
   }
   return credential.user;
@@ -85,7 +86,23 @@ export async function signInWithGoogle(): Promise<User> {
 /** El acceso a Firestore solo está disponible después de iniciar sesión con Google. */
 export async function ensureFirebaseAuth(): Promise<Auth | null> {
   const auth = getFirebaseAuth();
-  return auth?.currentUser && !auth.currentUser.isAnonymous && auth.currentUser.email ? auth : null;
+  return auth?.currentUser && isAuthorizedGoogleUser(auth.currentUser) ? auth : null;
+}
+
+export function isAuthorizedGoogleUser(user: User | null | undefined): user is User {
+  return Boolean(
+    user && !user.isAnonymous && user.email && user.emailVerified &&
+    user.providerData.some((provider) => provider.providerId === "google.com") &&
+    isAuthorizedGoogleEmail(user.email),
+  );
+}
+
+export async function getAuthorizedGoogleIdToken(): Promise<string> {
+  const user = getFirebaseAuth()?.currentUser;
+  if (!isAuthorizedGoogleUser(user)) {
+    throw new Error("Sesión no autorizada. Iniciá sesión con una de las cuentas Google habilitadas.");
+  }
+  return user.getIdToken();
 }
 
 export function isFirebaseConfigured(): boolean {

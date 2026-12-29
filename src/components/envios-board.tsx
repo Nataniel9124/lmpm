@@ -3,6 +3,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type Re
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check, RotateCcw, X } from "lucide-react";
 import { saveOverride } from "@/lib/overrides.functions";
 import { checkSyncOperation, processSyncOperation } from "@/lib/workbook.functions";
+import { getAuthorizedGoogleIdToken } from "@/lib/firebase.runtime";
 import { MARKS, envioKey, markById, type SheetOverride } from "@/lib/marks";
 import { dayStamp, extractSku, furnitureSkuItems, isPieceOrder, mueblesFromMueble, quantityFromMueble, skuCategoryRank, skuCategorySortLabel, skuKey, todaySheetDay, transporteVista, workWeekDays } from "@/lib/parse-workbook";
 import type { Envio, SheetPayload } from "@/lib/workbook-types";
@@ -613,7 +614,7 @@ export function EnviosBoard({
         await new Promise<void>((resolve) => window.setTimeout(resolve, 1200));
         if (liveRevisionRef.current.get(row.key) !== revision) return;
         try {
-          const audit = await checkOperation({ data: { operationId } });
+          const audit = await checkOperation({ data: { operationId, authToken: await getAuthorizedGoogleIdToken() } });
           if (audit.status === "confirmada") {
             const actual = { color: audit.color ?? color, tagged: audit.tagged ?? tagged };
             confirmedPaintRef.current.set(row.key, actual);
@@ -625,7 +626,7 @@ export function EnviosBoard({
               return nextPending;
             });
             void firebaseOperation.then((result) => updateRemote(result, "confirmado"));
-            try { await save({ data: { ...next, color: actual.color, nota: actual.tagged ? "etiquetado" : null } }); } catch { /* La hoja y la auditoría ya confirmaron el cambio. */ }
+            try { await save({ data: { ...next, color: actual.color, nota: actual.tagged ? "etiquetado" : null, authToken: await getAuthorizedGoogleIdToken() } }); } catch { /* La hoja y la auditoría ya confirmaron el cambio. */ }
             setNotice(`Cambio confirmado en la hoja para ${row.cliente}.`);
             onRefresh(true);
             return;
@@ -688,6 +689,7 @@ export function EnviosBoard({
               actor: actor || "usuario",
               beforeColor: expected.color,
               beforeTagged: expected.tagged,
+              authToken: await getAuthorizedGoogleIdToken(),
             },
           });
           if (result.operationId !== operationId) throw new Error("La hoja devolvió una confirmación de operación distinta.");
@@ -695,7 +697,7 @@ export function EnviosBoard({
             confirmedPaintRef.current.set(row.key, { color, tagged });
             if (liveRevisionRef.current.get(row.key) === revision) {
               try {
-                await save({ data: next });
+                await save({ data: { ...next, authToken: await getAuthorizedGoogleIdToken() } });
               } catch {
                 if (liveRevisionRef.current.get(row.key) === revision) setNotice("El cambio se guardó en la hoja, pero no se pudo actualizar el respaldo local.");
               }

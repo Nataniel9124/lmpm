@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { isFramed } from "./login.ts";
 import { getConnectorReadiness } from "./readiness.ts";
+import { getAuthorizedGoogleIdToken } from "../firebase.runtime.ts";
 import {
   READINESS_PROBE_MAX_TOTAL_MS,
   readinessProbeDelayMs,
@@ -28,11 +29,16 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 }
 
 async function isConnectorReady(): Promise<boolean> {
-  const result = await withTimeout(
-    getConnectorReadiness(),
-    READINESS_PROBE_TIMEOUT_MS,
-  );
-  return result?.ready === true;
+  try {
+    const authToken = await getAuthorizedGoogleIdToken();
+    const result = await withTimeout(
+      getConnectorReadiness({ data: { authToken } }),
+      READINESS_PROBE_TIMEOUT_MS,
+    );
+    return result?.ready === true;
+  } catch {
+    return false;
+  }
 }
 
 /**

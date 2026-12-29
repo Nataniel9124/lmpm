@@ -46,7 +46,7 @@ import type {
   PresenceUser,
 } from "@/lib/workbook-types";
 import type { LiveState } from "@/lib/firebase-sync";
-import { getFirebaseAuth, signInWithGoogle } from "@/lib/firebase.runtime";
+import { getAuthorizedGoogleIdToken, getFirebaseAuth, isAuthorizedGoogleUser, signInWithGoogle } from "@/lib/firebase.runtime";
 import { armadoNotificationFromEvent, dismissNotification, notificationDayLabel, notificationEventId, readDismissedNotificationIds, readNotifications, syncNotifications, writeNotifications, type AppNotification } from "@/lib/notifications";
 
 type NavId = "tablero" | "ayuda" | SheetId;
@@ -303,11 +303,17 @@ function GoogleSignInGate({ initial }: { initial: SummaryResult }) {
       return;
     }
     return onAuthStateChanged(auth, (user: User | null) => {
-      if (user && !user.isAnonymous && user.email) {
+      if (user && isAuthorizedGoogleUser(user) && user.email) {
         setIdentity({ uid: user.uid, email: user.email.trim(), displayName: user.displayName?.trim() || user.email });
         setError(null);
       } else {
         setIdentity(null);
+        if (user && !user.isAnonymous && user.email) {
+          setError(!user.emailVerified
+            ? "La cuenta Google debe tener el correo verificado."
+            : "Esta cuenta Google no está autorizada para ingresar a LMPM.");
+          void signOut(auth);
+        }
       }
       setChecking(false);
     }, (authError) => {
@@ -323,6 +329,14 @@ function GoogleSignInGate({ initial }: { initial: SummaryResult }) {
     try {
       const user = await signInWithGoogle();
       if (!user.email) throw new Error("Google no devolvió un correo electrónico.");
+      if (!user.emailVerified) {
+        await signOut(getFirebaseAuth()!);
+        throw new Error("La cuenta Google debe tener el correo verificado.");
+      }
+      if (!isAuthorizedGoogleUser(user)) {
+        await signOut(getFirebaseAuth()!);
+        throw new Error("Esta cuenta Google no está autorizada para ingresar a LMPM.");
+      }
       setIdentity({ uid: user.uid, email: user.email.trim(), displayName: user.displayName?.trim() || user.email });
     } catch (loginError) {
       console.error("No se pudo iniciar sesión con Google", loginError);
@@ -590,10 +604,11 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
           firebasePresenceFailedRef.current = true;
         }
       }
-      const result = await sendPresenceFn({ data: { sessionId: presenceSession.current, name: presenceName, action: presenceAction } });
+      const authToken = await getAuthorizedGoogleIdToken();
+      const result = await sendPresenceFn({ data: { sessionId: presenceSession.current, name: presenceName, action: presenceAction, authToken } });
       if (stopped) return;
       if (!result.ok) return;
-      const active = await presenceFn({ data: {} });
+      const active = await presenceFn({ data: { authToken } });
       if (!stopped) {
         const now = Date.now();
         setPresenceUsers(active.filter((user) =>
@@ -749,9 +764,10 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
       if (current === "ayuda") return;
       setMeta((value) => ({ ...value, pending: true }));
     try {
+      const authToken = await getAuthorizedGoogleIdToken();
       if (current !== "tablero") {
         const loaded = await sheetFn({
-          data: { sheet: current, day: current === "envios" || current === "armados" ? requestedDay : undefined, fresh },
+          data: { sheet: current, day: current === "envios" || current === "armados" ? requestedDay : undefined, fresh, authToken },
         });
         if (gen !== requestRef.current) return;
         const nextPage = applyLiveStateOverlay(loaded.page, liveStatesByDayRef.current.get(loaded.page.day ?? ""));
@@ -763,7 +779,7 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
         finishTransition();
         return;
       }
-      const next = await summaryFn({ data: { fresh, wait: true } });
+      const next = await summaryFn({ data: { fresh, wait: true, authToken } });
       if (gen !== requestRef.current) return;
       setMeta(next);
       setSummary(next.summary);
@@ -895,7 +911,8 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
       if (stopped || !isRealtimeActiveRef.current || polling || document.visibilityState === "hidden") return;
       polling = true;
       try {
-        const result = await catchFn({ data: { since: syncVersionRef.current } });
+        const authToken = await getAuthorizedGoogleIdToken();
+        const result = await catchFn({ data: { since: syncVersionRef.current, authToken } });
         if (stopped) return;
         if (result.events?.length) consumeArmadoEvents(result.events);
         if (result.version) {
@@ -997,7 +1014,7 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
     }
     if (cached) setTransitionLabel(null);
     else showTransition(nav === "envios" ? "Actualizando envíos…" : "Actualizando listado…");
-    void sheetFn({ data: { sheet: nav, day: requestedDay } }).then((loaded) => {
+    void getAuthorizedGoogleIdToken().then((authToken) => sheetFn({ data: { sheet: nav, day: requestedDay, authToken } })).then((loaded) => {
       if (cancel || gen !== requestRef.current) return;
       const nextPage = applyLiveStateOverlay(loaded.page, liveStatesByDayRef.current.get(loaded.page.day ?? ""));
       setMeta(loaded);
@@ -1913,6 +1930,7 @@ function ArmadosView({
             mueble: row.mueble,
             separado: next.separado,
             estado: next.estado,
+            authToken: await getAuthorizedGoogleIdToken(),
           },
         });
         if (!result.ok) {
