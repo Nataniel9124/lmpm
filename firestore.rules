@@ -6,6 +6,12 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function googleUser() {
+      return signedIn()
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email is string;
+    }
+
     function shortString(data, field, maxLength) {
       return data[field] is string && data[field].size() <= maxLength;
     }
@@ -26,7 +32,8 @@ service cloud.firestore {
         && request.resource.data.attempts <= 20
         && request.resource.data.tagged is bool
         && request.resource.data.expectedTagged is bool
-        && (request.resource.data.actor == null || shortString(request.resource.data, 'actor', 80))
+        && request.resource.data.actor == request.auth.token.email
+        && shortString(request.resource.data, 'actor', 254)
         && (request.resource.data.beforeColor == null || shortString(request.resource.data, 'beforeColor', 80))
         && (request.resource.data.beforeTagged == null || request.resource.data.beforeTagged is bool);
     }
@@ -58,7 +65,8 @@ service cloud.firestore {
         && (request.resource.data.color == null || shortString(request.resource.data, 'color', 80))
         && request.resource.data.tagged is bool
         && request.resource.data.status in ['pendiente', 'procesando', 'confirmado', 'fallido']
-        && shortString(request.resource.data, 'updatedBy', 80)
+        && request.resource.data.updatedBy == request.auth.token.email
+        && shortString(request.resource.data, 'updatedBy', 254)
         && (request.resource.data.originSessionId == null || shortString(request.resource.data, 'originSessionId', 160));
     }
 
@@ -75,6 +83,8 @@ service cloud.firestore {
 
     function validPresence(sessionId) {
       return request.resource.data.sessionId == sessionId
+        && request.resource.data.email == request.auth.token.email
+        && shortString(request.resource.data, 'email', 254)
         && shortString(request.resource.data, 'sessionId', 160)
         && shortString(request.resource.data, 'name', 80)
         && request.resource.data.action in [
@@ -91,7 +101,7 @@ service cloud.firestore {
     function validNotification(notificationId) {
       return request.resource.data.id == notificationId
         && shortString(request.resource.data, 'id', 400)
-        && request.resource.data.kind in ['nuevo', 'cancelado']
+        && request.resource.data.kind in ['nuevo', 'cancelado', 'armado']
         && shortString(request.resource.data, 'day', 80)
         && shortString(request.resource.data, 'trans', 160)
         && request.resource.data.count is int
@@ -119,7 +129,8 @@ service cloud.firestore {
         && shortString(request.resource.data, 'day', 80)
         && shortString(request.resource.data, 'transport', 160)
         && request.resource.data.done is bool
-        && shortString(request.resource.data, 'updatedBy', 80);
+        && request.resource.data.updatedBy == request.auth.token.email
+        && shortString(request.resource.data, 'updatedBy', 254);
     }
 
     function dispatchIdentityUnchanged() {
@@ -129,42 +140,46 @@ service cloud.firestore {
     }
 
     match /lmpm_operations/{operationId} {
-      allow read: if signedIn();
-      allow create: if signedIn() && validOperation(operationId);
-      allow update: if signedIn()
+      allow read: if googleUser();
+      allow create: if googleUser() && validOperation(operationId);
+      allow update: if googleUser()
         && validOperation(operationId)
         && operationImmutableFieldsUnchanged();
       allow delete: if false;
     }
 
     match /lmpm_live_state/{stateId} {
-      allow read: if signedIn();
-      allow create: if signedIn() && validLiveState(stateId);
-      allow update: if signedIn()
+      allow read: if googleUser();
+      allow create: if googleUser() && validLiveState(stateId);
+      allow update: if googleUser()
         && validLiveState(stateId)
-        && liveStateImmutableFieldsUnchanged();
+        && liveStateImmutableFieldsUnchanged()
+        && (request.resource.data.statusChangedBy == resource.data.statusChangedBy
+          || request.resource.data.statusChangedBy == request.auth.token.email)
+        && (request.resource.data.taggedChangedBy == resource.data.taggedChangedBy
+          || request.resource.data.taggedChangedBy == request.auth.token.email);
       allow delete: if false;
     }
 
     match /lmpm_presence/{sessionId} {
-      allow read: if signedIn();
-      allow create, update: if signedIn() && validPresence(sessionId);
-      allow delete: if signedIn() && resource.data.sessionId == sessionId;
+      allow read: if googleUser();
+      allow create, update: if googleUser() && validPresence(sessionId);
+      allow delete: if googleUser() && resource.data.sessionId == sessionId;
     }
 
     match /lmpm_notifications/{notificationId} {
-      allow read: if signedIn();
-      allow create: if signedIn() && validNotification(notificationId);
-      allow update: if signedIn()
+      allow read: if googleUser();
+      allow create: if googleUser() && validNotification(notificationId);
+      allow update: if googleUser()
         && validNotification(notificationId)
         && notificationImmutableFieldsUnchanged();
       allow delete: if false;
     }
 
     match /lmpm_dispatch/{dispatchId} {
-      allow read: if signedIn();
-      allow create: if signedIn() && validDispatch(dispatchId);
-      allow update: if signedIn() && validDispatch(dispatchId) && dispatchIdentityUnchanged();
+      allow read: if googleUser();
+      allow create: if googleUser() && validDispatch(dispatchId);
+      allow update: if googleUser() && validDispatch(dispatchId) && dispatchIdentityUnchanged();
       allow delete: if false;
     }
 

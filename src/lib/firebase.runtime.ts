@@ -1,5 +1,11 @@
 import { getApps, initializeApp, type FirebaseApp } from "firebase/app";
-import { getAuth, signInAnonymously, type Auth } from "firebase/auth";
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  type Auth,
+  type User,
+} from "firebase/auth";
 import { getFirestore, type Firestore } from "firebase/firestore";
 
 export type FirebaseClientConfig = {
@@ -29,53 +35,57 @@ function readConfig(): FirebaseClientConfig | null {
 let cachedApp: FirebaseApp | null | undefined;
 let cachedDb: Firestore | null | undefined;
 let cachedAuth: Auth | null | undefined;
-let authPromise: Promise<Auth | null> | null = null;
 
-/**
- * Firebase es opcional durante la transición: sin variables VITE_FIREBASE_* la
- * aplicación conserva el flujo actual basado en Apps Script.
- */
-export function getFirebaseDb(): Firestore | null {
-  if (cachedDb !== undefined) return cachedDb;
-
+function getFirebaseApp(): FirebaseApp | null {
+  if (cachedApp !== undefined) return cachedApp;
   const config = readConfig();
   if (!config) {
     cachedApp = null;
-    cachedDb = null;
-    return cachedDb;
+    return null;
   }
-
   cachedApp = getApps()[0] ?? initializeApp(config);
-  cachedDb = getFirestore(cachedApp);
+  return cachedApp;
+}
+
+export function getFirebaseDb(): Firestore | null {
+  if (cachedDb !== undefined) return cachedDb;
+  const app = getFirebaseApp();
+  cachedDb = app ? getFirestore(app) : null;
   return cachedDb;
 }
 
-export async function ensureFirebaseAuth(): Promise<Auth | null> {
+export function getFirebaseAuth(): Auth | null {
   if (cachedAuth !== undefined) return cachedAuth;
-  if (authPromise) return authPromise;
-  authPromise = ensureFirebaseAuthOnce();
-  try {
-    return await authPromise;
-  } finally {
-    authPromise = null;
-  }
+  const app = getFirebaseApp();
+  cachedAuth = app ? getAuth(app) : null;
+  return cachedAuth;
 }
 
-async function ensureFirebaseAuthOnce(): Promise<Auth | null> {
-  const db = getFirebaseDb();
-  if (!db || !cachedApp) {
-    cachedAuth = null;
-    return cachedAuth;
-  }
+export function userIdentity(user: User) {
+  return {
+    uid: user.uid,
+    email: user.email?.trim() ?? "",
+    displayName: user.displayName?.trim() || user.email?.trim() || "Usuario Google",
+    photoURL: user.photoURL,
+  };
+}
 
-  const auth = getAuth(cachedApp);
-  try {
-    if (!auth.currentUser) await signInAnonymously(auth);
-    cachedAuth = auth;
-  } catch {
-    cachedAuth = null;
+export async function signInWithGoogle(): Promise<User> {
+  const auth = getFirebaseAuth();
+  if (!auth) throw new Error("Firebase no está configurado en este despliegue.");
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
+  const credential = await signInWithPopup(auth, provider);
+  if (credential.user.isAnonymous || !credential.user.email) {
+    throw new Error("La cuenta no devolvió un correo Google verificable. Probá con otra cuenta.");
   }
-  return cachedAuth;
+  return credential.user;
+}
+
+/** El acceso a Firestore solo está disponible después de iniciar sesión con Google. */
+export async function ensureFirebaseAuth(): Promise<Auth | null> {
+  const auth = getFirebaseAuth();
+  return auth?.currentUser && !auth.currentUser.isAnonymous && auth.currentUser.email ? auth : null;
 }
 
 export function isFirebaseConfigured(): boolean {

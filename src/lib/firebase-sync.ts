@@ -80,6 +80,7 @@ export type PresenceAction =
 export type FirebasePresence = {
   sessionId: string;
   name: string;
+  email: string;
   action: PresenceAction;
   day: string;
   transport: string | null;
@@ -163,7 +164,7 @@ export async function publishTransportDispatch(input: Omit<TransportDispatch, "i
     id,
     day: clean(input.day),
     transport: clean(input.transport),
-    updatedBy: clean(input.updatedBy).slice(0, 80) || "usuario",
+    updatedBy: clean(input.updatedBy).slice(0, 254) || "usuario",
     updatedAt: serverTimestamp(),
   }, { merge: true });
   return true;
@@ -203,7 +204,7 @@ export function createOperation(input: Omit<SyncOperation, "createdAt" | "update
     mueble: clean(input.mueble),
     trans: clean(input.trans),
     venta: clean(input.venta),
-    actor: input.actor?.trim() ? clean(input.actor).slice(0, 80) : null,
+    actor: input.actor?.trim() ? clean(input.actor).slice(0, 254) : null,
     beforeColor: input.beforeColor ?? input.expectedColor ?? null,
     beforeTagged: input.beforeTagged ?? input.expectedTagged,
     error: input.error?.trim() ? clean(input.error) : null,
@@ -277,11 +278,11 @@ export function createLiveState(input: Omit<LiveState, "updatedAt">): Omit<LiveS
     trans: clean(input.trans),
     venta: clean(input.venta),
     color: input.color?.trim() || null,
-    updatedBy: clean(input.updatedBy).slice(0, 80) || "usuario",
+    updatedBy: clean(input.updatedBy).slice(0, 254) || "usuario",
   };
-  if (input.statusChangedBy !== undefined) normalized.statusChangedBy = input.statusChangedBy === null ? null : clean(input.statusChangedBy).slice(0, 80);
+  if (input.statusChangedBy !== undefined) normalized.statusChangedBy = input.statusChangedBy === null ? null : clean(input.statusChangedBy).slice(0, 254);
   if (input.statusChangedAt !== undefined) normalized.statusChangedAt = input.statusChangedAt;
-  if (input.taggedChangedBy !== undefined) normalized.taggedChangedBy = input.taggedChangedBy === null ? null : clean(input.taggedChangedBy).slice(0, 80);
+  if (input.taggedChangedBy !== undefined) normalized.taggedChangedBy = input.taggedChangedBy === null ? null : clean(input.taggedChangedBy).slice(0, 254);
   if (input.taggedChangedAt !== undefined) normalized.taggedChangedAt = input.taggedChangedAt;
   if (input.originSessionId) normalized.originSessionId = clean(input.originSessionId).slice(0, 160);
   if (Number.isInteger(input.revision) && (input.revision ?? 0) >= 0) normalized.revision = input.revision;

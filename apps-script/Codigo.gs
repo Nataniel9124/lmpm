@@ -878,7 +878,7 @@ function pintarEnvio_(data) {
   var dayLabels = dayLabelsUntil_(sheet, found);
   var auditRow = previousAuditRow || appendAuditStarted_(auditSheet, {
     operationId: operationId || Utilities.getUuid(),
-    actor: String(data.actor || "usuario").trim().replace(/\s+/g, " ").slice(0, 80) || "usuario",
+    actor: String(data.actor || "usuario").trim().replace(/\s+/g, " ").slice(0, 254) || "usuario",
     row: found,
     day: dayLabels[found] || "",
     venta: venta,

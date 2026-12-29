@@ -633,7 +633,7 @@ export async function paintSheetRow(input: SheetPaint): Promise<ScriptResult> {
     expectedColor: input.expectedColor,
     expectedTagged: input.expectedTagged,
     operationId: input.operationId,
-    actor: input.actor?.trim().replace(/\s+/g, " ").slice(0, 80) || "usuario",
+    actor: input.actor?.trim().replace(/\s+/g, " ").slice(0, 254) || "usuario",
     beforeColor: input.beforeColor ?? input.expectedColor ?? null,
     beforeTagged: input.beforeTagged ?? input.expectedTagged ?? false,
     afterColor: input.color,

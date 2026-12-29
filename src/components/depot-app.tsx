@@ -1,5 +1,6 @@
 import { useServerFn } from "@tanstack/react-start";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { onAuthStateChanged, signOut, type User } from "firebase/auth";
 import {
   Archive,
   Bell,
@@ -12,6 +13,7 @@ import {
   Hammer,
   History,
   LayoutDashboard,
+  LogOut,
   Menu,
   Package,
   RefreshCw,
@@ -44,6 +46,7 @@ import type {
   PresenceUser,
 } from "@/lib/workbook-types";
 import type { LiveState } from "@/lib/firebase-sync";
+import { getFirebaseAuth, signInWithGoogle } from "@/lib/firebase.runtime";
 import { armadoNotificationFromEvent, dismissNotification, notificationDayLabel, notificationEventId, readDismissedNotificationIds, readNotifications, syncNotifications, writeNotifications, type AppNotification } from "@/lib/notifications";
 
 type NavId = "tablero" | "ayuda" | SheetId;
@@ -280,7 +283,73 @@ function writeCachedPage(page: SheetPayload) {
   }
 }
 
+type GoogleIdentity = { uid: string; email: string; displayName: string };
+
 export function DepotApp({ initial }: { initial: SummaryResult }) {
+  return <GoogleSignInGate initial={initial} />;
+}
+
+function GoogleSignInGate({ initial }: { initial: SummaryResult }) {
+  const [identity, setIdentity] = useState<GoogleIdentity | null>(null);
+  const [checking, setChecking] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const auth = getFirebaseAuth();
+    if (!auth) {
+      setError("Firebase no está configurado para este sitio. Contactá al administrador.");
+      setChecking(false);
+      return;
+    }
+    return onAuthStateChanged(auth, (user: User | null) => {
+      if (user && !user.isAnonymous && user.email) {
+        setIdentity({ uid: user.uid, email: user.email.trim(), displayName: user.displayName?.trim() || user.email });
+        setError(null);
+      } else {
+        setIdentity(null);
+      }
+      setChecking(false);
+    }, (authError) => {
+      console.error("No se pudo revisar la sesión de Google", authError);
+      setError("No se pudo verificar la sesión con Google. Recargá e intentá nuevamente.");
+      setChecking(false);
+    });
+  }, []);
+
+  const login = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const user = await signInWithGoogle();
+      if (!user.email) throw new Error("Google no devolvió un correo electrónico.");
+      setIdentity({ uid: user.uid, email: user.email.trim(), displayName: user.displayName?.trim() || user.email });
+    } catch (loginError) {
+      console.error("No se pudo iniciar sesión con Google", loginError);
+      setError(loginError instanceof Error ? loginError.message : "No se pudo iniciar sesión con Google.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (identity) return <DepotAppContent initial={initial} googleIdentity={identity} onSignOut={() => void signOut(getFirebaseAuth()!)} />;
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-paper p-4 text-ink">
+      <section className="w-full max-w-md rounded-3xl border border-line bg-card p-6 text-center shadow-lg sm:p-8">
+        <Brand />
+        <h1 className="mt-5 text-2xl font-bold">Ingresá con tu cuenta Google</h1>
+        <p className="mt-2 text-sm text-muted">Tu correo verificado identificará los cambios de estado y las acciones sincronizadas.</p>
+        {error ? <p className="mt-4 rounded-xl bg-alert-soft p-3 text-sm text-alert" role="alert">{error}</p> : null}
+        <button type="button" onClick={() => void login()} disabled={checking || busy} className="mt-5 min-h-12 w-full rounded-xl bg-deposito px-4 font-bold text-paper disabled:opacity-60">
+          {checking ? "Verificando sesión…" : busy ? "Conectando con Google…" : "Continuar con Google"}
+        </button>
+      </section>
+    </main>
+  );
+}
+
+function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: SummaryResult; googleIdentity: GoogleIdentity; onSignOut: () => void }) {
   const summaryFn = useServerFn(fetchSummary);
   const sheetFn = useServerFn(fetchSheet);
   const catchFn = useServerFn(catchUpSheet);
@@ -358,7 +427,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     const savedDay = window.localStorage.getItem("pys-presence-name-day");
     const savedAt = Number(window.localStorage.getItem("pys-presence-name-at") || 0);
     const now = Date.now();
-    const validSavedName = isNameValidForDailySession(saved, savedDay, new Date(now)) ? saved : null;
+    const validSavedName = isNameValidForDailySession(saved, savedDay, new Date(now)) ? saved : googleIdentity.displayName;
     if (validSavedName) {
       lastUserActivityRef.current = Number.isFinite(savedAt) && savedAt > 0 && savedAt <= now ? savedAt : now;
       presenceExpiredRef.current = false;
@@ -379,7 +448,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     const session = existing || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     presenceSession.current = session;
     window.sessionStorage.setItem("pys-presence-session", session);
-  }, [setRealtimeActive]);
+  }, [googleIdentity.displayName, setRealtimeActive]);
 
   useEffect(() => {
     const expireNameAfterDayChange = () => {
@@ -509,6 +578,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
           const published = await firebase.publishPresence({
             sessionId: presenceSession.current,
             name: presenceName,
+            email: googleIdentity.email,
             action: presenceAction as "viendo un transporte" | "viendo muebles repetidos" | "haciendo un cambio de estado" | "confirmando rotulación" | "inactivo",
             day: dayRef.current ?? "",
             transport: facet === "todos" ? null : facet,
@@ -543,7 +613,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
         return firebase.removePresence(presenceSession.current);
       }).catch(() => undefined);
     };
-  }, [facet, isRealtimeActive, presenceAction, presenceFn, presenceName, sendPresenceFn]);
+  }, [facet, googleIdentity.email, isRealtimeActive, presenceAction, presenceFn, presenceName, sendPresenceFn]);
 
   useEffect(() => {
     if (!presenceName || !isRealtimeActive) return;
@@ -1034,6 +1104,9 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                   <Bell className="size-5" />
                   {notifications.length > 0 ? <span className="absolute -right-1 -top-1 min-w-5 rounded-full bg-red-600 px-1 text-center text-xs font-bold text-white">{notifications.length > 99 ? "99+" : notifications.length}</span> : null}
                 </button>
+                <button type="button" onClick={onSignOut} className="inline-flex size-11 items-center justify-center rounded-xl border border-line bg-card" aria-label="Cerrar sesión de Google" title={googleIdentity.email}>
+                  <LogOut className="size-4" aria-hidden="true" />
+                </button>
               </div>
               {nav !== "ayuda" ? <a
                 href={meta.fileUrl}
@@ -1055,7 +1128,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
               {syncing ? " · actualizando…" : meta.pending ? " · conectando…" : ""}
             </p>
             <div className="mt-1 flex items-center gap-2">
-              <p className="truncate text-xs text-muted" aria-live="polite">Vos: {presenceName}</p>
+              <p className="truncate text-xs text-muted" aria-live="polite">Sesión Google: {googleIdentity.email} · Vos: {presenceName}</p>
               <button type="button" className="shrink-0 text-xs font-bold text-deposito" onClick={editPresenceName}>Cambiar</button>
             </div>
             {presenceUsers.length > 0 ? <p className="truncate text-xs text-muted" aria-live="polite">{presenceUsers.map((user) => `${user.name}: ${user.action}`).join(" · ")}</p> : null}
@@ -1137,6 +1210,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                     onActivity={recordActivity}
                     recentHistoryOpen={recentHistoryOpen}
                     onRecentHistoryOpenChange={setRecentHistoryOpen}
+                    actorEmail={googleIdentity.email}
                   />
                 </div>
               </div>
@@ -1324,7 +1398,7 @@ function HelpGuide({ onOpen }: { onOpen: (id: NavId) => void }) {
       <section className="rounded-2xl border border-oficina/30 bg-oficina-soft p-4 sm:p-5">
         <h3 className="flex items-center gap-2 text-lg font-bold"><UserRound className="size-5" aria-hidden="true" /> 1. Tu nombre y la actividad</h3>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-relaxed">
-          <li>Al entrar, escribí el nombre con el que querés identificar tus cambios. Se guarda en este dispositivo durante el día.</li>
+          <li>Al entrar, iniciá sesión con tu cuenta Google. El correo verificado identifica tus cambios; el nombre visible puede guardarse en este dispositivo durante el día.</li>
           <li>Al comenzar un nuevo día, la app vuelve a pedir el nombre.</li>
           <li>Después de 15 minutos sin actividad, dejás de aparecer como activo y se pausa la sincronización en vivo. Cuando volvés a usar la app, se reactiva sin pedirte el nombre otra vez.</li>
         </ul>
@@ -1350,7 +1424,7 @@ function HelpGuide({ onOpen }: { onOpen: (id: NavId) => void }) {
         </div>
         <div className="mt-4 rounded-xl border border-white/70 bg-white/80 p-3 text-sm leading-relaxed">
           <p className="font-bold">Sobre el informe de cambios</p>
-          <p className="mt-1">El informe separa quién cambió el estado y quién etiquetó. Compara los nombres ingresados y dice si coinciden; no verifica la identidad. Los pedidos anteriores a esta función pueden indicar “Sin registro previo”.</p>
+          <p className="mt-1">El informe separa quién cambió el estado y quién etiquetó usando el correo de la cuenta Google autenticada. Los cambios antiguos pueden seguir mostrando el nombre que se ingresó antes de esta actualización.</p>
         </div>
       </section>
 
@@ -1375,7 +1449,7 @@ function HelpGuide({ onOpen }: { onOpen: (id: NavId) => void }) {
         </div>
         <div className="rounded-2xl border border-line bg-paper p-4">
           <h3 className="font-bold">Un consejo</h3>
-          <p className="mt-1 text-sm leading-relaxed">Usá el nombre habitual del equipo en cada dispositivo para que la comparación del informe sea más fácil de leer.</p>
+          <p className="mt-1 text-sm leading-relaxed">Cada persona debe usar su propia cuenta Google. No compartan una misma sesión si necesitan distinguir quién hizo cada cambio.</p>
         </div>
       </section>
 
@@ -1455,6 +1529,7 @@ function SheetBody(props: {
   selectedDay?: string;
   recentHistoryOpen: boolean;
   onRecentHistoryOpenChange: (open: boolean) => void;
+  actorEmail: string;
 }) {
   const { page } = props;
   if (page.sheet === "envios") {
@@ -1473,6 +1548,7 @@ function SheetBody(props: {
         onActivity={props.onActivity}
         recentHistoryOpen={props.recentHistoryOpen}
         onRecentHistoryOpenChange={props.onRecentHistoryOpenChange}
+        actorEmail={props.actorEmail}
       />
     );
   }

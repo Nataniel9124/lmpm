@@ -109,6 +109,7 @@ export function EnviosBoard({
   onActivity,
   recentHistoryOpen,
   onRecentHistoryOpenChange,
+  actorEmail,
 }: {
   page: SheetPayload;
   query: string;
@@ -123,6 +124,7 @@ export function EnviosBoard({
   onActivity: (action: string) => void;
   recentHistoryOpen: boolean;
   onRecentHistoryOpenChange: (open: boolean) => void;
+  actorEmail: string;
 }) {
   const save = useServerFn(saveOverride);
   const processOperation = useServerFn(processSyncOperation);
@@ -410,9 +412,7 @@ export function EnviosBoard({
       else next.delete(key);
       return next;
     });
-    const updatedBy = typeof window !== "undefined"
-      ? window.localStorage.getItem("pys-presence-name")?.slice(0, 80) || "usuario"
-      : "usuario";
+    const updatedBy = actorEmail.slice(0, 254);
     void publishTransportDispatch({ day, transport, done: nextDone, updatedBy }).then((ok) => {
       if (!ok) throw new Error("No se pudo autenticar Firebase para guardar el despacho.");
     }).catch((error) => {
@@ -477,7 +477,7 @@ export function EnviosBoard({
     }
     const changedStatus = confirmedBefore.color !== color;
     const changedTagged = confirmedBefore.tagged !== tagged;
-    const actor = typeof window !== "undefined" ? window.localStorage.getItem("pys-presence-name")?.trim().replace(/\s+/g, " ").slice(0, 80) || null : null;
+    const actor = actorEmail.trim().slice(0, 254);
     const recentChange: RecentChange = {
       operationId,
       rowKey: row.key,
@@ -500,9 +500,7 @@ export function EnviosBoard({
     };
     const firebaseLiveState = import("@/lib/firebase-sync")
       .then(async (firebase) => {
-        const updatedBy = typeof window !== "undefined"
-          ? window.localStorage.getItem("pys-presence-name")?.slice(0, 80) || "usuario"
-          : "usuario";
+        const updatedBy = actorEmail.slice(0, 254);
         const originSessionId = typeof window !== "undefined"
           ? window.sessionStorage.getItem("pys-presence-session")?.slice(0, 160) || undefined
           : undefined;
@@ -588,9 +586,7 @@ export function EnviosBoard({
         ? "Otro usuario actualizó este envío. Se recargó el estado actual; revisalo antes de volver a editar."
         : message);
       void import("@/lib/firebase-sync").then(async (firebase) => {
-        const updatedBy = typeof window !== "undefined"
-          ? window.localStorage.getItem("pys-presence-name")?.slice(0, 80) || "usuario"
-          : "usuario";
+        const updatedBy = actorEmail.slice(0, 254);
         const originSessionId = typeof window !== "undefined"
           ? window.sessionStorage.getItem("pys-presence-session")?.slice(0, 160) || undefined
           : undefined;
@@ -689,7 +685,7 @@ export function EnviosBoard({
               tagged,
               expectedColor: expected.color,
               expectedTagged: expected.tagged,
-              actor: actor ?? "usuario",
+              actor: actor || "usuario",
               beforeColor: expected.color,
               beforeTagged: expected.tagged,
             },
@@ -1282,9 +1278,9 @@ export function EnviosBoard({
               <div><h2 id="audit-title" className="font-bold">Últimos cambios registrados</h2><p className="mt-1 text-sm text-muted">{auditRow.cliente} · {auditRow.mueble}</p></div>
               <button type="button" autoFocus onClick={() => setAuditRow(null)} className="rounded-lg border border-line px-3 py-1 text-sm">Cerrar</button>
             </div>
-            <AuditLine label="Estado" name={auditRow.source.statusChangedBy} current={typeof window !== "undefined" ? window.localStorage.getItem("pys-presence-name") : null} />
-            <AuditLine label="Etiquetado" name={auditRow.source.taggedChangedBy} current={typeof window !== "undefined" ? window.localStorage.getItem("pys-presence-name") : null} />
-            <p className="mt-4 text-xs text-muted">La comparación usa el nombre ingresado; no verifica la identidad de la persona.</p>
+            <AuditLine label="Estado" name={auditRow.source.statusChangedBy} current={actorEmail} />
+            <AuditLine label="Etiquetado" name={auditRow.source.taggedChangedBy} current={actorEmail} />
+            <p className="mt-4 text-xs text-muted">La comparación usa el correo de la cuenta Google autenticada. Los cambios anteriores pueden mostrar el nombre guardado antes de esta actualización.</p>
           </section>
         </div>
       ) : null}
