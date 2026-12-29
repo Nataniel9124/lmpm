@@ -36,6 +36,16 @@ export const fetchPresence = createServerFn({ method: "POST" })
     return readPresence();
   });
 
+export const checkSyncOperation = createServerFn({ method: "POST" })
+  .validator((input: { operationId: string }) => {
+    if (!input.operationId.trim()) throw new Error("operationId es obligatorio");
+    return input;
+  })
+  .handler(async ({ data }) => {
+    const { readOperationAudit } = await import("./script-sync.server.ts");
+    return readOperationAudit(data.operationId);
+  });
+
 export const sendPresence = createServerFn({ method: "POST" })
   .validator((input: { sessionId: string; name: string; action: string }) => input)
   .handler(async ({ data }) => {
@@ -92,8 +102,12 @@ export const processSyncOperation = createServerFn({ method: "POST" })
     tagged: boolean;
     expectedColor?: string | null;
     expectedTagged?: boolean;
+    actor: string;
+    beforeColor: string | null;
+    beforeTagged: boolean;
   }) => {
     if (!input.operationId.trim()) throw new Error("operationId es obligatorio");
+    if (!input.actor.trim()) throw new Error("actor es obligatorio");
     return input;
   })
   .handler(async ({ data }) => {

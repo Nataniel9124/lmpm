@@ -1,8 +1,8 @@
 import { useServerFn } from "@tanstack/react-start";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check, RotateCcw } from "lucide-react";
 import { saveOverride } from "@/lib/overrides.functions";
-import { processSyncOperation } from "@/lib/workbook.functions";
+import { checkSyncOperation, processSyncOperation } from "@/lib/workbook.functions";
 import { MARKS, envioKey, markById, type SheetOverride } from "@/lib/marks";
 import { dayStamp, extractSku, furnitureSkuItems, isPieceOrder, mueblesFromMueble, quantityFromMueble, skuCategoryRank, skuCategorySortLabel, skuKey, todaySheetDay, transporteVista, workWeekDays } from "@/lib/parse-workbook";
 import type { Envio, SheetPayload } from "@/lib/workbook-types";
@@ -52,6 +52,35 @@ type ViewRow = {
   sheetRow: number;
 };
 
+type RecentChange = {
+  operationId: string;
+  rowKey: string;
+  day: string;
+  cliente: string;
+  mueble: string;
+  venta: string;
+  sheetRow: number;
+  beforeColor: string | null;
+  beforeTagged: boolean;
+  afterColor: string | null;
+  afterTagged: boolean;
+  status: "pendiente" | "verificando" | "confirmado" | "fallido";
+  at: number;
+};
+
+const RECENT_CHANGES_KEY = "lmpm-recent-state-changes";
+const DAY_RAIL_COLLAPSED_KEY = "lmpm-day-rail-collapsed";
+
+function readRecentChanges(): RecentChange[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const value = JSON.parse(window.sessionStorage.getItem(RECENT_CHANGES_KEY) || "[]") as unknown;
+    return Array.isArray(value) ? value.filter((item): item is RecentChange => Boolean(item && typeof item === "object" && "operationId" in item && "rowKey" in item)).slice(0, 10) : [];
+  } catch {
+    return [];
+  }
+}
+
 function blankOverride(rowKey: string, color: string | null): SheetOverride {
   return {
     rowKey,
@@ -93,6 +122,7 @@ export function EnviosBoard({
 }) {
   const save = useServerFn(saveOverride);
   const processOperation = useServerFn(processSyncOperation);
+  const checkOperation = useServerFn(checkSyncOperation);
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const [summaryFilter, setSummaryFilter] = useState("todos");
   const [transportOpen, setTransportOpen] = useState(false);
@@ -103,6 +133,9 @@ export function EnviosBoard({
   const [selected, setSelected] = useState<string | null>(null);
   const [auditRow, setAuditRow] = useState<ViewRow | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [recentChanges, setRecentChanges] = useState<RecentChange[]>(() => readRecentChanges());
+  const [peekRecentKey, setPeekRecentKey] = useState<string | null>(null);
+  const [dayRailCollapsed, setDayRailCollapsed] = useState(false);
   const [savingKeys, setSavingKeys] = useState<Set<string>>(new Set());
   const syncQueueRef = useRef(createSyncQueue());
   const popRef = useRef<HTMLDivElement | null>(null);
@@ -115,6 +148,18 @@ export function EnviosBoard({
   const holdTimerRef = useRef<number | null>(null);
   const holdTriggeredRef = useRef(false);
   const suppressClickRef = useRef(false);
+
+  useEffect(() => {
+    setDayRailCollapsed(window.sessionStorage.getItem(DAY_RAIL_COLLAPSED_KEY) === "true");
+  }, []);
+
+  function updateRecentChange(change: RecentChange) {
+    setRecentChanges((current) => {
+      const next = [change, ...current.filter((item) => item.operationId !== change.operationId)].slice(0, 10);
+      window.sessionStorage.setItem(RECENT_CHANGES_KEY, JSON.stringify(next));
+      return next;
+    });
+  }
 
   const currentRail = useMemo(() => latestWorkWeek(page.days ?? []), [page.days]);
   const chosen = selectedDay || page.day || "";
@@ -184,6 +229,14 @@ export function EnviosBoard({
       void import("@/lib/firebase-sync")
         .then((firebase) => firebase.updateOperationStatus(item.operationId!, "confirmado", { error: null }))
         .catch(() => undefined);
+    }
+    const confirmedIds = new Set(confirmed.map((item) => item.operationId).filter(Boolean));
+    if (confirmedIds.size) {
+      setRecentChanges((current) => {
+        const next = current.map((item) => confirmedIds.has(item.operationId) ? { ...item, status: "confirmado" as const } : item);
+        window.sessionStorage.setItem(RECENT_CHANGES_KEY, JSON.stringify(next));
+        return next;
+      });
     }
   }, [page.rows, pending]);
 
@@ -328,7 +381,9 @@ export function EnviosBoard({
   const sequence = categoryOrder ? categoryOrderedTransportRows : sheetOrderedTransportRows;
   const rank = new Map(sequence.map((row, index) => [row.key, index]));
   const sorted = [...visibleFiltered].sort((a, b) => (rank.get(a.key) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.key) ?? Number.MAX_SAFE_INTEGER));
+  const recentPeekRow = peekRecentKey ? viewed.find((row) => row.key === peekRecentKey) : undefined;
   const shown = sorted.slice(0, limit);
+  if (recentPeekRow && !shown.some((row) => row.key === recentPeekRow.key)) shown.push(recentPeekRow);
   const packNumbers = new Map(sorted.map((row, index) => [row.key, index + 1]));
   const packing = facet !== "todos";
   const renderScopeKey = [chosen, facet, query, summaryFilter, selectedSku, limit].join("\u001f");
@@ -419,6 +474,22 @@ export function EnviosBoard({
     const changedStatus = confirmedBefore.color !== color;
     const changedTagged = confirmedBefore.tagged !== tagged;
     const actor = typeof window !== "undefined" ? window.localStorage.getItem("pys-presence-name")?.trim().replace(/\s+/g, " ").slice(0, 80) || null : null;
+    const recentChange: RecentChange = {
+      operationId,
+      rowKey: row.key,
+      day: row.source.day,
+      cliente: row.cliente,
+      mueble: row.mueble,
+      venta: row.venta,
+      sheetRow: row.sheetRow,
+      beforeColor: confirmedBefore.color,
+      beforeTagged: confirmedBefore.tagged,
+      afterColor: color,
+      afterTagged: tagged,
+      status: "pendiente",
+      at: Date.now(),
+    };
+    updateRecentChange(recentChange);
     const auditPatch = {
       ...(changedStatus && actor ? { statusChangedBy: actor, statusChangedAt: Date.now() } : {}),
       ...(changedTagged && actor ? { taggedChangedBy: actor, taggedChangedAt: Date.now() } : {}),
@@ -444,10 +515,6 @@ export function EnviosBoard({
           tagged,
           status: "pendiente",
           updatedBy,
-          statusChangedBy: row.source.statusChangedBy ?? null,
-          statusChangedAt: row.source.statusChangedAt ?? null,
-          taggedChangedBy: row.source.taggedChangedBy ?? null,
-          taggedChangedAt: row.source.taggedChangedAt ?? null,
           originSessionId,
           revision,
         });
@@ -472,6 +539,9 @@ export function EnviosBoard({
           tagged,
           expectedColor: row.color,
           expectedTagged: row.tagged,
+          actor,
+          beforeColor: confirmedBefore.color,
+          beforeTagged: confirmedBefore.tagged,
           status: "pendiente",
           attempts: 0,
           error: null,
@@ -497,9 +567,9 @@ export function EnviosBoard({
         console.error("No se pudo actualizar el estado de sincronización en Firebase", error);
       });
     };
-    const rollbackLatest = (message: string, conflict = false) => {
+    const rollbackLatest = (message: string, conflict = false, actual?: { color: string | null; tagged: boolean }) => {
       if (liveRevisionRef.current.get(row.key) !== revision) return;
-      const rollback = confirmedPaintRef.current.get(row.key) ?? { color: row.marcaHoja, tagged: row.etiquetadoHoja };
+      const rollback = actual ?? confirmedPaintRef.current.get(row.key) ?? { color: row.marcaHoja, tagged: row.etiquetadoHoja };
       const rollbackRevision = Math.max(Date.now() * 1000, revision + 1);
       liveRevisionRef.current.set(row.key, rollbackRevision);
       setPending((current) => {
@@ -533,14 +603,70 @@ export function EnviosBoard({
           tagged: rollback.tagged,
           status: "fallido",
           updatedBy,
-          statusChangedBy: row.source.statusChangedBy ?? null,
-          statusChangedAt: row.source.statusChangedAt ?? null,
-          taggedChangedBy: row.source.taggedChangedBy ?? null,
-          taggedChangedAt: row.source.taggedChangedAt ?? null,
           originSessionId,
           revision: rollbackRevision,
         });
       }).catch((error) => console.error("No se pudo restaurar el estado vivo", error));
+    };
+    const verifyOperation = async () => {
+      for (let attempt = 0; attempt < 15; attempt++) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 1200));
+        if (liveRevisionRef.current.get(row.key) !== revision) return;
+        try {
+          const audit = await checkOperation({ data: { operationId } });
+          if (audit.status === "confirmada") {
+            const actual = { color: audit.color ?? color, tagged: audit.tagged ?? tagged };
+            confirmedPaintRef.current.set(row.key, actual);
+            updateRecentChange({ ...recentChange, status: "confirmado" });
+            setPending((current) => {
+              if (current[row.key]?.revision !== revision) return current;
+              const nextPending = { ...current };
+              delete nextPending[row.key];
+              return nextPending;
+            });
+            void firebaseOperation.then((result) => updateRemote(result, "confirmado"));
+            try { await save({ data: { ...next, color: actual.color, nota: actual.tagged ? "etiquetado" : null } }); } catch { /* La hoja y la auditoría ya confirmaron el cambio. */ }
+            setNotice(`Cambio confirmado en la hoja para ${row.cliente}.`);
+            onRefresh(true);
+            return;
+          }
+          if (audit.status === "conflicto") {
+            updateRecentChange({ ...recentChange, status: "fallido" });
+            if (audit.color !== undefined && audit.tagged !== undefined) {
+              const actual = { color: audit.color, tagged: audit.tagged };
+              confirmedPaintRef.current.set(row.key, actual);
+              const actualRevision = revision + 1;
+              liveRevisionRef.current.set(row.key, actualRevision);
+              setPending((current) => ({ ...current, [row.key]: { ...actual, baseColor: actual.color, baseTagged: actual.tagged, revision: actualRevision } }));
+            } else {
+              setPending((current) => {
+                if (current[row.key]?.revision !== revision) return current;
+                const nextPending = { ...current };
+                delete nextPending[row.key];
+                return nextPending;
+              });
+            }
+            void firebaseOperation.then((result) => updateRemote(result, "fallido", "Sheets confirmó un conflicto con otro cambio."));
+            setNotice("La hoja confirmó que otro cambio quedó vigente. Se muestra el estado real y no se aplicó el deshacer/cambio pendiente.");
+            onRefresh(true);
+            return;
+          }
+          if (audit.ok && audit.status === "no_encontrada") {
+            const error = "La auditoría durable no encontró esta operación; no se aplicó el cambio.";
+            updateRecentChange({ ...recentChange, status: "fallido" });
+            void firebaseOperation.then((result) => updateRemote(result, "fallido", error));
+            rollbackLatest(error);
+            onRefresh(true);
+            return;
+          }
+        } catch (error) {
+          console.warn("No se pudo consultar todavía la auditoría de Apps Script", error);
+        }
+      }
+      if (liveRevisionRef.current.get(row.key) === revision) {
+        setNotice(`El cambio de ${row.cliente} sigue en verificación. No lo revertimos; actualizá la vista más tarde para reconciliarlo.`);
+        onRefresh(true);
+      }
     };
     void (async () => {
       try {
@@ -559,6 +685,9 @@ export function EnviosBoard({
               tagged,
               expectedColor: expected.color,
               expectedTagged: expected.tagged,
+              actor: actor ?? "usuario",
+              beforeColor: expected.color,
+              beforeTagged: expected.tagged,
             },
           });
           if (result.operationId !== operationId) throw new Error("La hoja devolvió una confirmación de operación distinta.");
@@ -576,14 +705,30 @@ export function EnviosBoard({
         });
         if (!painted.ok) {
           void firebaseOperation.then((result) => updateRemote(result, "fallido", painted.error));
-          rollbackLatest(painted.error, painted.conflict);
+          if (painted.conflict) {
+            updateRecentChange({ ...recentChange, status: "fallido" });
+            const actual = painted.tagged !== undefined && "color" in painted
+              ? { color: painted.color ?? null, tagged: painted.tagged }
+              : undefined;
+            rollbackLatest(painted.error, true, actual);
+          } else if (painted.error.includes("requieren publicar la nueva versión de Apps Script")) {
+            updateRecentChange({ ...recentChange, status: "fallido" });
+            rollbackLatest(painted.error);
+          } else {
+            updateRecentChange({ ...recentChange, status: "verificando" });
+            setNotice(`Verificando el cambio de ${row.cliente} en la hoja…`);
+            void verifyOperation();
+          }
           return;
         }
+        updateRecentChange({ ...recentChange, status: "confirmado" });
         void firebaseOperation.then((result) => updateRemote(result, "confirmado"));
       } catch {
         const error = "No se pudo guardar el cambio en Apps Script.";
-        void firebaseOperation.then((result) => updateRemote(result, "fallido", error));
-        rollbackLatest("No se pudo guardar el cambio. Se restauró el último estado confirmado.");
+        void firebaseOperation.then((result) => updateRemote(result, "procesando", error));
+        updateRecentChange({ ...recentChange, status: "verificando" });
+        setNotice("La respuesta tardó o no se pudo confirmar. El estado queda visible mientras verificamos la hoja.");
+        void verifyOperation();
       } finally {
         const remaining = Math.max(0, (pendingWriteCountRef.current.get(row.key) ?? 1) - 1);
         if (remaining > 0) {
@@ -656,6 +801,17 @@ export function EnviosBoard({
     open(row);
   }
 
+  function undoRecentChange(change: RecentChange) {
+    const current = viewed.find((row) => row.key === change.rowKey);
+    if (!current || change.status !== "confirmado") return;
+    if (current.color !== change.afterColor || current.tagged !== change.afterTagged) {
+      setNotice("No se puede deshacer: otro cambio modificó este pedido. Actualizá la vista para ver su estado actual.");
+      onRefresh(true);
+      return;
+    }
+    persist(current, change.beforeColor, change.beforeTagged);
+  }
+
   useEffect(() => {
     if (!selected) return;
     const onKey = (event: KeyboardEvent) => {
@@ -708,7 +864,11 @@ export function EnviosBoard({
         <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!canGoPrevious} onClick={goPrevious} aria-label={previous ? "Día anterior" : "Semana anterior"}>
           <ChevronLeft className="h-5 w-5" />
         </button>
-        <div ref={railRef} className="flex min-w-0 flex-1 gap-2 overflow-x-auto">
+        {dayRailCollapsed ? (
+          <button type="button" aria-expanded="false" onClick={() => { setDayRailCollapsed(false); window.sessionStorage.setItem(DAY_RAIL_COLLAPSED_KEY, "false"); }} className="flex min-h-11 min-w-0 flex-1 items-center justify-between rounded-xl border border-line bg-card px-3 text-left font-bold">
+            <span className="truncate">{dateLabel} · Tocar para ver otros días</span><ChevronDown className="ml-2 size-4 shrink-0" />
+          </button>
+        ) : <div ref={railRef} className="flex min-w-0 flex-1 gap-2 overflow-x-auto">
           {rail.map((day) => (
             <button
               key={day.id}
@@ -721,10 +881,11 @@ export function EnviosBoard({
               <span className={`block text-xs ${day.id === chosen ? "text-paper" : "text-muted"}`}>{day.count}</span>
             </button>
           ))}
-        </div>
+        </div>}
         <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!canGoFollowing} onClick={goFollowing} aria-label={following ? "Día siguiente" : "Volver a la semana actual"}>
           <ChevronRight className="h-5 w-5" />
         </button>
+        {!dayRailCollapsed ? <button type="button" aria-expanded="true" onClick={() => { setDayRailCollapsed(true); window.sessionStorage.setItem(DAY_RAIL_COLLAPSED_KEY, "true"); }} className="grid size-11 shrink-0 place-items-center rounded-xl border border-line bg-card" aria-label="Ocultar días"><ChevronUp className="size-4" /></button> : null}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -836,6 +997,44 @@ export function EnviosBoard({
       </div>
 
       {!ready ? <p className="text-sm text-muted">Cargando este día…</p> : null}
+      {recentChanges[0] ? (() => {
+        const latest = recentChanges[0]!;
+        const current = viewed.find((row) => row.key === latest.rowKey);
+        const canView = latest.day === chosen && Boolean(current);
+        const canUndo = latest.status === "confirmado" && canView && current?.color === latest.afterColor && current.tagged === latest.afterTagged;
+        const labelFor = (color: string | null) => markById(color)?.label ?? "Sin estado";
+        return (
+          <section className="rounded-2xl border border-deposito/30 bg-card p-3 shadow-sm" aria-live="polite" aria-label="Último cambio de estado">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold uppercase tracking-wide text-deposito">Último cambio · {latest.status === "confirmado" ? "Confirmado" : latest.status === "verificando" ? "Verificando en la hoja…" : latest.status === "fallido" ? "No confirmado" : "Guardando…"}</p>
+                <p className="mt-1 font-bold">{latest.cliente} · {latest.mueble}</p>
+                <p className="text-sm text-muted">{labelFor(latest.beforeColor)} → {labelFor(latest.afterColor)}{latest.beforeTagged !== latest.afterTagged ? ` · etiquetado ${latest.afterTagged ? "activado" : "quitado"}` : ""}</p>
+              </div>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                {canView ? <button type="button" onClick={() => setPeekRecentKey((value) => value === latest.rowKey ? null : latest.rowKey)} className="min-h-10 rounded-lg border border-line px-3 text-sm font-bold">{peekRecentKey === latest.rowKey ? "Ocultar pedido" : "Ver pedido"}</button> : null}
+                {canUndo ? <button type="button" onClick={() => undoRecentChange(latest)} className="inline-flex min-h-10 items-center gap-1 rounded-lg bg-deposito px-3 text-sm font-bold text-paper"><RotateCcw className="size-4" />Deshacer</button> : null}
+              </div>
+            </div>
+            <details className="mt-2 border-t border-line pt-2">
+              <summary className="cursor-pointer text-sm font-bold text-deposito">Historial reciente ({recentChanges.length})</summary>
+              <ol className="mt-2 flex flex-col gap-2">
+                {recentChanges.map((item) => {
+                  const row = viewed.find((candidate) => candidate.key === item.rowKey);
+                  const itemCanUndo = item.status === "confirmado" && item.day === chosen && row?.color === item.afterColor && row.tagged === item.afterTagged;
+                  return <li key={item.operationId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-paper p-2 text-sm">
+                    <span className="min-w-0 flex-1"><strong>{item.cliente}</strong> · {item.mueble}<span className="block text-xs text-muted">{labelFor(item.beforeColor)} → {labelFor(item.afterColor)} · {item.status === "confirmado" ? "Confirmado" : item.status === "verificando" ? "Verificando" : item.status === "fallido" ? "No confirmado" : "Guardando"}</span></span>
+                    <span className="flex gap-2">
+                      {item.day === chosen && row ? <button type="button" onClick={() => setPeekRecentKey((value) => value === item.rowKey ? null : item.rowKey)} className="rounded-md border border-line px-2 py-1 font-bold">{peekRecentKey === item.rowKey ? "Ocultar" : "Ver"}</button> : null}
+                      {itemCanUndo ? <button type="button" onClick={() => undoRecentChange(item)} className="rounded-md border border-line px-2 py-1 font-bold">Deshacer</button> : null}
+                    </span>
+                  </li>;
+                })}
+              </ol>
+            </details>
+          </section>
+        );
+      })() : null}
       {notice ? <p className="rounded-xl bg-alert-soft px-3 py-2 text-sm text-alert">{notice}</p> : null}
 
       {selectedSku && selectedOption ? (
@@ -927,7 +1126,7 @@ export function EnviosBoard({
                       <td colSpan={packing ? 7 : 6} className="px-3 py-2 text-sm font-bold">{band ? `${band} · ${row.trans}` : `Sin separar · ${row.trans}`}</td>
                     </tr>
                   ) : null}
-                  <tr data-envio={row.key} {...holdHandlers(row)} onClick={() => handleRowClick(row)} className={`cursor-pointer border-t border-line transition-colors ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : row.color ? markById(row.color)?.soft : ""} ${selected === row.key ? "outline outline-deposito" : ""}`}>
+                  <tr data-envio={row.key} {...holdHandlers(row)} onClick={() => handleRowClick(row)} className={`cursor-pointer border-t border-line transition-colors ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : row.color ? markById(row.color)?.soft : ""} ${selected === row.key ? "outline outline-deposito" : ""} ${row.key === peekRecentKey ? "outline outline-2 outline-deposito" : ""}`}>
                     {packing ? (
                       <td className="px-3 py-2">
                         <PackMark
@@ -939,7 +1138,7 @@ export function EnviosBoard({
                       </td>
                     ) : null}
                     <td className="px-3 py-2"><Swatch id={row.color} /></td>
-                    <td className="px-3 py-2 font-bold"><span className="inline-flex flex-wrap items-center gap-2">{row.cliente || "Sin cliente"}{row.color === "cancelado" ? <CancelBadge /> : row.tagged ? <TagBadge /> : null}</span></td>
+                    <td className="px-3 py-2 font-bold"><span className="inline-flex flex-wrap items-center gap-2">{row.cliente || "Sin cliente"}{row.color === "cancelado" ? <CancelBadge /> : row.tagged ? <TagBadge /> : null}{row.key === peekRecentKey ? <span className="rounded-full bg-deposito px-2 py-0.5 text-xs text-paper">Vista temporal</span> : null}</span></td>
                     <td className="max-w-xs px-3 py-2"><MuebleText text={row.mueble} marks={row.resalte} /></td>
                     <td className="px-3 py-2">{transporteVista(row)}</td>
                     <td className="px-3 py-2">{row.venta}</td>
@@ -963,7 +1162,7 @@ export function EnviosBoard({
           return (
             <Fragment key={row.key}>
               {split ? <p className="rounded-xl bg-deposito-soft px-3 py-2 text-sm font-bold">{band ? `${band} · ${row.trans}` : `Sin separar · ${row.trans}`}</p> : null}
-              <div data-envio={row.key} {...holdHandlers(row)} onClick={() => handleRowClick(row)} className={`relative cursor-pointer rounded-xl border p-3 pb-11 text-left transition-colors ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : mark?.soft ?? "bg-card"}`}>
+              <div data-envio={row.key} {...holdHandlers(row)} onClick={() => handleRowClick(row)} className={`relative cursor-pointer rounded-xl border p-3 pb-11 text-left transition-colors ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : mark?.soft ?? "bg-card"} ${row.key === peekRecentKey ? "outline outline-2 outline-deposito" : ""}`}>
                 <span className={`mb-2 block h-2 w-16 rounded-sm ${mark?.swatch ?? "bg-line"}`} />
                 <div className="flex items-start justify-between gap-2">
                   <p className="font-bold">
@@ -977,7 +1176,7 @@ export function EnviosBoard({
                         />
                       </span>
                     ) : null}
-                    {row.cliente || "Sin cliente"}{row.color === "cancelado" ? <span className="ml-2"><CancelBadge /></span> : row.tagged ? <span className="ml-2"><TagBadge /></span> : null}
+                    {row.cliente || "Sin cliente"}{row.color === "cancelado" ? <span className="ml-2"><CancelBadge /></span> : row.tagged ? <span className="ml-2"><TagBadge /></span> : null}{row.key === peekRecentKey ? <span className="ml-2 rounded-full bg-deposito px-2 py-0.5 text-xs text-paper">Vista temporal</span> : null}
                   </p>
                   <Swatch id={row.color} />
                 </div>

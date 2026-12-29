@@ -5,6 +5,7 @@ import {
   limit,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -33,6 +34,9 @@ export type SyncOperation = {
   status: SyncOperationStatus;
   attempts: number;
   error: string | null;
+  actor?: string | null;
+  beforeColor?: string | null;
+  beforeTagged?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 };
@@ -199,6 +203,9 @@ export function createOperation(input: Omit<SyncOperation, "createdAt" | "update
     mueble: clean(input.mueble),
     trans: clean(input.trans),
     venta: clean(input.venta),
+    actor: input.actor?.trim() ? clean(input.actor).slice(0, 80) : null,
+    beforeColor: input.beforeColor ?? input.expectedColor ?? null,
+    beforeTagged: input.beforeTagged ?? input.expectedTagged,
     error: input.error?.trim() ? clean(input.error) : null,
   };
 }
@@ -255,7 +262,7 @@ export async function publishLiveState(state: Omit<LiveState, "updatedAt">, db?:
     ...normalized,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
-  });
+  }, { merge: true });
   return true;
 }
 
@@ -313,7 +320,22 @@ export async function updateLiveState(
 ): Promise<boolean> {
   const resolvedDb = await resolveDb(db);
   if (!resolvedDb) return false;
-  await updateDoc(doc(resolvedDb, LIVE_STATE_COLLECTION, stateId), { status, ...auditPatch, updatedAt: serverTimestamp() });
+  const reference = doc(resolvedDb, LIVE_STATE_COLLECTION, stateId);
+  await runTransaction(resolvedDb, async (transaction) => {
+    const snapshot = await transaction.get(reference);
+    if (!snapshot.exists()) return;
+    const current = snapshot.data() as LiveState;
+    const patch: Record<string, unknown> = { status, updatedAt: serverTimestamp() };
+    if (auditPatch.statusChangedAt !== undefined && timestampMillis(auditPatch.statusChangedAt) >= timestampMillis(current.statusChangedAt)) {
+      patch.statusChangedAt = auditPatch.statusChangedAt;
+      patch.statusChangedBy = auditPatch.statusChangedBy ?? null;
+    }
+    if (auditPatch.taggedChangedAt !== undefined && timestampMillis(auditPatch.taggedChangedAt) >= timestampMillis(current.taggedChangedAt)) {
+      patch.taggedChangedAt = auditPatch.taggedChangedAt;
+      patch.taggedChangedBy = auditPatch.taggedChangedBy ?? null;
+    }
+    transaction.update(reference, patch);
+  });
   return true;
 }
 

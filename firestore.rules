@@ -25,7 +25,10 @@ service cloud.firestore {
         && request.resource.data.attempts >= 0
         && request.resource.data.attempts <= 20
         && request.resource.data.tagged is bool
-        && request.resource.data.expectedTagged is bool;
+        && request.resource.data.expectedTagged is bool
+        && (request.resource.data.actor == null || shortString(request.resource.data, 'actor', 80))
+        && (request.resource.data.beforeColor == null || shortString(request.resource.data, 'beforeColor', 80))
+        && (request.resource.data.beforeTagged == null || request.resource.data.beforeTagged is bool);
     }
 
     function operationImmutableFieldsUnchanged() {
@@ -36,7 +39,10 @@ service cloud.firestore {
         && request.resource.data.cliente == resource.data.cliente
         && request.resource.data.mueble == resource.data.mueble
         && request.resource.data.trans == resource.data.trans
-        && request.resource.data.venta == resource.data.venta;
+        && request.resource.data.venta == resource.data.venta
+        && request.resource.data.actor == resource.data.actor
+        && request.resource.data.beforeColor == resource.data.beforeColor
+        && request.resource.data.beforeTagged == resource.data.beforeTagged;
     }
 
     function validLiveState(stateId) {

@@ -6,6 +6,7 @@
  * Después, en el editor, elegir la función instalar y pulsar Ejecutar una vez.
  */
 var ENVIO_SHEET_NAME_ = "ENVÍOS INTERIOR DIC";
+var AUDIT_SHEET_NAME_ = "_LMPM_AUDITORIA";
 
 function jsonResponse_(value) {
   return ContentService.createTextOutput(JSON.stringify(value)).setMimeType(ContentService.MimeType.JSON);
@@ -21,9 +22,10 @@ function parameter_(event, name) {
 
 function doGet(e) {
   try {
-    if (parameter_(e, "ping") === "1") return jsonResponse_({ ok: true, fast: 1, move: 1, compareAndSet: 2, sheetExport: 1, fingerprint: fastFingerprint_() });
+    if (parameter_(e, "ping") === "1") return jsonResponse_({ ok: true, fast: 1, move: 1, compareAndSet: 2, durableAudit: 1, sheetExport: 1, fingerprint: fastFingerprint_() });
     if (parameter_(e, "tail") === "1") return jsonResponse_(tail_());
     if (parameter_(e, "events") === "1") return jsonResponse_(changeFeed_(String(parameter_(e, "since") || "")));
+    if (parameter_(e, "operation")) return jsonResponse_(operationStatus_(String(parameter_(e, "operation"))));
     if (parameter_(e, "presence") === "1") return jsonResponse_(readPresence_());
     if (parameter_(e, "days") === "1") return jsonResponse_(dayIndex_(String(parameter_(e, "sheet") || "")));
     if (parameter_(e, "sheet")) return textResponse_(exportSheet_(String(parameter_(e, "sheet")), String(parameter_(e, "day") || "")));
@@ -811,6 +813,15 @@ function pintarEnvio_(data) {
   try {
   var sheet = SpreadsheetApp.getActive().getSheetByName(ENVIO_SHEET_NAME_);
   if (!sheet) return { ok: false, error: "No está la hoja " + ENVIO_SHEET_NAME_ + "." };
+  var operationId = String(data.operationId || "").trim().slice(0, 240);
+  var auditSheet = auditSheet_();
+  var previousAuditRow = operationId ? findAuditRow_(auditSheet, operationId) : 0;
+  if (previousAuditRow) {
+    var prior = auditSheet.getRange(previousAuditRow, 1, 1, 15).getValues()[0];
+    if (String(prior[3]) === "CONFIRMADA") {
+      return { ok: true, row: Number(prior[4]), operationId: operationId, color: prior[12] || null, tagged: prior[13] === true, idempotent: true };
+    }
+  }
   var last = sheet.getLastRow();
   if (last < 2) return { ok: false, error: "La hoja de envíos está vacía." };
   var venta = compact_(data.venta);
@@ -838,6 +849,19 @@ function pintarEnvio_(data) {
   if (found < 0) return { ok: false, conflict: true, error: "El envío cambió o fue eliminado. Actualizá la vista antes de editar." };
 
   var previousPaint = envioPaintState_(sheet, found);
+  if (previousAuditRow) {
+    var auditStatus = String(prior[3]);
+    var desiredAlreadyApplied = previousPaint.color === (prior[12] || null) && previousPaint.tagged === (prior[13] === true);
+    if (desiredAlreadyApplied) {
+      finishAudit_(auditSheet, previousAuditRow, "CONFIRMADA", found);
+      return { ok: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, idempotent: true };
+    }
+    var auditBeforeStillCurrent = previousPaint.color === (prior[10] || null) && previousPaint.tagged === (prior[11] === true);
+    if (!auditBeforeStillCurrent || auditStatus === "CONFLICTO") {
+      finishAudit_(auditSheet, previousAuditRow, "CONFLICTO", found);
+      return { ok: false, conflict: true, operationId: operationId, error: "Otro usuario actualizó este envío. Actualizá la vista antes de volver a editar." };
+    }
+  }
   var expectedMismatch =
     (data.expectedColor !== undefined && previousPaint.color !== (data.expectedColor || null)) ||
     (data.expectedTagged !== undefined && previousPaint.tagged !== Boolean(data.expectedTagged));
@@ -846,24 +870,113 @@ function pintarEnvio_(data) {
       ok: false,
       conflict: true,
       operationId: String(data.operationId || ""),
+      color: previousPaint.color || null,
+      tagged: previousPaint.tagged === true,
       error: "Otro usuario actualizó este envío. Actualizá la vista antes de volver a editar.",
     };
   }
+  var dayLabels = dayLabelsUntil_(sheet, found);
+  var auditRow = previousAuditRow || appendAuditStarted_(auditSheet, {
+    operationId: operationId || Utilities.getUuid(),
+    actor: String(data.actor || "usuario").trim().replace(/\s+/g, " ").slice(0, 80) || "usuario",
+    row: found,
+    day: dayLabels[found] || "",
+    venta: venta,
+    cliente: String(data.cliente || "").slice(0, 160),
+    mueble: String(data.mueble || "").slice(0, 1000),
+    trans: String(data.trans || "").slice(0, 160),
+    beforeColor: previousPaint.color || null,
+    beforeTagged: previousPaint.tagged === true,
+    afterColor: data.color || null,
+    afterTagged: data.tagged === true,
+  });
+  operationId = String(auditSheet.getRange(auditRow, 1).getValue());
   sheet.getRange(found, 2).setFontColor(data.muebleColor || null);
   sheet.getRange(found, 1).setFontColor(data.nombreColor || null);
   SpreadsheetApp.flush();
   var nextPaint = envioPaintState_(sheet, found);
+  finishAudit_(auditSheet, auditRow, "CONFIRMADA", found);
   marcarCambio();
   registrarEventoFila_(sheet, found, previousPaint, nextPaint);
   invalidarCache_();
   return {
     ok: true,
     row: found,
-    operationId: String(data.operationId || ""),
+    operationId: operationId,
     overwritten: false,
     color: nextPaint.color || null,
     tagged: nextPaint.tagged === true,
   };
+  } finally {
+    try { lock.releaseLock(); } catch (error) {}
+  }
+}
+
+function auditSheet_() {
+  var spreadsheet = SpreadsheetApp.getActive();
+  var sheet = spreadsheet.getSheetByName(AUDIT_SHEET_NAME_);
+  if (!sheet) {
+    sheet = spreadsheet.insertSheet(AUDIT_SHEET_NAME_);
+    sheet.appendRow(["operationId", "createdAt", "actor", "result", "row", "day", "venta", "cliente", "mueble", "transporte", "beforeColor", "beforeTagged", "afterColor", "afterTagged", "updatedAt"]);
+    sheet.hideSheet();
+  }
+  return sheet;
+}
+
+function findAuditRow_(sheet, operationId) {
+  if (!operationId || sheet.getLastRow() < 2) return 0;
+  var match = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).createTextFinder(operationId).matchEntireCell(true).findNext();
+  return match ? match.getRow() : 0;
+}
+
+function appendAuditStarted_(sheet, item) {
+  var now = new Date();
+  sheet.appendRow([item.operationId, now, item.actor, "INICIADA", item.row, item.day, item.venta, item.cliente, item.mueble, item.trans, item.beforeColor, item.beforeTagged, item.afterColor, item.afterTagged, now]);
+  return sheet.getLastRow();
+}
+
+function finishAudit_(sheet, row, result, actualRow) {
+  sheet.getRange(row, 4).setValue(result);
+  sheet.getRange(row, 5).setValue(actualRow);
+  sheet.getRange(row, 15).setValue(new Date());
+  SpreadsheetApp.flush();
+}
+
+function operationStatus_(operationId) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(5000);
+    var audit = SpreadsheetApp.getActive().getSheetByName(AUDIT_SHEET_NAME_);
+    if (!audit) return { ok: true, status: "no_encontrada" };
+    var auditRow = findAuditRow_(audit, String(operationId || "").slice(0, 240));
+    if (!auditRow) return { ok: true, status: "no_encontrada" };
+    var record = audit.getRange(auditRow, 1, 1, 15).getValues()[0];
+    var status = String(record[3] || "INICIADA");
+    var envioSheet = SpreadsheetApp.getActive().getSheetByName(ENVIO_SHEET_NAME_);
+    if (!envioSheet) return { ok: false, error: "No está la hoja " + ENVIO_SHEET_NAME_ + "." };
+    var identity = { venta: record[6], cliente: record[7], mueble: record[8], trans: record[9] };
+    var row = Number(record[4]) || 0;
+    var last = envioSheet.getLastRow();
+    var matches = [];
+    if (row >= 2 && row <= last && envioIdentityMatches_(envioSheet.getRange(row, 1, 1, 5).getDisplayValues()[0], identity, norm_(identity.cliente), norm_(identity.mueble).slice(0, 80), norm_(identity.trans), compact_(identity.venta))) matches.push(row);
+    if (!matches.length && last >= 2) {
+      var values = envioSheet.getRange(2, 1, last - 1, 5).getDisplayValues();
+      for (var i = 0; i < values.length; i++) if (envioIdentityMatches_(values[i], identity, norm_(identity.cliente), norm_(identity.mueble).slice(0, 80), norm_(identity.trans), compact_(identity.venta))) matches.push(i + 2);
+    }
+    if (matches.length !== 1) return { ok: true, status: "conflicto", error: "No se pudo identificar una única fila actual." };
+    row = matches[0];
+    var actual = envioPaintState_(envioSheet, row);
+    var desired = actual.color === (record[12] || null) && actual.tagged === (record[13] === true);
+    if (desired) {
+      if (status !== "CONFIRMADA") finishAudit_(audit, auditRow, "CONFIRMADA", row);
+      return { ok: true, status: "confirmada", row: row, color: actual.color, tagged: actual.tagged };
+    }
+    var before = actual.color === (record[10] || null) && actual.tagged === (record[11] === true);
+    if (before && status === "INICIADA") return { ok: true, status: "iniciada" };
+    finishAudit_(audit, auditRow, "CONFLICTO", row);
+    return { ok: true, status: "conflicto", row: row, color: actual.color, tagged: actual.tagged };
+  } catch (error) {
+    return { ok: false, error: String(error) };
   } finally {
     try { lock.releaseLock(); } catch (error) {}
   }

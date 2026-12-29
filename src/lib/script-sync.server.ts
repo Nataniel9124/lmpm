@@ -123,6 +123,27 @@ export async function readPresence(): Promise<PresenceUser[]> {
   }
 }
 
+export async function readOperationAudit(operationId: string): Promise<{
+  ok: boolean;
+  status: "confirmada" | "iniciada" | "conflicto" | "no_encontrada";
+  row?: number;
+  color?: string | null;
+  tagged?: boolean;
+}> {
+  const url = await getScriptUrl();
+  if (!url) return { ok: false, status: "no_encontrada" };
+  const result = await pull(`${url}?operation=${encodeURIComponent(operationId)}`);
+  if (!result.ok) return { ok: false, status: "no_encontrada" };
+  try {
+    const parsed = JSON.parse(result.text) as { ok?: boolean; status?: string; row?: number; color?: string | null; tagged?: boolean };
+    const statuses = ["confirmada", "iniciada", "conflicto", "no_encontrada"] as const;
+    if (parsed.ok !== true || !statuses.includes(parsed.status as (typeof statuses)[number])) return { ok: false, status: "no_encontrada" };
+    return { ok: true, status: parsed.status as (typeof statuses)[number], row: parsed.row, color: parsed.color, tagged: parsed.tagged };
+  } catch {
+    return { ok: false, status: "no_encontrada" };
+  }
+}
+
 export async function updatePresence(input: { sessionId: string; name: string; action: string }): Promise<boolean> {
   const url = await getScriptUrl();
   if (!url) return false;
@@ -557,9 +578,13 @@ export type SheetPaint = {
   tagged: boolean;
   expectedColor?: string | null;
   expectedTagged?: boolean;
+  operationId?: string;
+  actor?: string;
+  beforeColor?: string | null;
+  beforeTagged?: boolean;
 };
 
-type ScriptResult = { ok: true; row?: number; operationId?: string; overwritten?: boolean; color?: string | null; tagged?: boolean } | { ok: false; error: string; conflict?: boolean; operationId?: string };
+type ScriptResult = { ok: true; row?: number; operationId?: string; overwritten?: boolean; color?: string | null; tagged?: boolean } | { ok: false; error: string; conflict?: boolean; operationId?: string; color?: string | null; tagged?: boolean };
 
 export async function moveSheetRow(from: number, to: number): Promise<{ ok: true } | { ok: false; error: string }> {
   const url = await getScriptUrl();
@@ -607,6 +632,12 @@ export async function paintSheetRow(input: SheetPaint): Promise<ScriptResult> {
     venta: input.venta,
     expectedColor: input.expectedColor,
     expectedTagged: input.expectedTagged,
+    operationId: input.operationId,
+    actor: input.actor?.trim().replace(/\s+/g, " ").slice(0, 80) || "usuario",
+    beforeColor: input.beforeColor ?? input.expectedColor ?? null,
+    beforeTagged: input.beforeTagged ?? input.expectedTagged ?? false,
+    afterColor: input.color,
+    afterTagged: input.tagged,
     muebleColor: hex,
     nombreColor: input.color === "cancelado" ? hex : input.tagged && hex ? hex : "",
   });
@@ -620,13 +651,14 @@ async function ensureCompareAndSet(url: string): Promise<{ ok: true } | { ok: fa
   const ping = await pull(`${url}?ping=1`);
   if (!ping.ok) return { ok: false, error: "No se pudo comprobar la versión del script de la hoja." };
   try {
-    supportsCompareAndSet = (JSON.parse(ping.text) as { compareAndSet?: number }).compareAndSet === 2;
+    const capabilities = JSON.parse(ping.text) as { compareAndSet?: number; durableAudit?: number };
+    supportsCompareAndSet = capabilities.compareAndSet === 2 && capabilities.durableAudit === 1;
   } catch {
     supportsCompareAndSet = false;
   }
   return supportsCompareAndSet
     ? { ok: true }
-    : { ok: false, error: "La protección ante cambios simultáneos requiere publicar la nueva versión de Apps Script y volver a probar." };
+    : { ok: false, error: "La protección y la auditoría durable requieren publicar la nueva versión de Apps Script y volver a probar." };
 }
 
 async function postScript(
@@ -687,7 +719,7 @@ function readPaintResult(text: string): ScriptResult {
     try {
       const parsed = JSON.parse(trimmed.slice(start, end + 1)) as { ok?: boolean; row?: number; conflict?: boolean; error?: string; operationId?: string; overwritten?: boolean; color?: string | null; tagged?: boolean };
       if (parsed.ok) return { ok: true, row: parsed.row, operationId: parsed.operationId, overwritten: parsed.overwritten, color: parsed.color, tagged: parsed.tagged };
-      if (parsed.ok === false) return { ok: false, error: parsed.error || "No se pudo pintar la fila.", conflict: parsed.conflict === true, operationId: parsed.operationId };
+      if (parsed.ok === false) return { ok: false, error: parsed.error || "No se pudo pintar la fila.", conflict: parsed.conflict === true, operationId: parsed.operationId, color: parsed.color, tagged: parsed.tagged };
     } catch {
       // Google sometimes wraps the real answer in HTML after the script already ran.
     }
