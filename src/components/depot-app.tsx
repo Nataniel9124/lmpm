@@ -10,6 +10,7 @@ import {
   ChevronRight,
   ExternalLink,
   Hammer,
+  History,
   LayoutDashboard,
   Menu,
   Package,
@@ -308,6 +309,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
   const [notifications, setNotifications] = useState<AppNotification[]>(() => readNotifications());
   const [notificationToast, setNotificationToast] = useState<AppNotification | null>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [recentHistoryOpen, setRecentHistoryOpen] = useState(false);
   const notificationButtonRef = useRef<HTMLButtonElement | null>(null);
   const notificationPanelRef = useRef<HTMLDivElement | null>(null);
   const presenceSession = useRef<string>("");
@@ -346,6 +348,10 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
     document.addEventListener("pointerdown", closeOnOutsidePointer, true);
     return () => document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
   }, [notificationsOpen]);
+
+  useEffect(() => {
+    if (nav !== "envios") setRecentHistoryOpen(false);
+  }, [nav]);
 
   useEffect(() => {
     const saved = window.localStorage.getItem("pys-presence-name");
@@ -1000,11 +1006,27 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                 </p>
                 <h1 className="truncate text-xl font-bold">{activeName}</h1>
               </div>
-              <div className="relative">
+              <div className="relative flex items-center gap-2">
+                {nav === "envios" ? <button
+                  type="button"
+                  onClick={() => {
+                    setNotificationsOpen(false);
+                    setRecentHistoryOpen((value) => !value);
+                  }}
+                  className={`inline-flex min-h-11 items-center gap-2 rounded-xl border px-3 text-sm font-bold ${recentHistoryOpen ? "border-deposito bg-deposito-soft text-deposito" : "border-line bg-card"}`}
+                  aria-label="Historial de cambios de estado"
+                  aria-expanded={recentHistoryOpen}
+                >
+                  <History className="size-5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Historial</span>
+                </button> : null}
                 <button
                   type="button"
                   ref={notificationButtonRef}
-                  onClick={() => setNotificationsOpen((value) => !value)}
+                  onClick={() => {
+                    setRecentHistoryOpen(false);
+                    setNotificationsOpen((value) => !value);
+                  }}
                   className="relative inline-flex size-11 items-center justify-center rounded-xl border border-line bg-card"
                   aria-label="Notificaciones"
                   aria-expanded={notificationsOpen}
@@ -1088,7 +1110,7 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                     </div>
                   </div>
                 ) : null}
-                <div className={`transition-opacity duration-200 ${transitionLabel ? "opacity-55" : "opacity-100"}`}>
+                <div className={`relative transition-opacity duration-200 ${recentHistoryOpen ? "z-50" : ""} ${transitionLabel ? "opacity-55" : "opacity-100"}`}>
                   <SheetBody
                     page={page}
                     query={query}
@@ -1113,6 +1135,8 @@ export function DepotApp({ initial }: { initial: SummaryResult }) {
                     selectedDay={day}
                     onRefresh={(fresh) => void refresh(Boolean(fresh))}
                     onActivity={recordActivity}
+                    recentHistoryOpen={recentHistoryOpen}
+                    onRecentHistoryOpenChange={setRecentHistoryOpen}
                   />
                 </div>
               </div>
@@ -1429,6 +1453,8 @@ function SheetBody(props: {
   onRefresh: (fresh?: boolean) => void;
   onActivity: (action: string) => void;
   selectedDay?: string;
+  recentHistoryOpen: boolean;
+  onRecentHistoryOpenChange: (open: boolean) => void;
 }) {
   const { page } = props;
   if (page.sheet === "envios") {
@@ -1445,6 +1471,8 @@ function SheetBody(props: {
         onRefresh={props.onRefresh}
         selectedDay={props.selectedDay}
         onActivity={props.onActivity}
+        recentHistoryOpen={props.recentHistoryOpen}
+        onRecentHistoryOpenChange={props.onRecentHistoryOpenChange}
       />
     );
   }

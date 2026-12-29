@@ -1,6 +1,6 @@
 import { useServerFn } from "@tanstack/react-start";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check, RotateCcw } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check, RotateCcw, X } from "lucide-react";
 import { saveOverride } from "@/lib/overrides.functions";
 import { checkSyncOperation, processSyncOperation } from "@/lib/workbook.functions";
 import { MARKS, envioKey, markById, type SheetOverride } from "@/lib/marks";
@@ -107,6 +107,8 @@ export function EnviosBoard({
   onRefresh,
   selectedDay,
   onActivity,
+  recentHistoryOpen,
+  onRecentHistoryOpenChange,
 }: {
   page: SheetPayload;
   query: string;
@@ -119,6 +121,8 @@ export function EnviosBoard({
   onRefresh: (fresh?: boolean) => void;
   selectedDay?: string;
   onActivity: (action: string) => void;
+  recentHistoryOpen: boolean;
+  onRecentHistoryOpenChange: (open: boolean) => void;
 }) {
   const save = useServerFn(saveOverride);
   const processOperation = useServerFn(processSyncOperation);
@@ -247,6 +251,7 @@ export function EnviosBoard({
 
   useEffect(() => {
     setSelectedSku("");
+    setPeekRecentKey(null);
   }, [chosen]);
 
   useEffect(() => {
@@ -382,8 +387,7 @@ export function EnviosBoard({
   const rank = new Map(sequence.map((row, index) => [row.key, index]));
   const sorted = [...visibleFiltered].sort((a, b) => (rank.get(a.key) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.key) ?? Number.MAX_SAFE_INTEGER));
   const recentPeekRow = peekRecentKey ? viewed.find((row) => row.key === peekRecentKey) : undefined;
-  const shown = sorted.slice(0, limit);
-  if (recentPeekRow && !shown.some((row) => row.key === recentPeekRow.key)) shown.push(recentPeekRow);
+  const shown = peekRecentKey && recentPeekRow ? [recentPeekRow] : sorted.slice(0, limit);
   const packNumbers = new Map(sorted.map((row, index) => [row.key, index + 1]));
   const packing = facet !== "todos";
   const renderScopeKey = [chosen, facet, query, summaryFilter, selectedSku, limit].join("\u001f");
@@ -997,42 +1001,94 @@ export function EnviosBoard({
       </div>
 
       {!ready ? <p className="text-sm text-muted">Cargando este día…</p> : null}
-      {recentChanges[0] ? (() => {
-        const latest = recentChanges[0]!;
+      {peekRecentKey && recentPeekRow ? (() => {
+        const currentMark = markById(recentPeekRow.color);
+        return <section className="rounded-2xl border-2 bg-card p-3 shadow-sm" style={{ borderColor: currentMark?.sheet ?? "#d1d5db" }} aria-live="polite" aria-label="Pedido enfocado">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-bold uppercase tracking-wide text-muted">Vista temporal · solo este pedido</p>
+              <p className="mt-1 font-bold">{recentPeekRow.cliente} · {recentPeekRow.mueble}</p>
+              {recentPeekRow.venta ? <p className="text-sm text-muted">Venta {recentPeekRow.venta}</p> : null}
+            </div>
+            <div className="flex items-center gap-2">
+              <span className={`rounded-full border px-3 py-1 text-sm font-bold ${currentMark?.soft ?? "bg-paper"} ${currentMark?.ink ?? "text-ink"}`} style={{ borderColor: currentMark?.sheet ?? "#d1d5db" }}>
+                Estado: {currentMark?.label ?? "Sin estado"}{recentPeekRow.tagged ? " · Etiquetado" : ""}
+              </span>
+              <button type="button" onClick={() => setPeekRecentKey(null)} className="min-h-10 rounded-lg border border-line px-3 text-sm font-bold">Volver al listado</button>
+            </div>
+          </div>
+        </section>;
+      })() : null}
+      {recentHistoryOpen ? (() => {
+        if (!recentChanges[0]) return (
+          <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink/40 px-4 py-12 backdrop-blur-sm" onClick={() => onRecentHistoryOpenChange(false)}>
+            <section role="dialog" aria-modal="true" aria-labelledby="recent-history-title" className="w-full max-w-2xl rounded-2xl border border-line bg-card p-4 shadow-xl" onClick={(event) => event.stopPropagation()}>
+              <div className="flex items-center justify-between gap-3">
+                <div><p className="text-xs font-bold uppercase tracking-wide text-deposito">Cambios de estado</p><h2 id="recent-history-title" className="text-lg font-bold">Último cambio e historial</h2></div>
+                <button type="button" onClick={() => onRecentHistoryOpenChange(false)} aria-label="Cerrar historial" className="grid size-10 place-items-center rounded-lg border border-line"><X className="size-5" /></button>
+              </div>
+              <p className="mt-4 rounded-xl border border-line bg-paper p-4 text-sm text-muted">Todavía no hay cambios recientes en esta sesión.</p>
+            </section>
+          </div>
+        );
+        const latest = recentChanges[0];
         const current = viewed.find((row) => row.key === latest.rowKey);
         const canView = latest.day === chosen && Boolean(current);
         const canUndo = latest.status === "confirmado" && canView && current?.color === latest.afterColor && current.tagged === latest.afterTagged;
         const labelFor = (color: string | null) => markById(color)?.label ?? "Sin estado";
+        const latestMark = markById(latest.afterColor);
         return (
-          <section className="rounded-2xl border border-deposito/30 bg-card p-3 shadow-sm" aria-live="polite" aria-label="Último cambio de estado">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0 flex-1">
+          <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink/40 px-4 py-12 backdrop-blur-sm" onClick={() => onRecentHistoryOpenChange(false)}>
+            <section role="dialog" aria-modal="true" aria-labelledby="recent-history-title" className="w-full max-w-2xl rounded-2xl border border-line bg-card p-4 shadow-xl" onClick={(event) => event.stopPropagation()}>
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wide text-deposito">Cambios de estado</p>
+                  <h2 id="recent-history-title" className="text-lg font-bold">Último cambio e historial</h2>
+                </div>
+                <button type="button" onClick={() => onRecentHistoryOpenChange(false)} aria-label="Cerrar historial" className="grid size-10 place-items-center rounded-lg border border-line"><X className="size-5" /></button>
+              </div>
+              <article className="rounded-xl border border-line bg-paper p-3" aria-live="polite">
                 <p className="text-xs font-bold uppercase tracking-wide text-deposito">Último cambio · {latest.status === "confirmado" ? "Confirmado" : latest.status === "verificando" ? "Verificando en la hoja…" : latest.status === "fallido" ? "No confirmado" : "Guardando…"}</p>
                 <p className="mt-1 font-bold">{latest.cliente} · {latest.mueble}</p>
-                <p className="text-sm text-muted">{labelFor(latest.beforeColor)} → {labelFor(latest.afterColor)}{latest.beforeTagged !== latest.afterTagged ? ` · etiquetado ${latest.afterTagged ? "activado" : "quitado"}` : ""}</p>
+                <p className="text-sm text-muted">Día {latest.day}{latest.venta ? ` · Venta ${latest.venta}` : ""}{latest.sheetRow ? ` · Fila ${latest.sheetRow}` : ""}</p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <span className={`inline-flex rounded-lg border-2 px-2 py-1 text-sm font-bold ${latestMark?.soft ?? "bg-card"} ${latestMark?.ink ?? "text-ink"}`} style={{ borderColor: latestMark?.sheet ?? "#d1d5db" }}>
+                    {labelFor(latest.beforeColor)} → {labelFor(latest.afterColor)}{latest.beforeTagged !== latest.afterTagged ? ` · etiquetado ${latest.afterTagged ? "activado" : "quitado"}` : ""}
+                  </span>
+                  <span className="text-xs text-muted">{new Date(latest.at).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" })}</span>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {canView ? <button type="button" onClick={() => {
+                    setSelectedSku("");
+                    setPeekRecentKey(latest.rowKey);
+                    onRecentHistoryOpenChange(false);
+                  }} className="min-h-10 rounded-lg border border-line px-3 text-sm font-bold">Ver pedido</button> : null}
+                  {canUndo ? <button type="button" onClick={() => undoRecentChange(latest)} className="inline-flex min-h-10 items-center gap-1 rounded-lg bg-deposito px-3 text-sm font-bold text-paper"><RotateCcw className="size-4" />Deshacer</button> : null}
+                </div>
+              </article>
+              <div className="mt-4">
+                <h3 className="mb-2 text-sm font-bold text-deposito">Historial reciente ({recentChanges.length})</h3>
+                <ol className="flex max-h-[45vh] flex-col gap-2 overflow-y-auto">
+                  {recentChanges.map((item) => {
+                    const row = viewed.find((candidate) => candidate.key === item.rowKey);
+                    const itemCanUndo = item.status === "confirmado" && item.day === chosen && row?.color === item.afterColor && row.tagged === item.afterTagged;
+                    const itemMark = markById(item.afterColor);
+                    return <li key={item.operationId} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-paper p-3 text-sm">
+                      <span className="min-w-0 flex-1"><strong>{item.cliente}</strong> · {item.mueble}<span className="mt-1 block text-xs text-muted">Día {item.day}{item.venta ? ` · Venta ${item.venta}` : ""} · {item.status === "confirmado" ? "Confirmado" : item.status === "verificando" ? "Verificando" : item.status === "fallido" ? "No confirmado" : "Guardando"}</span><span className={`mt-2 inline-flex rounded-lg border-2 px-2 py-1 text-xs font-bold ${itemMark?.soft ?? "bg-card"} ${itemMark?.ink ?? "text-ink"}`} style={{ borderColor: itemMark?.sheet ?? "#d1d5db" }}>{labelFor(item.beforeColor)} → {labelFor(item.afterColor)}{item.beforeTagged !== item.afterTagged ? ` · etiquetado ${item.afterTagged ? "activado" : "quitado"}` : ""}</span></span>
+                      <span className="flex gap-2">
+                        {item.day === chosen && row ? <button type="button" onClick={() => {
+                          setSelectedSku("");
+                          setPeekRecentKey(item.rowKey);
+                          onRecentHistoryOpenChange(false);
+                        }} className="min-h-9 rounded-md border border-line px-3 font-bold">Ver pedido</button> : null}
+                        {itemCanUndo ? <button type="button" onClick={() => undoRecentChange(item)} className="min-h-9 rounded-md border border-line px-3 font-bold">Deshacer</button> : null}
+                      </span>
+                    </li>;
+                  })}
+                </ol>
               </div>
-              <div className="flex shrink-0 flex-wrap gap-2">
-                {canView ? <button type="button" onClick={() => setPeekRecentKey((value) => value === latest.rowKey ? null : latest.rowKey)} className="min-h-10 rounded-lg border border-line px-3 text-sm font-bold">{peekRecentKey === latest.rowKey ? "Ocultar pedido" : "Ver pedido"}</button> : null}
-                {canUndo ? <button type="button" onClick={() => undoRecentChange(latest)} className="inline-flex min-h-10 items-center gap-1 rounded-lg bg-deposito px-3 text-sm font-bold text-paper"><RotateCcw className="size-4" />Deshacer</button> : null}
-              </div>
-            </div>
-            <details className="mt-2 border-t border-line pt-2">
-              <summary className="cursor-pointer text-sm font-bold text-deposito">Historial reciente ({recentChanges.length})</summary>
-              <ol className="mt-2 flex flex-col gap-2">
-                {recentChanges.map((item) => {
-                  const row = viewed.find((candidate) => candidate.key === item.rowKey);
-                  const itemCanUndo = item.status === "confirmado" && item.day === chosen && row?.color === item.afterColor && row.tagged === item.afterTagged;
-                  return <li key={item.operationId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-paper p-2 text-sm">
-                    <span className="min-w-0 flex-1"><strong>{item.cliente}</strong> · {item.mueble}<span className="block text-xs text-muted">{labelFor(item.beforeColor)} → {labelFor(item.afterColor)} · {item.status === "confirmado" ? "Confirmado" : item.status === "verificando" ? "Verificando" : item.status === "fallido" ? "No confirmado" : "Guardando"}</span></span>
-                    <span className="flex gap-2">
-                      {item.day === chosen && row ? <button type="button" onClick={() => setPeekRecentKey((value) => value === item.rowKey ? null : item.rowKey)} className="rounded-md border border-line px-2 py-1 font-bold">{peekRecentKey === item.rowKey ? "Ocultar" : "Ver"}</button> : null}
-                      {itemCanUndo ? <button type="button" onClick={() => undoRecentChange(item)} className="rounded-md border border-line px-2 py-1 font-bold">Deshacer</button> : null}
-                    </span>
-                  </li>;
-                })}
-              </ol>
-            </details>
-          </section>
+            </section>
+          </div>
         );
       })() : null}
       {notice ? <p className="rounded-xl bg-alert-soft px-3 py-2 text-sm text-alert">{notice}</p> : null}
