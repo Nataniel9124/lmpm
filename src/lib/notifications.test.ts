@@ -170,3 +170,19 @@ test("el ID armado es determinista e incluye los datos del evento", () => {
   assert.equal(first.id, second.id);
   assert.match(first.id, /e-1.*8.*V-1.*Mesa.*2026-12-25/);
 });
+
+test("compacta IDs Armados largos de forma determinista por debajo del límite Firestore", () => {
+  const event = {
+    kind: "armado",
+    id: "e-largo",
+    day: "2026-12-25",
+    row: { detalle: "x".repeat(600) },
+    values: { venta: "V-1", mueble: "Mesa" },
+  };
+  const first = armadoNotificationFromEvent(event);
+  const second = armadoNotificationFromEvent(event);
+  assert.ok(first && second);
+  assert.equal(first.id, second.id);
+  assert.match(first.id, /^armado\|hash-[0-9a-f]{16}$/);
+  assert.ok(new TextEncoder().encode(first.id).byteLength <= 400);
+});

@@ -665,10 +665,15 @@ export async function publishNotification(
   const resolvedDb = await resolveDb(db);
   if (!resolvedDb) return false;
   const storageDay = notification.storageDay ?? currentStorageDay();
-  await setDoc(doc(resolvedDb, NOTIFICATIONS_COLLECTION, notification.id), {
-    ...notification,
-    storageDay,
-  }, { merge: true });
+  const reference = doc(resolvedDb, NOTIFICATIONS_COLLECTION, notification.id);
+  await runTransaction(resolvedDb, async (transaction) => {
+    const existing = await transaction.get(reference);
+    if (existing.exists()) return;
+    transaction.set(reference, {
+      ...notification,
+      storageDay,
+    });
+  });
   return true;
 }
 

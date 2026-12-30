@@ -6,6 +6,7 @@ import { getAuthorizedGoogleIdToken } from "@/lib/firebase.runtime";
 import { MARKS, envioIdentityKey, envioKey, markById } from "@/lib/marks";
 import { dayStamp, extractSku, furnitureSkuItems, isPieceOrder, mueblesFromMueble, quantityFromMueble, skuCategoryRank, skuCategorySortLabel, skuKey, todaySheetDay, transporteVista, workWeekDays } from "@/lib/parse-workbook";
 import type { Envio, SheetPayload } from "@/lib/workbook-types";
+import { compactContextVisibilityAfterScroll } from "@/lib/ui-gestures";
 import { listenTransportDispatches, liveStateIdForRow, publishTransportDispatch } from "@/lib/firebase-sync";
 import { batchResultSummary, planPendingPaints, type PendingPaintState, type SheetPaintSnapshot } from "@/lib/paint-sync";
 
@@ -152,6 +153,7 @@ export function EnviosBoard({
   const popRef = useRef<HTMLDivElement | null>(null);
   const railRef = useRef<HTMLDivElement | null>(null);
   const dayBarRef = useRef<HTMLDivElement | null>(null);
+  const filterZoneVisibleRef = useRef(false);
   const [compact, setCompact] = useState(false);
   const [compactBarVisible, setCompactBarVisible] = useState(false);
   const liveRevisionRef = useRef(new Map<string, number>());
@@ -201,8 +203,15 @@ export function EnviosBoard({
   useEffect(() => {
     const node = dayBarRef.current;
     if (!node) return;
-    const observer = new IntersectionObserver(([entry]) => setCompact(!entry.isIntersecting), {
-      rootMargin: "-152px 0px 0px 0px",
+    const headerBottom = document.querySelector<HTMLElement>(".app-header")?.getBoundingClientRect().bottom ?? 0;
+    const topInset = Math.max(0, Math.ceil(headerBottom));
+    const observer = new IntersectionObserver(([entry]) => {
+      const filterZoneVisible = entry.isIntersecting;
+      filterZoneVisibleRef.current = filterZoneVisible;
+      setCompact(!filterZoneVisible);
+      if (filterZoneVisible) setCompactBarVisible(false);
+    }, {
+      rootMargin: `${topInset ? `-${topInset}px` : "0px"} 0px 0px 0px`,
       threshold: 0,
     });
     observer.observe(node);
@@ -221,9 +230,12 @@ export function EnviosBoard({
         frameId = null;
         const currentScrollY = scrollRoot.scrollTop || window.scrollY;
         const scrollingUp = currentScrollY < previousScrollY;
-        const headerBottom = document.querySelector<HTMLElement>(".app-header")?.getBoundingClientRect().bottom ?? 0;
-        const dayBarBehindHeader = node.getBoundingClientRect().bottom <= headerBottom;
-        setCompactBarVisible(scrollingUp && currentScrollY > 0 && dayBarBehindHeader);
+        setCompactBarVisible((currentlyVisible) => compactContextVisibilityAfterScroll(
+          currentlyVisible,
+          scrollingUp,
+          filterZoneVisibleRef.current,
+          currentScrollY,
+        ));
         previousScrollY = currentScrollY;
       });
     };
@@ -864,7 +876,7 @@ export function EnviosBoard({
   return (
     <div className="flex flex-col gap-3">
       <div
-        className={`${selectedSku ? "hidden" : ""} sticky top-[9.5rem] z-10 h-0 overflow-visible transition-[opacity,transform] duration-500 ease-out ${compactBarVisible ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-8 opacity-0"}`}
+        className={`${selectedSku ? "hidden" : ""} sticky top-[9.5rem] z-10 h-0 overflow-visible transition-[opacity,transform] duration-500 ease-in-out motion-reduce:transition-none ${compactBarVisible ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-4 opacity-0"}`}
       >
         <div className="inline-flex items-center rounded-full border border-line bg-card/95 px-4 py-2 shadow-md backdrop-blur">
           <span className="text-sm font-bold">{dateLabel}</span>

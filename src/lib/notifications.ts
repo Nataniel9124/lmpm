@@ -43,6 +43,23 @@ function skuFrom(mueble: string) {
   return mueble.match(/\b(?:SKU\s*:\s*)?([A-Z]{2,}-\d+)\b/i)?.[1]?.toUpperCase() ?? "";
 }
 
+function stableNotificationHash(value: string) {
+  let first = 2166136261;
+  let second = 2246822519;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    first = Math.imul(first ^ code, 16777619);
+    second = Math.imul(second ^ (code + index), 2246822519);
+  }
+  return `${(first >>> 0).toString(16).padStart(8, "0")}${(second >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+function boundedNotificationId(kind: NotificationKind, identity: string) {
+  const candidate = `${kind}|${identity}`;
+  if (new TextEncoder().encode(candidate).byteLength <= 400) return candidate;
+  return `${kind}|hash-${stableNotificationHash(identity)}`;
+}
+
 function furnitureName(mueble: string) {
   return mueble
     .replace(/^\s*SKU\s*:\s*[A-Z]{2,}-\d+\s*[-.:]?\s*/i, "")
@@ -99,7 +116,7 @@ export function armadoNotificationFromEvent(event: ArmadoEvent): AppNotification
     .map((value) => typeof value === "string" || typeof value === "number" ? String(value).trim() : JSON.stringify(value ?? ""))
     .join("|");
   return {
-    id: `armado|${identity}`, kind: "armado", day, trans: "", count: 1,
+    id: boundedNotificationId("armado", identity), kind: "armado", day, trans: "", count: 1,
     ...(sku ? { sku } : {}), ...(rawMueble ? { mueble: furnitureName(rawMueble) } : {}),
     ...(venta ? { venta } : {}), createdAt: new Date().toISOString(), read: false,
   };
@@ -177,7 +194,7 @@ function matchEnvioSnapshots(previous: Envio[], next: Envio[]) {
 }
 
 function eventId(kind: NotificationKind, row: Envio) {
-  return `${kind}|${row.day}|${row.trans}|${clean(row.venta)}|${clean(row.mueble)}`;
+  return boundedNotificationId(kind, `${row.day}|${row.trans}|${clean(row.venta)}|${clean(row.mueble)}`);
 }
 
 export function notificationEventId(kind: NotificationKind, row: Envio) {

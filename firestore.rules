@@ -72,7 +72,8 @@ service cloud.firestore {
     function validLiveState(stateId) {
       return request.resource.data.stateId == stateId
         && shortString(request.resource.data, 'stateId', 240)
-        && shortString(request.resource.data, 'rowKey', 240)
+        // rowKey concatena campos de pedido que ya tienen límites individuales.
+        && shortString(request.resource.data, 'rowKey', 1600)
         && request.resource.data.sheetRow is int
         && request.resource.data.sheetRow >= 1
         && shortString(request.resource.data, 'day', 80)

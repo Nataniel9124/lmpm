@@ -15,3 +15,14 @@ export function shouldDismissNotificationSwipe(deltaX: number, cardWidth: number
   const threshold = Math.max(70, cardWidth * 0.28);
   return Math.abs(deltaX) >= threshold;
 }
+
+/** Mantiene la barra compacta al navegar por pedidos y la oculta solo al llegar a filtros o al inicio. */
+export function compactContextVisibilityAfterScroll(
+  currentlyVisible: boolean,
+  scrollingUp: boolean,
+  filterZoneVisible: boolean,
+  scrollY: number,
+): boolean {
+  if (!Number.isFinite(scrollY) || scrollY <= 0 || filterZoneVisible) return false;
+  return currentlyVisible || scrollingUp;
+}

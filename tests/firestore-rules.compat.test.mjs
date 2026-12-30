@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { initializeTestEnvironment, assertFails, assertSucceeds } from "@firebase/rules-unit-testing";
 import { doc, getDoc, setDoc } from "firebase/firestore";
+import { publishNotification } from "../src/lib/firebase-sync.ts";
+import { armadoNotificationFromEvent } from "../src/lib/notifications.ts";
 
 const projectId = "demo-lmpm-phase1";
 const allowedEmail = "isaitev@gmail.com";
@@ -181,6 +183,18 @@ test("reglas de transición Firestore: legacy acotado y CAS sin degradación", a
     assert.equal(stored.data()?.baseSheetRevision, 2);
   });
 
+  await t.test("permite rowKey compuestas mayores a 240 sin superar el máximo definido", async () => {
+    const allowedReference = doc(allowedDb, collectionName, "cas-long-row-key");
+    await assertSucceeds(setDoc(allowedReference, casState("cas-long-row-key", {
+      rowKey: `envios|${"x".repeat(341)}`,
+    })));
+
+    const oversizedReference = doc(allowedDb, collectionName, "cas-oversized-row-key");
+    await assertFails(setDoc(oversizedReference, casState("cas-oversized-row-key", {
+      rowKey: "x".repeat(1601),
+    })));
+  });
+
   await t.test("un cliente legacy no puede mutar un documento que ya usa CAS", async () => {
     const stateId = "cas-isolated-from-legacy";
     const reference = doc(allowedDb, collectionName, stateId);
@@ -226,7 +240,29 @@ test("reglas de transición Firestore: legacy acotado y CAS sin degradación", a
     ));
     await assertSucceeds(setDoc(
       doc(strictDb, collectionName, "strict-accepts-cas"),
-      casState("strict-accepts-cas"),
+      casState("strict-accepts-cas", { rowKey: `envios|${"x".repeat(341)}` }),
     ));
+
+    const event = {
+      kind: "armado",
+      id: "evento-largo",
+      day: "2026-12-25",
+      row: { detalle: "x".repeat(600) },
+      values: { venta: "V-1", mueble: "Mesa" },
+    };
+    const notification = armadoNotificationFromEvent(event);
+    assert.ok(notification);
+    assert.ok(new TextEncoder().encode(notification.id).byteLength <= 400);
+    await assertSucceeds(publishNotification(notification, strictDb));
+    await assertSucceeds(publishNotification({ ...notification, createdAt: "2026-12-30T00:00:00.000Z" }, strictDb));
+    const storedNotification = await getDoc(doc(strictDb, "lmpm_notifications", notification.id));
+    assert.equal(storedNotification.data()?.createdAt, notification.createdAt);
+
+    const tooLongId = "x".repeat(401);
+    await assertFails(setDoc(doc(strictDb, "lmpm_notifications", tooLongId), {
+      ...notification,
+      id: tooLongId,
+      storageDay: "2026-12-30",
+    }));
   });
 });
