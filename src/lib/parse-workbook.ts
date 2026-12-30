@@ -325,14 +325,20 @@ function colectaSectionMark(source: string): string {
 function sectionMark(cliente: string, mueble: string, venta: string, trans = ""): string {
   if (/sku|[A-Za-z]{2,}-\d/i.test(mueble)) return "";
   const titleSource = [cliente, mueble, venta].map(clean).filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
-  const pedido = pedidoSectionMark(titleSource);
-  if (pedido) return pedido;
-  const colecta = colectaSectionMark(titleSource);
-  if (colecta) return colecta;
-  const titleNormalized = norm(titleSource).replace(/\s+/g, " ").trim();
-  const pedidosDel = /^PEDIDOS\s+DEL(?:\s+(.+))?$/.exec(titleNormalized);
-  if (pedidosDel && (!pedidosDel[1] || isSectionDateSuffix(pedidosDel[1]) || /^(LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO|DOMINGO)\b/.test(pedidosDel[1]) || /^\(.+\)$/.test(pedidosDel[1]))) {
-    return pedidosDel[1] ? clean(titleSource) : "Pedidos del";
+  // En algunas filas de separación, el texto está en la columna Transporte,
+  // no en Cliente/Mueble. Probar esa columna aparte evita depender del formato
+  // de la hoja y evita que un transporte normal (p. ej. ZIPPIN) contamine el título.
+  const sectionSources = [titleSource, clean(trans)].filter(Boolean);
+  for (const source of sectionSources) {
+    const pedido = pedidoSectionMark(source);
+    if (pedido) return pedido;
+    const colecta = colectaSectionMark(source);
+    if (colecta) return colecta;
+    const titleNormalized = norm(source).replace(/\s+/g, " ").trim();
+    const pedidosDel = /^PEDIDOS\s+DEL(?:\s+(.+))?$/.exec(titleNormalized);
+    if (pedidosDel && (!pedidosDel[1] || isSectionDateSuffix(pedidosDel[1]) || /^(LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO|DOMINGO)\b/.test(pedidosDel[1]) || /^\(.+\)$/.test(pedidosDel[1]))) {
+      return pedidosDel[1] ? clean(source) : "Pedidos del";
+    }
   }
   if (/^\d{6,}$/.test((venta || "").replace(/\s/g, ""))) return "";
   const title = norm(titleSource).replace(/\s+/g, " ").trim();

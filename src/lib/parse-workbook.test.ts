@@ -170,6 +170,28 @@ test("la lectura incremental aplica PEDIDOS DEL con la misma regla que la lectur
   assert.equal(transporteVista(imported), "TRANSPORTE B · PEDIDOS DEL 29/12");
 });
 
+test("separadores escritos en la columna Transporte aparecen como opciones distintas del filtro", () => {
+  const book = parseExport([
+    "--- Sheet: ENVIOS INTERIOR ---",
+    "LUNES 30 DE DICIEMBRE,,ZIPPIN,,,",
+    ",,PEDIDOS DEL (28/12),,,",
+    "Cliente Zippin,SKU MO-301 - MESA,ZIPPIN,,345678",
+    ",,COLECTA (15hs / 16hs),,,",
+    "Cliente Colecta,SKU MO-302 - ROPERO,ME,,456789",
+  ].join("\n"));
+
+  const zippin = book.envios.find((row) => row.venta === "345678");
+  const colecta = book.envios.find((row) => row.venta === "456789");
+  assert.ok(zippin);
+  assert.ok(colecta);
+  assert.equal(transporteVista(zippin), "ZIPPIN · PEDIDOS DEL (28/12)");
+  assert.equal(transporteVista(colecta), "ME · COLECTA (15hs / 16hs)");
+  const facets = querySheet(book, "envios", "LUNES 30 DE DICIEMBRE").facets?.map((facet) => facet.label);
+  assert.ok(facets?.includes("ZIPPIN · PEDIDOS DEL (28/12)"));
+  assert.ok(facets?.includes("ME · COLECTA (15hs / 16hs)"));
+  assert.equal(book.envios.length, 2, "los rótulos de sección no deben convertirse en pedidos");
+});
+
 test("la semana anterior muestra solo sus días disponibles de lunes a sábado", () => {
   const days = [
     "LUNES 14 DE DICIEMBRE",
