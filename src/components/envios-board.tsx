@@ -212,21 +212,38 @@ export function EnviosBoard({
   useEffect(() => {
     const node = dayBarRef.current;
     if (!node) return;
-    let previousScrollY = window.scrollY;
+    const scrollRoot = document.scrollingElement ?? document.documentElement;
+    let previousScrollY = scrollRoot.scrollTop || window.scrollY;
+    let frameId: number | null = null;
     const onScroll = () => {
-      const currentScrollY = window.scrollY;
-      const scrollingUp = currentScrollY < previousScrollY;
-      const dayBarAboveSticky = node.getBoundingClientRect().bottom <= 152;
-      setCompactBarVisible(dayBarAboveSticky && scrollingUp);
-      previousScrollY = currentScrollY;
+      if (frameId !== null) return;
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null;
+        const currentScrollY = scrollRoot.scrollTop || window.scrollY;
+        const scrollingUp = currentScrollY < previousScrollY;
+        const headerBottom = document.querySelector<HTMLElement>(".app-header")?.getBoundingClientRect().bottom ?? 0;
+        const dayBarBehindHeader = node.getBoundingClientRect().bottom <= headerBottom;
+        setCompactBarVisible(scrollingUp && currentScrollY > 0 && dayBarBehindHeader);
+        previousScrollY = currentScrollY;
+      });
     };
+    document.addEventListener("scroll", onScroll, { passive: true, capture: true });
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    return () => {
+      document.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("scroll", onScroll);
+      if (frameId !== null) window.cancelAnimationFrame(frameId);
+    };
   }, []);
 
   useEffect(() => {
-    const node = railRef.current?.querySelector<HTMLElement>("[data-current='true']");
-    node?.scrollIntoView({ inline: "center", block: "nearest" });
+    const rail = railRef.current;
+    const node = rail?.querySelector<HTMLElement>("[data-current='true']");
+    if (!rail || !node) return;
+    const railRect = rail.getBoundingClientRect();
+    const nodeRect = node.getBoundingClientRect();
+    const left = rail.scrollLeft + nodeRect.left - railRect.left - (rail.clientWidth - nodeRect.width) / 2;
+    rail.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
   }, [chosen]);
 
   useEffect(() => {

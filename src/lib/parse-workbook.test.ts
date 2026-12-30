@@ -230,9 +230,16 @@ test("Envíos usa colectas, pedidos y títulos de viaje/ordenamiento como separa
     { cells: ["COLECTA DE", "30/12"], expected: "COLECTA DE 30/12" },
     { cells: ["PEDIDO DE", ""], expected: "PEDIDO DE" },
     { cells: ["PEDIDO", ""], expected: "PEDIDO" },
+    { cells: ["PEDIDOS DE", "123456"], expected: "PEDIDOS DE 123456" },
+    { cells: ["PEDIDOS", "30/12"], expected: "PEDIDOS 30/12" },
+    { cells: ["PEDIDOS DE 30/12", ""], expected: "PEDIDOS DE 30/12" },
+    { cells: ["PEDIDOS DE", "MIÉRCOLES 30 DE DICIEMBRE"], expected: "PEDIDOS DE MIÉRCOLES 30 DE DICIEMBRE" },
     { cells: ["VIAJE UNO", ""], expected: "Viaje 1" },
     { cells: ["VIAJE DOS", ""], expected: "Viaje 2" },
     { cells: ["VIAJE TRES", ""], expected: "Viaje 3" },
+    { cells: ["VIAJE 1", ""], expected: "Viaje 1" },
+    { cells: ["VIAJE 2", ""], expected: "Viaje 2" },
+    { cells: ["VIAJE 3", ""], expected: "Viaje 3" },
     { cells: ["NO ORDENADO", ""], expected: "No ordenado" },
     { cells: ["ORDENADO", ""], expected: "Ordenado" },
   ];
@@ -269,13 +276,21 @@ test("Envíos aplica los separadores también al completar una lectura parcial",
 
   applyEnvioTail(book, [
     { row: 11, values: ["Colecta de", "30/12", "", "", ""] },
-    { row: 12, values: ["Cliente parcial", "SKU MO-10001", "HERNAN", "", "100002"] },
+    { row: 12, values: ["Cliente colecta", "SKU MO-10001", "HERNAN", "", "100002"] },
+    { row: 13, values: ["PEDIDOS DE", "MIÉRCOLES 30 DE DICIEMBRE", "", "", ""] },
+    { row: 14, values: ["Cliente pedidos", "SKU MO-10002", "HERNAN", "", "100003"] },
   ], true);
 
   assert.equal(book.envios.some((envio) => envio.sheetRow === 11), false);
-  const partialOrder = book.envios.find((envio) => envio.sheetRow === 12);
-  assert.ok(partialOrder);
-  assert.equal(partialOrder.vuelta, "Colecta de 30/12");
-  assert.equal(partialOrder.day, "LUNES 28 DE DICIEMBRE");
-  assert.equal(partialOrder.grupo, "HERNAN");
+  assert.equal(book.envios.some((envio) => envio.sheetRow === 13), false);
+  const colectaOrder = book.envios.find((envio) => envio.sheetRow === 12);
+  assert.ok(colectaOrder);
+  assert.equal(colectaOrder.vuelta, "Colecta de 30/12");
+  assert.equal(colectaOrder.day, "LUNES 28 DE DICIEMBRE");
+  assert.equal(colectaOrder.grupo, "HERNAN");
+  const pedidosOrder = book.envios.find((envio) => envio.sheetRow === 14);
+  assert.ok(pedidosOrder);
+  assert.equal(pedidosOrder.vuelta, "PEDIDOS DE MIÉRCOLES 30 DE DICIEMBRE");
+  assert.equal(pedidosOrder.day, "LUNES 28 DE DICIEMBRE");
+  assert.equal(pedidosOrder.grupo, "HERNAN");
 });

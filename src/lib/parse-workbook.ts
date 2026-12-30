@@ -301,14 +301,36 @@ function sheetPaint(row: string[]): { marcaHoja: string | null; etiquetadoHoja: 
   };
 }
 
+function isSectionDateSuffix(value: string): boolean {
+  const text = norm(value).replace(/\s+/g, " ").trim();
+  if (/^\d{1,8}$/.test(text)) return true;
+  if (/^\d{1,2}\s*[/-]\s*\d{1,2}(?:\s*[/-]\s*\d{2,4})?$/.test(text)) return true;
+  if (new RegExp(`^\\d{1,2}\\s+DE\\s+(?:${MONTH_WORD})(?:\\s+DE\\s+\\d{2,4})?$`).test(text)) return true;
+  return isDayLabel(text);
+}
+
+function pedidoSectionMark(source: string): string {
+  const title = norm(source).replace(/\s+/g, " ").trim();
+  const match = /^PEDIDOS?(?:\s+DE)?(?:\s+(.+))?$/.exec(title);
+  if (!match || (match[1] && !isSectionDateSuffix(match[1]))) return "";
+  return clean(source) || "Pedido";
+}
+
+function colectaSectionMark(source: string): string {
+  const title = norm(source).replace(/\s+/g, " ").trim();
+  return /^COLECTA\s+DE(?:\s+.+)?$/.test(title) ? clean(source) || "Colecta de" : "";
+}
+
 function sectionMark(cliente: string, mueble: string, venta: string, trans = ""): string {
-  if (/^\d{6,}$/.test((venta || "").replace(/\s/g, ""))) return "";
   if (/sku|[A-Za-z]{2,}-\d/i.test(mueble)) return "";
   const titleSource = [cliente, mueble, venta].map(clean).filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  const pedido = pedidoSectionMark(titleSource);
+  if (pedido) return pedido;
+  const colecta = colectaSectionMark(titleSource);
+  if (colecta) return colecta;
+  if (/^\d{6,}$/.test((venta || "").replace(/\s/g, ""))) return "";
   const title = norm(titleSource).replace(/\s+/g, " ").trim();
   const text = norm(`${cliente} ${mueble} ${trans}`).replace(/\s+/g, " ").trim();
-  if (/^COLECTA\s+DE(?:\s+.+)?$/.test(title)) return titleSource || "Colecta de";
-  if (/^PEDIDO(?:\s+DE(?:\s+.+)?)?$/.test(title)) return titleSource || "Pedido";
   const viaje = text.match(/\bVIAJE\s*(\d+|UNO|DOS|TRES|CUATRO|CINCO|SEIS|SIETE|OCHO|NUEVE|DIEZ)\b/);
   if (viaje) {
     const numeros: Record<string, string> = { UNO: "1", DOS: "2", TRES: "3", CUATRO: "4", CINCO: "5", SEIS: "6", SIETE: "7", OCHO: "8", NUEVE: "9", DIEZ: "10" };
@@ -420,8 +442,10 @@ export function todaySheetDay(days: string[], now = new Date()): string {
 }
 
 function bannerLabel(cliente: string, mueble: string): string {
+  const titleSource = [cliente, mueble].map(clean).filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  if (pedidoSectionMark(titleSource) || colectaSectionMark(titleSource)) return "";
   const text = norm(`${cliente} ${mueble}`);
-  const internalSection = /\bCOLECTA\s+DE\b|\bPEDIDO(?:\s+DE)?\b|\bVIAJE\s*(?:\d+|UNO|DOS|TRES|CUATRO|CINCO|SEIS|SIETE|OCHO|NUEVE|DIEZ)\b|\bNO\s+ORDENADO\b|\bORDENADO\b|\b2\s*DA\s+VUELTA\b|\bSEGUNDA\s+VUELTA\b/;
+  const internalSection = /\bVIAJE\s*(?:\d+|UNO|DOS|TRES|CUATRO|CINCO|SEIS|SIETE|OCHO|NUEVE|DIEZ)\b|\bNO\s+ORDENADO\b|\bORDENADO\b|\b2\s*DA\s+VUELTA\b|\bSEGUNDA\s+VUELTA\b/;
   if (!isDayLabel(cliente) && !isDayLabel(mueble) && internalSection.test(text)) return "";
   const weekOnly = /^(LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO|DOMINGO)$/;
   if (weekOnly.test(dayText(cliente)) && mueble) return `${cliente} ${mueble}`;
