@@ -16,7 +16,7 @@ npx --yes netlify-cli@latest deploy --prod
 
 La carpeta de trabajo debe estar vinculada al Site ID correcto. Después del deploy, verificar que Netlify reporte estado `ready`, contexto `production` y el sitio `lmpm2-0`; probar la URL estable y la URL única del deploy. El smoke visual actual confirma la pantalla de acceso Google de producción. No afirmar que se probó el interior autenticado si no hubo login.
 
-`vercel.json` permanece en el repositorio por legado, pero no representa el destino vigente. No ejecutar Vercel CLI, no usar `vercel --prod` ni registrar cambios en Vercel.
+El proyecto no conserva configuración ni salida de build de Vercel. Netlify es el único destino de publicación; no ejecutar Vercel CLI ni usar otra plataforma de deploy.
 
 ## Calidad del build y renderizado
 
