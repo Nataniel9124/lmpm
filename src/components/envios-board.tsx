@@ -841,9 +841,9 @@ export function EnviosBoard({
 
       <div className={`flex flex-col gap-3 ${selectedSku ? "hidden" : ""}`}>
       <div ref={dayBarRef} className="flex items-center gap-2">
-        <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!canGoPrevious} onClick={goPrevious} aria-label={previous ? "Día anterior" : "Semana anterior"}>
+        {!dayRailCollapsed ? <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!canGoPrevious} onClick={goPrevious} aria-label={previous ? "Día anterior" : "Semana anterior"}>
           <ChevronLeft className="h-5 w-5" />
-        </button>
+        </button> : null}
         {dayRailCollapsed ? (
           <button type="button" aria-expanded="false" onClick={() => { setDayRailCollapsed(false); window.sessionStorage.setItem(DAY_RAIL_COLLAPSED_KEY, "false"); }} className="flex min-h-11 min-w-0 flex-1 items-center justify-between rounded-xl border border-line bg-card px-3 text-left font-bold">
             <span className="truncate">{dateLabel} · Tocar para ver otros días</span><ChevronDown className="ml-2 size-4 shrink-0" />
@@ -862,9 +862,9 @@ export function EnviosBoard({
             </button>
           ))}
         </div>}
-        <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!canGoFollowing} onClick={goFollowing} aria-label={following ? "Día siguiente" : "Volver a la semana actual"}>
+        {!dayRailCollapsed ? <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-line bg-card disabled:opacity-40" disabled={!canGoFollowing} onClick={goFollowing} aria-label={following ? "Día siguiente" : "Volver a la semana actual"}>
           <ChevronRight className="h-5 w-5" />
-        </button>
+        </button> : null}
         {!dayRailCollapsed ? <button type="button" aria-expanded="true" onClick={() => { setDayRailCollapsed(true); window.sessionStorage.setItem(DAY_RAIL_COLLAPSED_KEY, "true"); }} className="grid size-11 shrink-0 place-items-center rounded-xl border border-line bg-card" aria-label="Ocultar días"><ChevronUp className="size-4" /></button> : null}
       </div>
 
