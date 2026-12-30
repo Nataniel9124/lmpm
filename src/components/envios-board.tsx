@@ -153,6 +153,7 @@ export function EnviosBoard({
   const railRef = useRef<HTMLDivElement | null>(null);
   const dayBarRef = useRef<HTMLDivElement | null>(null);
   const [compact, setCompact] = useState(false);
+  const [compactBarVisible, setCompactBarVisible] = useState(false);
   const liveRevisionRef = useRef(new Map<string, number>());
   const pendingWriteCountRef = useRef(new Map<string, number>());
   const holdTimerRef = useRef<number | null>(null);
@@ -206,6 +207,21 @@ export function EnviosBoard({
     });
     observer.observe(node);
     return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const node = dayBarRef.current;
+    if (!node) return;
+    let previousScrollY = window.scrollY;
+    const onScroll = () => {
+      const currentScrollY = window.scrollY;
+      const scrollingUp = currentScrollY < previousScrollY;
+      const dayBarAboveSticky = node.getBoundingClientRect().bottom <= 152;
+      setCompactBarVisible(dayBarAboveSticky && scrollingUp);
+      previousScrollY = currentScrollY;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
   useEffect(() => {
@@ -831,7 +847,7 @@ export function EnviosBoard({
   return (
     <div className="flex flex-col gap-3">
       <div
-        className={`${selectedSku ? "hidden" : ""} sticky top-[9.5rem] z-10 h-0 overflow-visible transition-[opacity,transform] duration-500 ease-out ${compact ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-8 opacity-0"}`}
+        className={`${selectedSku ? "hidden" : ""} sticky top-[9.5rem] z-10 h-0 overflow-visible transition-[opacity,transform] duration-500 ease-out ${compactBarVisible ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-8 opacity-0"}`}
       >
         <div className="inline-flex items-center rounded-full border border-line bg-card/95 px-4 py-2 shadow-md backdrop-blur">
           <span className="text-sm font-bold">{dateLabel}</span>

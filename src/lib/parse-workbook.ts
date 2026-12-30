@@ -304,11 +304,19 @@ function sheetPaint(row: string[]): { marcaHoja: string | null; etiquetadoHoja: 
 function sectionMark(cliente: string, mueble: string, venta: string, trans = ""): string {
   if (/^\d{6,}$/.test((venta || "").replace(/\s/g, ""))) return "";
   if (/sku|[A-Za-z]{2,}-\d/i.test(mueble)) return "";
-  const text = norm(`${cliente} ${mueble} ${trans}`);
-  const viaje = text.match(/\bVIAJE\s*(\d+)\b/);
-  if (viaje) return `Viaje ${viaje[1]}`;
+  const titleSource = [cliente, mueble, venta].map(clean).filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  const title = norm(titleSource).replace(/\s+/g, " ").trim();
+  const text = norm(`${cliente} ${mueble} ${trans}`).replace(/\s+/g, " ").trim();
+  if (/^COLECTA\s+DE(?:\s+.+)?$/.test(title)) return titleSource || "Colecta de";
+  if (/^PEDIDO(?:\s+DE(?:\s+.+)?)?$/.test(title)) return titleSource || "Pedido";
+  const viaje = text.match(/\bVIAJE\s*(\d+|UNO|DOS|TRES|CUATRO|CINCO|SEIS|SIETE|OCHO|NUEVE|DIEZ)\b/);
+  if (viaje) {
+    const numeros: Record<string, string> = { UNO: "1", DOS: "2", TRES: "3", CUATRO: "4", CINCO: "5", SEIS: "6", SIETE: "7", OCHO: "8", NUEVE: "9", DIEZ: "10" };
+    return `Viaje ${numeros[viaje[1]] ?? viaje[1]}`;
+  }
   if (/\b2\s*DA\s+VUELTA\b|\bSEGUNDA\s+VUELTA\b/.test(text)) return "2da vuelta";
   if (/\bNO\s+ORDENADO\b/.test(text)) return "No ordenado";
+  if (title === "ORDENADO") return "Ordenado";
   return "";
 }
 
@@ -412,6 +420,9 @@ export function todaySheetDay(days: string[], now = new Date()): string {
 }
 
 function bannerLabel(cliente: string, mueble: string): string {
+  const text = norm(`${cliente} ${mueble}`);
+  const internalSection = /\bCOLECTA\s+DE\b|\bPEDIDO(?:\s+DE)?\b|\bVIAJE\s*(?:\d+|UNO|DOS|TRES|CUATRO|CINCO|SEIS|SIETE|OCHO|NUEVE|DIEZ)\b|\bNO\s+ORDENADO\b|\bORDENADO\b|\b2\s*DA\s+VUELTA\b|\bSEGUNDA\s+VUELTA\b/;
+  if (!isDayLabel(cliente) && !isDayLabel(mueble) && internalSection.test(text)) return "";
   const weekOnly = /^(LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO|DOMINGO)$/;
   if (weekOnly.test(dayText(cliente)) && mueble) return `${cliente} ${mueble}`;
   if (isDayLabel(cliente)) return cliente;

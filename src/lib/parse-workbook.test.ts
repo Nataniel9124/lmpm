@@ -224,3 +224,58 @@ test("Armados cuenta como desarmadas las filas sin terminar, incluyendo en proce
   assert.equal(page.days?.[0]?.unassembledCount, 2);
   assert.equal(page.total, 4);
 });
+
+test("Envíos usa colectas, pedidos y títulos de viaje/ordenamiento como separadores y no como pedidos", () => {
+  const markers = [
+    { cells: ["COLECTA DE", "30/12"], expected: "COLECTA DE 30/12" },
+    { cells: ["PEDIDO DE", ""], expected: "PEDIDO DE" },
+    { cells: ["PEDIDO", ""], expected: "PEDIDO" },
+    { cells: ["VIAJE UNO", ""], expected: "Viaje 1" },
+    { cells: ["VIAJE DOS", ""], expected: "Viaje 2" },
+    { cells: ["VIAJE TRES", ""], expected: "Viaje 3" },
+    { cells: ["NO ORDENADO", ""], expected: "No ordenado" },
+    { cells: ["ORDENADO", ""], expected: "Ordenado" },
+  ];
+  const rows = [
+    "--- Sheet: ENVIOS INTERIOR ---",
+    "LUNES 28 DE DICIEMBRE,,HERNAN,,,",
+    "Cliente inicial,SKU MO-10000,HERNAN,,12345678",
+  ];
+  markers.forEach(({ cells }, index) => {
+    rows.push(`${cells[0]},${cells[1]},,,`);
+    rows.push(`Cliente ${index},SKU MO-${20000 + index},HERNAN,,${20000000 + index}`);
+  });
+
+  const book = parseExport(rows.join("\n"));
+
+  assert.equal(book.envios.length, markers.length + 1);
+  assert.equal(book.envios[0].vuelta, "");
+  markers.forEach(({ expected }, index) => {
+    const row = book.envios.find((envio) => envio.cliente === `Cliente ${index}`);
+    assert.ok(row, `pedido posterior al marcador ${expected}`);
+    assert.equal(row.vuelta, expected);
+    assert.equal(row.day, "LUNES 28 DE DICIEMBRE");
+    assert.equal(row.grupo, "HERNAN");
+  });
+});
+
+test("Envíos aplica los separadores también al completar una lectura parcial", async () => {
+  const { applyEnvioTail } = await import("./parse-workbook.ts");
+  const book = parseExport([
+    "--- Sheet: ENVIOS INTERIOR ---",
+    "LUNES 28 DE DICIEMBRE,,HERNAN,,,,@@ROW:9",
+    "Cliente previo,SKU MO-10000,HERNAN,,100001,,@@ROW:10",
+  ].join("\n"));
+
+  applyEnvioTail(book, [
+    { row: 11, values: ["Colecta de", "30/12", "", "", ""] },
+    { row: 12, values: ["Cliente parcial", "SKU MO-10001", "HERNAN", "", "100002"] },
+  ], true);
+
+  assert.equal(book.envios.some((envio) => envio.sheetRow === 11), false);
+  const partialOrder = book.envios.find((envio) => envio.sheetRow === 12);
+  assert.ok(partialOrder);
+  assert.equal(partialOrder.vuelta, "Colecta de 30/12");
+  assert.equal(partialOrder.day, "LUNES 28 DE DICIEMBRE");
+  assert.equal(partialOrder.grupo, "HERNAN");
+});
