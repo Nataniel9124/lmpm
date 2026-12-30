@@ -7,17 +7,17 @@
  * `VITE_AUTH_ENABLED` — a divergence that only shows up as a built-output
  * mismatch long after the fact. Anything that starts Vite directly bypasses it.
  *
- * Only `VITE_`-prefixed keys are honored: the file is a build flag carrier, not
- * a secret store, and only `VITE_` vars reach the browser anyway. A real
- * `process.env` entry always wins, so an explicit override still works.
+ * Only `VITE_`-prefixed keys are honored from `.grok/app-env.json`: the file is
+ * a build flag carrier, not a secret store, and only `VITE_` vars reach the
+ * browser anyway. A real `process.env` entry always wins, so an explicit
+ * override still works.
  *
- * That precedence also means the file governs this workspace only. A deployed
- * build runs with the provider's project env, where the deployer sets
- * `VITE_AUTH_ENABLED` itself (today unconditionally `"true"`), so the deployed
- * flag is the platform's, not this file's.
- *
- * Vite picks the values up because `loadEnv` prefix-matches entries already in
- * `process.env`, which is why the merge has to happen before Vite starts.
+ * Netlify keeps non-secret browser config in `[build.environment]`. Direct
+ * local builds do not automatically read that TOML section, so Netlify builds
+ * load its `VITE_` entries here before the workspace overrides. Firebase's API
+ * key is intentionally not in TOML; it must arrive from Netlify's environment.
+ * A Netlify production build fails closed if any of the six Firebase values is
+ * missing, rather than publishing a bundle that cannot initialize auth.
  */
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -26,8 +26,18 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const APP_ENV_REL_PATH = ".grok/app-env.json";
+export const NETLIFY_CONFIG_REL_PATH = "netlify.toml";
 
 const VITE_PREFIX = "VITE_";
+export const REQUIRED_FIREBASE_BUILD_ENV = [
+  "VITE_FIREBASE_API_KEY",
+  "VITE_FIREBASE_AUTH_DOMAIN",
+  "VITE_FIREBASE_PROJECT_ID",
+  "VITE_FIREBASE_STORAGE_BUCKET",
+  "VITE_FIREBASE_MESSAGING_SENDER_ID",
+  "VITE_FIREBASE_APP_ID",
+];
+const FIREBASE_BROWSER_API_KEY_PATTERN = /^AIza[0-9A-Za-z_-]{35}$/;
 
 /**
  * Parse an app-env document, keeping only `VITE_`-prefixed string entries.
@@ -60,9 +70,60 @@ export function readAppEnv(root) {
   }
 }
 
+/** Parse quoted `VITE_` string entries from Netlify's `[build.environment]`. */
+export function parseNetlifyBuildEnv(text) {
+  const env = {};
+  let inBuildEnvironment = false;
+
+  for (const line of text.split(/\r?\n/)) {
+    const section = line.match(/^\s*\[([^\]]+)\]\s*(?:#.*)?$/);
+    if (section) {
+      inBuildEnvironment = section[1].trim() === "build.environment";
+      continue;
+    }
+    if (!inBuildEnvironment) continue;
+
+    const entry = line.match(/^\s*(VITE_[A-Z0-9_]+)\s*=\s*("(?:\\.|[^"\\])*"|'[^']*')\s*(?:#.*)?$/);
+    if (!entry) continue;
+
+    let value;
+    if (entry[2].startsWith('"')) {
+      try {
+        value = JSON.parse(entry[2]);
+      } catch {
+        continue;
+      }
+    } else {
+      value = entry[2].slice(1, -1);
+    }
+    env[entry[1]] = value;
+  }
+
+  return env;
+}
+
+/** The public VITE_ entries in Netlify's build environment, or `{}` if absent. */
+export function readNetlifyBuildEnv(root) {
+  try {
+    return parseNetlifyBuildEnv(readFileSync(join(root, NETLIFY_CONFIG_REL_PATH), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
 /** File values under the process environment: an explicit override wins. */
 export function mergeAppEnv(appEnv, processEnv) {
   return { ...appEnv, ...processEnv };
+}
+
+/** Return the names of Firebase browser-config values missing from a build env. */
+export function missingFirebaseBuildEnv(env) {
+  const missing = REQUIRED_FIREBASE_BUILD_ENV.filter((key) => typeof env[key] !== "string" || !env[key].trim());
+  const apiKey = env.VITE_FIREBASE_API_KEY;
+  if (!missing.includes("VITE_FIREBASE_API_KEY") && !FIREBASE_BROWSER_API_KEY_PATTERN.test(apiKey.trim())) {
+    missing.push("VITE_FIREBASE_API_KEY (invalid format)");
+  }
+  return missing;
 }
 
 /**
@@ -110,8 +171,19 @@ function main(argv) {
     console.error("usage: node scripts/with-app-env.mjs <command> [args…]");
     process.exit(2);
   }
-  const env = mergeAppEnv(readAppEnv(projectRoot()), process.env);
+
   const root = projectRoot();
+  const isViteBuild = command === "vite" && args[0] === "build";
+  const netlifyEnv = isViteBuild ? readNetlifyBuildEnv(root) : {};
+  const env = mergeAppEnv(mergeAppEnv(netlifyEnv, readAppEnv(root)), process.env);
+  if (isViteBuild && env.NITRO_PRESET === "netlify") {
+    const missing = missingFirebaseBuildEnv(env);
+    if (missing.length) {
+      console.error(`[with-app-env] Firebase build config is incomplete; missing: ${missing.join(", ")}`);
+      process.exit(1);
+    }
+  }
+
   const viteBin = join(root, "node_modules", "vite", "bin", "vite.js");
   const executable = command === "vite" && existsSync(viteBin) ? process.execPath : command;
   const executableArgs = executable === process.execPath && command === "vite" ? [viteBin, ...args] : args;

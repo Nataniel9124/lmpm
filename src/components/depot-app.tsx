@@ -9,20 +9,14 @@ import {
   CalendarClock,
   ChevronLeft,
   ChevronRight,
-  Clock,
-  ExternalLink,
   FileSpreadsheet,
   Hammer,
   History,
-  LayoutDashboard,
-  LogOut,
-  Menu,
   Package,
   RefreshCw,
-  RotateCcw,
   Search,
-  Sprout,
   Tag,
+  Trash2,
   Truck,
   Undo2,
   UserRound,
@@ -31,6 +25,7 @@ import {
 import { redirectToLoginIfRequired, useRefetchWhenConnectorReady } from "@/lib/app-data";
 import { catchUpSheet, fetchPresence, fetchSheet, fetchSummary, sendPresence, updateArmado } from "@/lib/workbook.functions";
 import { EnviosBoard, type EnviosSheetSyncStatus } from "@/components/envios-board";
+import { AppSidebar, AppSidebarDrawer, type AppNavId, type UiTheme } from "@/components/app-sidebar";
 import { dailyPresenceDay, isNameValidForDailySession } from "@/lib/daily-presence";
 import { envioIdentityKey, envioKey } from "@/lib/marks";
 import { armadoFechaTimestamp, isOpenCaso, laneOf, stockHasDiff, todayArmadoDay } from "@/lib/parse-workbook";
@@ -50,33 +45,24 @@ import type {
 } from "@/lib/workbook-types";
 import type { LiveState } from "@/lib/firebase-sync";
 import { getAuthorizedGoogleIdToken, getFirebaseAuth, isAuthorizedGoogleUser, signInWithGoogle } from "@/lib/firebase.runtime";
-import { armadoNotificationFromEvent, dismissNotification, notificationDayLabel, notificationEventId, readDismissedNotificationIds, readNotifications, readSnoozedNotificationIds, restoreSnoozedNotification, snoozeNotification, syncNotifications, writeNotifications, type AppNotification } from "@/lib/notifications";
+import { armadoNotificationFromEvent, dismissNotification, notificationEventId, readDismissedNotificationIds, readNotifications, syncNotifications, writeNotifications, type AppNotification } from "@/lib/notifications";
 
-type NavId = "tablero" | "ayuda" | SheetId;
-type Mode = "deposito" | "oficina";
+type NavId = AppNavId;
 
 const PRESENCE_TTL_MS = 45_000;
 const LIVE_STATE_TTL_MS = 2 * 60_000;
 const USER_INACTIVITY_TIMEOUT_MS = 15 * 60_000;
 
-const NAV: { id: SheetId; name: string; group: Mode; hidden?: boolean }[] = [
-  { id: "envios", name: "ENVIOS INTERIOR", group: "deposito" },
-  { id: "armados", name: "MUEBLES ARMADOS", group: "deposito" },
-  { id: "precios", name: "LISTA DE PRECIOS", group: "oficina" },
-];
+const THEME_STORAGE_KEY = "lmpm-ui-theme";
 
-const ICONS: Record<SheetId, typeof Truck> = {
-  envios: Truck,
-  stock: Boxes,
-  armados: Hammer,
-  flex: Package,
-  devoluciones: Undo2,
-  precios: Tag,
-  reclamar: CalendarClock,
-  historico: Archive,
-  reserva: CalendarClock,
-  claveles: Sprout,
-};
+function readUiTheme(): UiTheme {
+  if (typeof window === "undefined") return "light";
+  try {
+    return window.localStorage.getItem(THEME_STORAGE_KEY) === "dark" ? "dark" : "light";
+  } catch {
+    return "light";
+  }
+}
 
 function titleDay(value: string) {
   const small = new Set(["de", "del"]);
@@ -321,6 +307,10 @@ function GoogleSignInGate({ initial }: { initial: SummaryResult }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    document.documentElement.dataset.theme = readUiTheme();
+  }, []);
+
+  useEffect(() => {
     const auth = getFirebaseAuth();
     if (!auth) {
       setError("Firebase no está configurado para este sitio. Contactá al administrador.");
@@ -397,7 +387,8 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
   const [meta, setMeta] = useState<Meta>(() => readCachedMeta(initial));
   const [summary, setSummary] = useState(() => readCachedSummary(initial));
   const [nav, setNav] = useState<NavId>("tablero");
-  const [mode, setMode] = useState<Mode>("deposito");
+  const [theme, setTheme] = useState<UiTheme>(() => readUiTheme());
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [page, setPage] = useState<SheetPayload | null>(null);
   const [loadingPage, setLoadingPage] = useState(false);
@@ -416,17 +407,20 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
   const [_presenceUsers, setPresenceUsers] = useState<PresenceUser[]>([]);
   const [isRealtimeActive, setIsRealtimeActiveState] = useState(true);
   const [notifications, setNotifications] = useState<AppNotification[]>(() => readNotifications());
-  const [snoozedNotificationIds, setSnoozedNotificationIds] = useState<Set<string>>(() => readSnoozedNotificationIds());
-  const [notificationToast, setNotificationToast] = useState<AppNotification | null>(null);
+  const [notificationToastQueue, setNotificationToastQueue] = useState<AppNotification[]>([]);
+  const [notificationToastInteracting, setNotificationToastInteracting] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [recentHistoryOpen, setRecentHistoryOpen] = useState(false);
   const [sheetSyncStatus, setSheetSyncStatus] = useState<EnviosSheetSyncStatus | null>(null);
   const sheetSyncActionRef = useRef<(() => void) | null>(null);
+  const pendingHeaderSyncRef = useRef(false);
   const registerSheetSyncAction = useCallback((action: (() => void) | null) => {
     sheetSyncActionRef.current = action;
   }, []);
-  const sheetSyncLabel = !sheetSyncStatus || !sheetSyncStatus.ready
-    ? "Cargando el estado de sincronización de Google Sheets"
+  const sheetSyncLabel = nav !== "envios"
+    ? "Ir a Envíos y sincronizar los cambios pendientes con Google Sheets"
+    : !sheetSyncStatus || !sheetSyncStatus.ready
+      ? "Cargando el estado de sincronización de Google Sheets"
     : sheetSyncStatus.syncing
       ? "Sincronizando con Google Sheets"
       : sheetSyncStatus.pendingCount > 0
@@ -434,27 +428,27 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
         : sheetSyncStatus.conflictCount > 0
           ? `${sheetSyncStatus.conflictCount} conflicto(s) de Sheets requieren resolución antes de sincronizar`
           : "Google Sheets sincronizado; no hay cambios pendientes";
-  const sheetSyncTone = !sheetSyncStatus || !sheetSyncStatus.ready
-    ? "border-line bg-card/95 text-ink"
+  const sheetSyncTone = !sheetSyncStatus
+    ? "border-emerald-700 bg-emerald-600 text-white"
+    : !sheetSyncStatus.ready
+      ? "border-line bg-card/95 text-ink"
     : sheetSyncStatus.syncing
       ? "border-orange-600 bg-orange-400 text-ink"
       : sheetSyncStatus.pendingCount > 0 || sheetSyncStatus.conflictCount > 0
         ? "border-amber-500 bg-amber-300 text-ink"
         : "border-emerald-700 bg-emerald-600 text-white";
-  const canSyncSheets = Boolean(sheetSyncStatus?.ready && !sheetSyncStatus.syncing && sheetSyncStatus.pendingCount > 0);
-  const pendingNotificationCount = notifications.filter((item) => !snoozedNotificationIds.has(item.id)).length;
-  const deferredNotificationCount = notifications.length - pendingNotificationCount;
+  const notificationToast = notificationToastQueue[0] ?? null;
   const notificationButtonRef = useRef<HTMLButtonElement | null>(null);
   const notificationPanelRef = useRef<HTMLDivElement | null>(null);
   const presenceSession = useRef<string>("");
   const lastUserActivityRef = useRef(Date.now());
   const isRealtimeActiveRef = useRef(true);
   const presenceExpiredRef = useRef(false);
-  const notificationToastTimerRef = useRef<number | null>(null);
   const pullRefreshBusyRef = useRef(false);
   const notificationSnapshotsRef = useRef(new Map<string, Envio[]>());
   const notificationOriginsRef = useRef(new Map<string, string>());
   const dismissedNotificationIdsRef = useRef(readDismissedNotificationIds());
+  const knownNotificationIdsRef = useRef(new Set(notifications.map((item) => item.id)));
   const liveStatesByDayRef = useRef(new Map<string, Map<string, LiveState>>());
   const firebasePresenceFailedRef = useRef(false);
   const transitionTimerRef = useRef<number | null>(null);
@@ -472,6 +466,76 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
   const onScriptTaskChange = useCallback((delta: 1 | -1) => {
     setScriptTaskCount((current) => Math.max(0, current + delta));
   }, []);
+
+  const enqueueNotificationToasts = useCallback((incoming: AppNotification[]) => {
+    const fresh = incoming.filter((item) => {
+      if (knownNotificationIdsRef.current.has(item.id) || dismissedNotificationIdsRef.current.has(item.id)) return false;
+      knownNotificationIdsRef.current.add(item.id);
+      return true;
+    });
+    if (fresh.length) setNotificationToastQueue((current) => [...current, ...fresh]);
+  }, []);
+
+  const archiveNotification = useCallback((item: AppNotification) => {
+    setNotifications((current) => {
+      if (current.some((notification) => notification.id === item.id)) return current;
+      const next = [item, ...current].slice(0, 100);
+      writeNotifications(next);
+      return next;
+    });
+  }, []);
+
+  const dismissOneNotification = useCallback((id: string) => {
+    dismissedNotificationIdsRef.current.add(id);
+    dismissNotification(id);
+    setNotificationToastQueue((current) => current.filter((item) => item.id !== id));
+    setNotifications((current) => {
+      if (!current.some((item) => item.id === id)) return current;
+      const next = current.filter((item) => item.id !== id);
+      writeNotifications(next);
+      return next;
+    });
+  }, []);
+
+  const dismissAllNotifications = useCallback(() => {
+    const ids = new Set([...notifications, ...notificationToastQueue].map((item) => item.id));
+    for (const id of ids) {
+      dismissedNotificationIdsRef.current.add(id);
+      dismissNotification(id);
+    }
+    writeNotifications([]);
+    setNotifications([]);
+    setNotificationToastQueue([]);
+  }, [notifications, notificationToastQueue]);
+
+  useEffect(() => {
+    if (!notificationToast || notificationToastInteracting) return;
+    const item = notificationToast;
+    const timer = window.setTimeout(() => {
+      archiveNotification(item);
+      setNotificationToastQueue((current) => current[0]?.id === item.id
+        ? current.slice(1)
+        : current.filter((candidate) => candidate.id !== item.id));
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [archiveNotification, notificationToast, notificationToastInteracting]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // El tema se mantiene en memoria si el navegador bloquea el almacenamiento local.
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    if (nav !== "envios" || !pendingHeaderSyncRef.current || !sheetSyncStatus?.ready || sheetSyncStatus.syncing) return;
+    const action = sheetSyncActionRef.current;
+    if (!action) return;
+    pendingHeaderSyncRef.current = false;
+    action();
+  }, [nav, sheetSyncStatus]);
 
   useEffect(() => {
     if (!notificationsOpen) return;
@@ -564,28 +628,10 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
       }));
     }).catch((error) => console.error("No se pudieron publicar notificaciones en Firebase", error));
 
-    setNotifications((current) => {
-      const known = new Set(current.map((item) => item.id));
-      const fresh = result.notifications.filter((item) =>
-        !known.has(item.id)
-        && !dismissedNotificationIdsRef.current.has(item.id)
-        && item.originSessionId !== presenceSession.current
-        && !notificationOriginsRef.current.has(item.id),
-      );
-      if (fresh.length === 0) return current;
-      const next = [...fresh, ...current].slice(0, 100);
-      writeNotifications(next);
-      return next;
-    });
-
-    const first = result.notifications.find((item) =>
+    enqueueNotificationToasts(result.notifications.filter((item) =>
       item.originSessionId !== presenceSession.current && !notificationOriginsRef.current.has(item.id),
-    );
-    if (!first) return;
-    setNotificationToast(first);
-    if (notificationToastTimerRef.current !== null) window.clearTimeout(notificationToastTimerRef.current);
-    notificationToastTimerRef.current = window.setTimeout(() => setNotificationToast(null), 5000);
-  }, []);
+    ));
+  }, [enqueueNotificationToasts]);
 
   const consumeArmadoEvents = useCallback((events: Array<{ id?: string; day?: string; values?: unknown; row?: unknown; kind?: string }>) => {
     const incoming = events
@@ -595,23 +641,8 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
     if (!incoming.length) return;
     void import("@/lib/firebase-sync").then((firebase) => Promise.all(incoming.map((item) => firebase.publishNotification(item))))
       .catch((error) => console.error("No se pudieron publicar avisos de Muebles Armados en Firebase", error));
-    const known = new Set(notifications.map((item) => item.id));
-    const fresh = incoming.filter((item) => !known.has(item.id) && !dismissedNotificationIdsRef.current.has(item.id));
-    if (!fresh.length) return;
-    setNotifications((current) => {
-      const currentIds = new Set(current.map((item) => item.id));
-      const additions = fresh.filter((item) => !currentIds.has(item.id));
-      if (!additions.length) return current;
-      const next = [...additions, ...current].slice(0, 100);
-      writeNotifications(next);
-      return next;
-    });
-    if (fresh.length) {
-      setNotificationToast(fresh[0]);
-      if (notificationToastTimerRef.current !== null) window.clearTimeout(notificationToastTimerRef.current);
-      notificationToastTimerRef.current = window.setTimeout(() => setNotificationToast(null), 5000);
-    }
-  }, [notifications]);
+    enqueueNotificationToasts(incoming);
+  }, [enqueueNotificationToasts]);
 
   useEffect(() => {
     if (!presenceName) return;
@@ -750,24 +781,19 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
             read: item.read,
             originSessionId: item.originSessionId,
           } satisfies AppNotification));
-        let fresh: AppNotification[] = [];
-        setNotifications((current) => {
-          const known = new Set(current.map((item) => item.id));
-          fresh = incoming.filter((item) =>
-            !known.has(item.id)
-            && !dismissedNotificationIdsRef.current.has(item.id)
-            && item.originSessionId !== presenceSession.current,
-          );
-          if (fresh.length === 0) return current;
-          const next = [...fresh, ...current].slice(0, 100);
-          writeNotifications(next);
-          return next;
-        });
-        if (!initial && fresh.length > 0) {
-          const first = fresh[0];
-          setNotificationToast(first);
-          if (notificationToastTimerRef.current !== null) window.clearTimeout(notificationToastTimerRef.current);
-          notificationToastTimerRef.current = window.setTimeout(() => setNotificationToast(null), 5000);
+        const external = incoming.filter((item) => item.originSessionId !== presenceSession.current);
+        if (initial) {
+          setNotifications((current) => {
+            const known = new Set([...knownNotificationIdsRef.current, ...current.map((item) => item.id)]);
+            const fresh = external.filter((item) => !known.has(item.id) && !dismissedNotificationIdsRef.current.has(item.id));
+            if (fresh.length === 0) return current;
+            for (const item of fresh) knownNotificationIdsRef.current.add(item.id);
+            const next = [...fresh, ...current].slice(0, 100);
+            writeNotifications(next);
+            return next;
+          });
+        } else {
+          enqueueNotificationToasts(external);
         }
       }, (error) => {
         console.error("No se pudo escuchar las notificaciones de Firebase", error);
@@ -777,7 +803,7 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
       stopped = true;
       unsubscribe();
     };
-  }, [isRealtimeActive, presenceName]);
+  }, [enqueueNotificationToasts, isRealtimeActive, presenceName]);
 
   function confirmPresenceName() {
     const clean = presenceInput.trim().replace(/\s+/g, " ").slice(0, 40);
@@ -906,7 +932,6 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
 
   useEffect(() => () => {
     if (transitionTimerRef.current !== null) window.clearTimeout(transitionTimerRef.current);
-    if (notificationToastTimerRef.current !== null) window.clearTimeout(notificationToastTimerRef.current);
   }, []);
 
   useEffect(() => {
@@ -1029,11 +1054,6 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
   useRefetchWhenConnectorReady(meta.pending, refresh);
 
   useEffect(() => {
-    const saved = window.localStorage.getItem("pys-modo");
-    if (saved === "oficina" || saved === "deposito") setMode(saved);
-  }, []);
-
-  useEffect(() => {
     if (nav === "tablero") {
       if (pageRef.current) void refresh(false);
       return;
@@ -1092,18 +1112,16 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
     if (next !== nav || (next !== "envios" && next !== "armados")) setDay(undefined);
   }
 
-  function changeMode(next: Mode) {
-    setMode(next);
-    window.localStorage.setItem("pys-modo", next);
+  function requestHeaderSync() {
+    setNotificationsOpen(false);
+    setRecentHistoryOpen(false);
+    pendingHeaderSyncRef.current = true;
+    if (nav !== "envios") openNav("envios");
+    else if (sheetSyncStatus?.ready && !sheetSyncStatus.syncing && sheetSyncActionRef.current) {
+      pendingHeaderSyncRef.current = false;
+      sheetSyncActionRef.current();
+    }
   }
-
-  const ordered = useMemo(() => {
-    const first = NAV.filter((item) => item.group === mode);
-    const second = NAV.filter((item) => item.group !== mode);
-    return [...first, ...second];
-  }, [mode]);
-
-  const activeName = nav === "tablero" ? "Tablero" : nav === "ayuda" ? "Guía de ayuda" : (NAV.find((item) => item.id === nav)?.name ?? "");
 
   return (
     <div className="min-h-screen overscroll-y-contain bg-paper text-ink">
@@ -1118,48 +1136,28 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
           </form>
         </div>
       ) : null}
-      <div className="mx-auto flex max-w-6xl">
-        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-card p-4 md:flex">
-          <Brand />
-          <ModeSwitch mode={mode} onChange={changeMode} />
-          <NavList current={nav} items={ordered} counts={summary.counts} onOpen={openNav} />
-        </aside>
+      <div className="mx-auto flex max-w-[1500px]">
+        <AppSidebar
+          current={nav}
+          counts={summary.counts}
+          fileUrl={meta.fileUrl}
+          userName={presenceName || googleIdentity.displayName}
+          userEmail={googleIdentity.email}
+          theme={theme}
+          onThemeChange={setTheme}
+          onOpen={openNav}
+          onSignOut={onSignOut}
+          collapsed={sidebarCollapsed}
+        />
         <div className="min-w-0 flex-1">
-          <header className="sticky top-0 z-20 border-b border-deposito/30 bg-deposito/50 px-4 py-3 backdrop-blur-lg">
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <button
-                type="button"
-                className="inline-flex size-10 items-center justify-center rounded-xl border border-line/80 bg-card/95 md:hidden"
-                onClick={() => setMenuOpen(true)}
-                aria-label="Abrir hojas"
-              >
-                <Menu className="size-5" />
-              </button>
-              <div className="hidden min-w-0 flex-1 md:block">
-                <p className="truncate text-xs font-bold tracking-wide text-muted uppercase">
-                  {mode === "deposito" ? "Depósito" : "Oficina"}
-                </p>
-                <h1 className="truncate text-xl font-bold">{activeName}</h1>
-              </div>
-              <div className="relative flex items-center gap-1 sm:gap-2">
-                {nav === "envios" ? <button
+          <header className="app-header sticky top-0 z-20 px-3 py-2.5 sm:px-4">
+            <div className="flex min-h-11 items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+                <button
                   type="button"
-                  onClick={() => {
-                    setNotificationsOpen(false);
-                    setRecentHistoryOpen((value) => !value);
-                  }}
-                  className={`inline-flex min-h-10 min-w-10 items-center justify-center gap-2 rounded-xl border border-line/80 bg-card/95 px-2 text-sm font-bold sm:min-h-11 sm:px-3 ${recentHistoryOpen ? "!border-deposito !bg-deposito-soft text-deposito" : ""}`}
-                  aria-label="Historial de cambios de estado"
-                  aria-expanded={recentHistoryOpen}
-                >
-                  <History className="size-5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Historial</span>
-                </button> : null}
-                {nav === "envios" ? <button
-                  type="button"
-                  onClick={() => sheetSyncActionRef.current?.()}
-                  disabled={!canSyncSheets}
-                  className={`relative inline-flex min-h-10 min-w-10 items-center justify-center gap-2 rounded-xl border px-2 text-sm font-bold shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink sm:min-h-11 ${sheetSyncTone} disabled:cursor-not-allowed`}
+                  onClick={requestHeaderSync}
+                  disabled={Boolean(sheetSyncStatus?.syncing)}
+                  className={`relative inline-flex min-h-10 min-w-10 items-center justify-center gap-2 rounded-xl border px-2 text-sm font-bold shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink sm:min-h-11 sm:px-3 ${sheetSyncTone} disabled:cursor-wait`}
                   aria-label={sheetSyncLabel}
                   title={sheetSyncLabel}
                   aria-busy={Boolean(sheetSyncStatus?.syncing)}
@@ -1168,9 +1166,10 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
                     <FileSpreadsheet className="size-5" aria-hidden="true" />
                     <RefreshCw className={`absolute -bottom-1 -right-1 size-3 rounded-full bg-card p-[1px] ${sheetSyncStatus?.syncing ? "animate-spin motion-reduce:animate-none" : ""}`} aria-hidden="true" />
                   </span>
-                  <span className="hidden lg:inline">Sheets</span>
+                  <span className="hidden md:inline">Sincronizar</span>
                   {sheetSyncStatus && (sheetSyncStatus.pendingCount > 0 || sheetSyncStatus.conflictCount > 0) ? <span className="absolute -right-1 -top-1 min-w-5 rounded-full border border-line bg-card px-1 text-center text-xs font-bold text-ink">{sheetSyncStatus.pendingCount > 0 ? (sheetSyncStatus.pendingCount > 99 ? "99+" : sheetSyncStatus.pendingCount) : "!"}</span> : null}
-                </button> : null}
+                </button>
+                <ScriptStatusLights status={scriptTaskCount > 0 || syncing || loadingPage || meta.pending ? "updating" : meta.live && meta.script && !meta.scriptError ? "live" : "disconnected"} />
                 <button
                   type="button"
                   ref={notificationButtonRef}
@@ -1179,42 +1178,55 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
                     setNotificationsOpen((value) => !value);
                   }}
                   className="relative inline-flex size-10 items-center justify-center rounded-xl border border-line/80 bg-card/95 sm:size-11"
-                  aria-label={`Notificaciones: ${pendingNotificationCount} pendientes y ${deferredNotificationCount} guardadas para después`}
+                  aria-label={`Notificaciones: ${notifications.length} avisos`}
                   aria-expanded={notificationsOpen}
                 >
                   <Bell className="size-5" />
-                  {notifications.length > 0 ? <span className={`absolute -right-1 -top-1 min-w-5 rounded-full px-1 text-center text-xs font-bold ${pendingNotificationCount > 0 ? "bg-red-600 text-white" : "bg-amber-300 text-ink"}`}>{notifications.length > 99 ? "99+" : notifications.length}</span> : null}
+                  {notifications.length > 0 ? <span className="absolute -right-1 -top-1 min-w-5 rounded-full bg-red-600 px-1 text-center text-xs font-bold text-white">{notifications.length > 99 ? "99+" : notifications.length}</span> : null}
                 </button>
-                <button type="button" onClick={onSignOut} className="inline-flex size-10 items-center justify-center rounded-xl border border-line/80 bg-card/95 sm:size-11" aria-label="Cerrar sesión de Google" title={googleIdentity.email}>
-                  <LogOut className="size-4" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotificationsOpen(false);
+                    if (nav !== "envios") {
+                      openNav("envios");
+                      setRecentHistoryOpen(true);
+                    } else {
+                      setRecentHistoryOpen((value) => !value);
+                    }
+                  }}
+                  className={`inline-flex min-h-10 min-w-10 items-center justify-center gap-2 rounded-xl border border-line bg-card px-2 text-sm font-bold sm:min-h-11 sm:px-3 ${nav === "envios" && recentHistoryOpen ? "border-deposito bg-deposito-soft text-deposito" : ""}`}
+                  aria-label="Historial de cambios de estado"
+                  aria-expanded={nav === "envios" && recentHistoryOpen}
+                >
+                  <History className="size-5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Historial</span>
                 </button>
               </div>
-              {nav !== "ayuda" ? <a
-                href={meta.fileUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex min-h-10 min-w-10 items-center justify-center gap-1 rounded-xl bg-deposito px-2 text-sm font-bold text-paper sm:min-h-11 sm:px-3"
-              >
-                <span className="hidden sm:inline">Ver hoja</span>
-                <ExternalLink className="size-4" aria-hidden="true" />
-              </a> : null}
-            </div>
-            <div className="mt-2 flex min-h-5 items-center justify-between gap-3">
-              <ScriptStatusLights status={scriptTaskCount > 0 || syncing || loadingPage || meta.pending ? "updating" : meta.live && meta.script && !meta.scriptError ? "live" : "disconnected"} />
-              {stamp(meta.updatedAt) ? <span className="text-xs text-muted">Actualizado {stamp(meta.updatedAt)}</span> : null}
+              <div className="flex shrink-0 items-center gap-2">
+                {stamp(meta.updatedAt) ? <span className="hidden text-xs text-muted xl:inline">Actualizado {stamp(meta.updatedAt)}</span> : null}
+                <button
+                  type="button"
+                  className="app-logo-toggle"
+                  onClick={() => {
+                    if (window.matchMedia("(min-width: 768px)").matches) setSidebarCollapsed((value) => !value);
+                    else setMenuOpen((value) => !value);
+                  }}
+                  aria-label="Abrir o alternar la navegación LMPM"
+                  aria-controls="desktop-navigation mobile-navigation"
+                  title="Alternar menú LMPM"
+                >
+                  <Package className="size-5" aria-hidden="true" />
+                  <span className="hidden sm:inline">LMPM</span>
+                </button>
+              </div>
             </div>
           </header>
-          {notificationsOpen ? <NotificationPanel items={notifications} snoozedIds={snoozedNotificationIds} panelRef={notificationPanelRef} onSnooze={(id) => setSnoozedNotificationIds(snoozeNotification(id))} onRestore={(id) => setSnoozedNotificationIds(restoreSnoozedNotification(id))} onDelete={(id) => {
-            dismissedNotificationIdsRef.current.add(id);
-            setSnoozedNotificationIds(restoreSnoozedNotification(id));
-            dismissNotification(id);
-            setNotifications((current) => {
-              const next = current.filter((item) => item.id !== id);
-              writeNotifications(next);
-              return next;
-            });
-          }} /> : null}
-          {notificationToast ? <NotificationToast item={notificationToast} /> : null}
+          {notificationsOpen ? <NotificationPanel items={notifications} panelRef={notificationPanelRef} onDelete={dismissOneNotification} onDeleteAll={dismissAllNotifications} /> : null}
+          {notificationToast ? <NotificationToast item={notificationToast} onSave={(item) => {
+            archiveNotification(item);
+            setNotificationToastQueue((current) => current.filter((candidate) => candidate.id !== item.id));
+          }} onDelete={dismissOneNotification} onInteractionChange={setNotificationToastInteracting} /> : null}
           {meta.scriptError ? <p className="px-4 pt-3 text-sm text-alert">{meta.scriptError}</p> : null}
           {meta.loginUrl ? (
             <div className="px-4 pt-4">
@@ -1234,14 +1246,14 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
               </button>
             </div>
           ) : null}
-          <main className="px-4 py-4">
+          <main className="section-canvas px-4 py-4" data-section={nav === "envios" ? "envios" : nav === "armados" ? "armados" : nav === "precios" ? "precios" : "tablero"}>
             {nav === "ayuda" ? (
               <HelpGuide onOpen={openNav} />
             ) : nav === "tablero" ? (
               <Tablero
                 summary={summary}
-                mode={mode}
                 onOpen={openNav}
+                onGuide={() => openNav("ayuda")}
               />
             ) : loadingPage && (!page || page.sheet !== nav) ? (
               <p className="text-sm text-muted">Cargando este listado…</p>
@@ -1293,23 +1305,19 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
           </main>
         </div>
       </div>
-      {menuOpen ? (
-        <div className="fixed inset-0 z-30 bg-ink/40 md:hidden" onClick={() => setMenuOpen(false)}>
-          <div
-            className="flex h-full w-72 flex-col gap-4 overflow-y-auto bg-card p-4"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <Brand />
-              <button type="button" className="inline-flex size-11 items-center justify-center" onClick={() => setMenuOpen(false)} aria-label="Cerrar">
-                <X className="size-5" />
-              </button>
-            </div>
-            <ModeSwitch mode={mode} onChange={changeMode} />
-            <NavList current={nav} items={ordered} counts={summary.counts} onOpen={openNav} />
-          </div>
-        </div>
-      ) : null}
+      <AppSidebarDrawer
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        current={nav}
+        counts={summary.counts}
+        fileUrl={meta.fileUrl}
+        userName={presenceName || googleIdentity.displayName}
+        userEmail={googleIdentity.email}
+        theme={theme}
+        onThemeChange={setTheme}
+        onOpen={openNav}
+        onSignOut={onSignOut}
+      />
     </div>
   );
 }
@@ -1323,177 +1331,150 @@ function ScriptStatusLights({ status }: { status: "disconnected" | "updating" | 
 }
 
 function notificationText(item: AppNotification) {
-  const when = notificationDayLabel(item.day);
+  const product = [item.sku && `SKU ${item.sku}`, item.mueble].filter(Boolean).join(" · ");
   if (item.kind === "armado") {
-    const product = [item.sku && `SKU ${item.sku}`, item.mueble].filter(Boolean).join(" · ") || "mueble nuevo";
-    return `Nuevo mueble para armar: ${product}${item.venta ? ` · Venta ${item.venta}` : ""} · despacho ${when}.`;
+    return `${product || "Nuevo mueble para armar"}${item.venta ? ` · Venta ${item.venta}` : ""}`;
   }
   if (item.kind === "cancelado") {
-    const product = [item.sku, item.mueble].filter(Boolean).join(" — ") || "mueble sin descripción";
-    return `Cancelado: ${product}. Transporte ${item.trans || "sin transporte"} · ${when}.`;
+    return `Pedido cancelado${product ? ` · ${product}` : ""}${item.venta ? ` · Venta ${item.venta}` : ""}`;
   }
   const noun = item.count === 1 ? "pedido nuevo" : "pedidos nuevos";
-  return `Se cargaron ${item.count} ${noun} para ${item.trans || "sin transporte"} · ${when}.`;
+  const details = item.count === 1 ? [product, item.venta && `Venta ${item.venta}`].filter(Boolean).join(" · ") : "";
+  return [`${item.count} ${noun}`, item.trans || "Sin transporte", details].filter(Boolean).join(" · ");
 }
 
-function NotificationPanel({ items, snoozedIds, onDelete, onSnooze, onRestore, panelRef }: { items: AppNotification[]; snoozedIds: Set<string>; onDelete: (id: string) => void; onSnooze: (id: string) => void; onRestore: (id: string) => void; panelRef: RefObject<HTMLDivElement | null> }) {
-  const pending = items.filter((item) => !snoozedIds.has(item.id));
-  const deferred = items.filter((item) => snoozedIds.has(item.id));
+function notificationKindLabel(kind: AppNotification["kind"]) {
+  return kind === "armado" ? "MUEBLES ARMADOS" : kind === "cancelado" ? "CANCELADOS" : "ENVIOS";
+}
+
+function notificationTime(item: AppNotification) {
+  const date = new Date(item.createdAt);
+  return Number.isNaN(date.getTime()) ? "" : new Intl.DateTimeFormat("es-AR", { hour: "2-digit", minute: "2-digit" }).format(date);
+}
+
+function NotificationPanel({ items, onDelete, onDeleteAll, panelRef }: { items: AppNotification[]; onDelete: (id: string) => void; onDeleteAll: () => void; panelRef: RefObject<HTMLDivElement | null> }) {
   return (
-    <div ref={panelRef} className="fixed left-2 right-2 top-20 z-[60] max-h-[calc(100vh-6rem)] overflow-y-auto rounded-2xl border border-line bg-card p-2 shadow-xl sm:left-auto sm:right-4 sm:top-24 sm:w-[22rem]">
-      <div className="flex items-center justify-between gap-2 px-2 py-1">
-        <p className="font-bold">Notificaciones</p>
-        {pending.length ? <span className="rounded-full bg-deposito-soft px-2 py-0.5 text-xs font-bold text-deposito">{pending.length} nueva(s)</span> : null}
-      </div>
-      {pending.length ? <div className="flex max-h-80 flex-col gap-2 overflow-y-auto p-1">
-        {pending.map((item) => <NotificationCard key={item.id} item={item} deferred={false} onDelete={onDelete} onSnooze={onSnooze} onRestore={onRestore} />)}
-      </div> : <p className="px-2 py-3 text-center text-sm text-muted">{items.length ? "No hay notificaciones pendientes." : "No hay notificaciones."}</p>}
-      {deferred.length ? <details className="mt-2 rounded-xl border border-line bg-paper/70">
-        <summary className="cursor-pointer px-3 py-2 text-sm font-bold">Guardadas para ver después ({deferred.length})</summary>
-        <div className="flex max-h-80 flex-col gap-2 overflow-y-auto p-2 pt-0">
-          {deferred.map((item) => <NotificationCard key={item.id} item={item} deferred onDelete={onDelete} onSnooze={onSnooze} onRestore={onRestore} />)}
+    <div ref={panelRef} className="notification-panel" role="dialog" aria-label="Notificaciones">
+      <div className="notification-panel-header">
+        <div>
+          <p className="font-bold">Notificaciones</p>
+          <p className="text-xs text-muted">{items.length} aviso{items.length === 1 ? "" : "s"}</p>
         </div>
-      </details> : null}
+        <button type="button" className="notification-clear-all" onClick={onDeleteAll} disabled={!items.length}>
+          <Trash2 className="size-4" aria-hidden="true" /> Eliminar todas
+        </button>
+      </div>
+      <div className="notification-list">
+        {items.length ? items.map((item) => <NotificationGestureCard key={item.id} item={item} variant="inbox" onDelete={onDelete} />)
+          : <p className="notification-empty">Sin notificaciones pendientes</p>}
+      </div>
     </div>
   );
 }
 
-function NotificationCard({ item, deferred, onDelete, onSnooze, onRestore }: { item: AppNotification; deferred: boolean; onDelete: (id: string) => void; onSnooze: (id: string) => void; onRestore: (id: string) => void }) {
-  const start = useRef<{ x: number; y: number } | null>(null);
+function NotificationGestureCard({ item, variant, onSave, onDelete, onInteractionChange }: {
+  item: AppNotification;
+  variant: "toast" | "inbox";
+  onSave?: (item: AppNotification) => void;
+  onDelete: (id: string) => void;
+  onInteractionChange?: (active: boolean) => void;
+}) {
+  const start = useRef<{ x: number; y: number; width: number; pointerId: number } | null>(null);
   const [offset, setOffset] = useState(0);
-  const color = item.kind === "armado" ? "bg-yellow-300 text-ink" : item.kind === "cancelado" ? "bg-red-600 text-white" : "bg-deposito text-white";
-  const actionBg = item.kind === "armado" ? "bg-white/70 text-ink" : "bg-white/20 text-white";
-  function end(dx: number) {
+  const [dragging, setDragging] = useState(false);
+  function resetGesture() {
     start.current = null;
+    setDragging(false);
     setOffset(0);
-    if (dx <= -72 && !deferred) onSnooze(item.id);
-    else if (dx >= 72) onDelete(item.id);
+    onInteractionChange?.(false);
   }
-  return <div className="relative overflow-hidden rounded-xl" style={{ touchAction: "pan-y" }} onPointerDown={(event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === "mouse" || (event.target instanceof Element && event.target.closest("button"))) return;
-    start.current = { x: event.clientX, y: event.clientY };
+  function finishGesture(dx: number) {
+    const gesture = start.current;
+    start.current = null;
+    setDragging(false);
+    if (!gesture) {
+      setOffset(0);
+      onInteractionChange?.(false);
+      return;
+    }
+    const threshold = Math.max(90, gesture.width * 0.3);
+    const validDirection = variant === "toast" || dx > 0;
+    if (!validDirection || Math.abs(dx) < threshold) {
+      setOffset(0);
+      onInteractionChange?.(false);
+      return;
+    }
+    const direction = dx < 0 ? -1 : 1;
+    setOffset(direction * (window.innerWidth || gesture.width));
+    window.setTimeout(() => {
+      onInteractionChange?.(false);
+      if (variant === "toast" && direction < 0) onSave?.(item);
+      else onDelete(item.id);
+    }, 210);
+  }
+  return <div className={`notification-gesture notification-gesture-${variant}`} style={{ touchAction: "pan-y" }} onPointerDown={(event: ReactPointerEvent<HTMLDivElement>) => {
+    if ((event.pointerType === "mouse" && event.button !== 0) || (event.target instanceof Element && event.target.closest("button"))) return;
+    start.current = { x: event.clientX, y: event.clientY, width: event.currentTarget.getBoundingClientRect().width, pointerId: event.pointerId };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    onInteractionChange?.(true);
   }} onPointerMove={(event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!start.current) return;
-    const dx = event.clientX - start.current.x;
-    const dy = event.clientY - start.current.y;
-    if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 10) { start.current = null; return; }
-    if (Math.abs(dx) > 8) { event.preventDefault(); setOffset(Math.max(-110, Math.min(110, dx))); }
-  }} onPointerUp={(event: ReactPointerEvent<HTMLDivElement>) => { if (start.current) end(event.clientX - start.current.x); }} onPointerCancel={() => { start.current = null; setOffset(0); }}>
-    <div className="absolute inset-y-0 left-0 flex w-28 items-center gap-1 rounded-l-xl bg-red-700 pl-2 text-xs font-bold text-white" aria-hidden="true"><X className="size-4 shrink-0" />Eliminar</div>
-    <div className="absolute inset-y-0 right-0 flex w-32 items-center justify-end gap-1 rounded-r-xl bg-amber-300 pr-2 text-xs font-bold text-ink" aria-hidden="true">{deferred ? "Ya guardada" : "Ver después"}<Clock className="size-4 shrink-0" /></div>
-    <article className={`relative flex min-h-16 items-center gap-2 rounded-xl px-3 py-2 text-sm font-bold ${color}`} style={{ transform: `translateX(${offset}px)`, transition: offset ? "none" : "transform 160ms ease-out" }}>
-      <p className="min-w-0 flex-1">{notificationText(item)}</p>
-      <button type="button" onClick={() => (deferred ? onRestore : onSnooze)(item.id)} className={`grid size-10 shrink-0 place-items-center rounded-lg ${actionBg}`} aria-label={deferred ? "Volver a notificaciones pendientes" : "Guardar notificación para después"} title={deferred ? "Volver a pendientes" : "Guardar para después"}>{deferred ? <RotateCcw className="size-5" /> : <Clock className="size-5" />}</button>
-      <button type="button" onClick={() => onDelete(item.id)} className={`grid size-10 shrink-0 place-items-center rounded-lg ${actionBg}`} aria-label="Eliminar notificación" title="Eliminar"><X className="size-5" /></button>
+    const gesture = start.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    const dx = event.clientX - gesture.x;
+    const dy = event.clientY - gesture.y;
+    if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 10) { resetGesture(); return; }
+    if (Math.abs(dx) > 8) {
+      setDragging(true);
+      const move = variant === "inbox" ? Math.max(0, dx) : dx;
+      setOffset(Math.max(-gesture.width, Math.min(gesture.width, move)));
+    }
+  }} onPointerUp={(event: ReactPointerEvent<HTMLDivElement>) => {
+    const gesture = start.current;
+    if (gesture?.pointerId === event.pointerId) finishGesture(event.clientX - gesture.x);
+  }} onPointerCancel={resetGesture}>
+    <div className="notification-swipe-feedback notification-swipe-feedback-discard" aria-hidden="true"><Trash2 className="size-4" />Descartar</div>
+    {variant === "toast" ? <div className="notification-swipe-feedback notification-swipe-feedback-save" aria-hidden="true"><Archive className="size-4" />Guardar</div> : null}
+    <article className={`notification-card notification-tone-${item.kind} ${dragging ? "notification-card-dragging" : ""}`} style={{ transform: `translateX(${offset}px)` }}>
+      <div className="notification-card-main">
+        <span className="notification-type-icon" aria-hidden="true">{item.kind === "armado" ? <Hammer className="size-4" /> : item.kind === "nuevo" ? <Truck className="size-4" /> : <X className="size-4" />}</span>
+        <div className="min-w-0 flex-1">
+          <p className="notification-type-label">{notificationKindLabel(item.kind)}</p>
+          <p className="notification-message">{notificationText(item)}</p>
+        </div>
+        {notificationTime(item) ? <time className="notification-time" dateTime={item.createdAt}>{notificationTime(item)}</time> : null}
+      </div>
+      <div className="notification-card-actions">
+        {variant === "toast" ? <>
+          <button type="button" onClick={() => onSave?.(item)} aria-label="Guardar aviso en la campanita"><Archive className="size-4" /><span>Guardar</span></button>
+          <button type="button" onClick={() => onDelete(item.id)} aria-label="Descartar aviso"><X className="size-4" /><span>Descartar</span></button>
+        </> : <button type="button" onClick={() => onDelete(item.id)} aria-label="Eliminar notificación"><X className="size-5" /></button>}
+      </div>
     </article>
   </div>;
 }
 
-function NotificationToast({ item }: { item: AppNotification }) {
+function NotificationToast({ item, onSave, onDelete, onInteractionChange }: {
+  item: AppNotification;
+  onSave: (item: AppNotification) => void;
+  onDelete: (id: string) => void;
+  onInteractionChange: (active: boolean) => void;
+}) {
   return (
-    <div
-      className={`pointer-events-none fixed left-2 right-2 top-20 z-[60] mx-auto w-auto max-w-xl rounded-xl px-4 py-3 text-center text-sm font-bold shadow-lg sm:left-4 sm:right-4 sm:top-24 ${item.kind === "armado" ? "bg-yellow-300 text-ink" : item.kind === "cancelado" ? "bg-red-600 text-white" : "bg-deposito text-white"}`}
-      role="status"
-      aria-live="polite"
-    >
-      {notificationText(item)}
+    <div className="notification-toast-layer" role="status" aria-live="polite">
+      <NotificationGestureCard item={item} variant="toast" onSave={onSave} onDelete={onDelete} onInteractionChange={onInteractionChange} />
     </div>
   );
 }
 
 function Brand() {
   return (
-    <div>
-      <p className="text-lg font-bold leading-tight">PRECIOS Y STOCK</p>
-      <p className="text-sm text-muted">La misma hoja, más clara</p>
+    <div className="app-brand" aria-label="LMPM, Lo mismo, pero mejor">
+      <span className="app-brand-icon" aria-hidden="true"><Package className="size-5" /></span>
+      <span className="app-brand-copy min-w-0">
+        <span className="block text-lg font-bold leading-tight">LMPM</span>
+        <span className="block text-sm text-muted">Lo mismo, pero mejor</span>
+      </span>
     </div>
-  );
-}
-
-function ModeSwitch({ mode, onChange }: { mode: Mode; onChange: (mode: Mode) => void }) {
-  return (
-    <div className="grid grid-cols-2 gap-1 rounded-xl bg-paper p-1">
-      {(["deposito", "oficina"] as const).map((item) => (
-        <button
-          key={item}
-          type="button"
-          onClick={() => onChange(item)}
-          className={`min-h-11 rounded-lg text-sm font-bold ${mode === item ? "bg-deposito text-paper" : "text-muted"}`}
-        >
-          {item === "deposito" ? "Depósito" : "Oficina"}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function NavList({
-  current,
-  items,
-  counts,
-  onOpen,
-}: {
-  current: NavId;
-  items: typeof NAV;
-  counts: SummaryResult["summary"]["counts"];
-  onOpen: (id: NavId) => void;
-}) {
-  let lastGroup: Mode | "" = "";
-  return (
-    <nav className="flex flex-col gap-1">
-      <button
-        type="button"
-        onClick={() => onOpen("tablero")}
-        className={`flex min-h-11 items-center gap-2 rounded-xl px-3 text-left text-sm font-bold ${current === "tablero" ? "bg-deposito text-paper" : "hover:bg-paper"}`}
-      >
-        <LayoutDashboard className="size-4 shrink-0" aria-hidden="true" />
-        Tablero
-      </button>
-      {items.map((item) => {
-        const showHead = item.group !== lastGroup;
-        lastGroup = item.group;
-        const Icon = ICONS[item.id];
-        const badge =
-          item.id === "envios"
-            ? counts.enviosUltimoDia
-            : item.id === "stock"
-              ? counts.diferencias
-              : item.id === "devoluciones"
-                ? counts.abiertas
-                : item.id === "armados"
-                  ? counts.armadosPendientes
-                  : undefined;
-        return (
-          <div key={item.id}>
-            {showHead ? (
-              <p className="px-3 pt-3 pb-1 text-xs font-bold tracking-wide text-muted uppercase">
-                {item.group === "deposito" ? "Movimiento de depósito" : "Administrativo"}
-              </p>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => onOpen(item.id)}
-              className={`flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-sm font-bold ${current === item.id ? "bg-deposito text-paper" : "hover:bg-paper"}`}
-            >
-              <Icon className="size-4 shrink-0" aria-hidden="true" />
-              <span className="min-w-0 flex-1 leading-tight">{item.name}</span>
-              {badge != null ? <span className={current === item.id ? "text-paper" : "text-oficina"}>{badge}</span> : null}
-            </button>
-            {item.hidden ? <p className="px-3 text-xs text-muted">Oculta en la hoja</p> : null}
-          </div>
-        );
-      })}
-      <div className="mt-3 border-t border-line pt-3">
-        <button
-          type="button"
-          onClick={() => onOpen("ayuda")}
-          className={`flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-sm font-bold ${current === "ayuda" ? "bg-deposito text-paper" : "hover:bg-paper"}`}
-        >
-          <BookOpen className="size-4 shrink-0" aria-hidden="true" />
-          Guía de ayuda
-        </button>
-      </div>
-    </nav>
   );
 }
 
@@ -1578,38 +1559,71 @@ function HelpColor({ color, label }: { color: string; label: string }) {
 
 function Tablero({
   summary,
-  mode,
   onOpen,
+  onGuide,
 }: {
   summary: SummaryResult["summary"];
-  mode: Mode;
   onOpen: (id: NavId) => void;
+  onGuide: () => void;
 }) {
-  const cards =
-    mode === "deposito"
-      ? [
-          { id: "envios" as const, label: "Envíos de hoy", value: summary.counts.enviosUltimoDia, hint: titleDay(summary.ultimoDia) },
-          { id: "armados" as const, label: "Armados sin entregar", value: summary.counts.armadosPendientes, hint: `${summary.counts.armados} en la hoja` },
-        ]
-      : [
-          { id: "precios" as const, label: "Precios cargados", value: summary.counts.precios, hint: "Lista local" },
-        ];
+  const featured: { id: NavId; label: string; value: number; hint: string; icon: typeof Truck }[] = [
+    { id: "envios", label: "Envíos de hoy", value: summary.counts.enviosUltimoDia, hint: summary.ultimoDia ? titleDay(summary.ultimoDia) : "Sin fecha de referencia", icon: Truck },
+    { id: "armados", label: "Muebles armados sin entregar", value: summary.counts.armadosPendientes, hint: `${summary.counts.armados.toLocaleString("es-AR")} en la hoja`, icon: Hammer },
+    { id: "precios", label: "Precios cargados", value: summary.counts.precios, hint: "Registros en la lista de precios", icon: Tag },
+  ];
+  const overview: { id: NavId; label: string; value: number; hint: string; icon: typeof Truck }[] = [
+    { id: "stock", label: "Stock", value: summary.counts.stock, hint: "registros de inventario", icon: Boxes },
+    { id: "stock", label: "Diferencias de stock", value: summary.counts.diferencias, hint: "para revisar", icon: Boxes },
+    { id: "devoluciones", label: "Devoluciones", value: summary.counts.devoluciones, hint: `${summary.counts.abiertas.toLocaleString("es-AR")} abiertas`, icon: Undo2 },
+    { id: "devoluciones", label: "Casos abiertos", value: summary.counts.abiertas, hint: "devoluciones en seguimiento", icon: CalendarClock },
+    { id: "armados", label: "Muebles armados", value: summary.counts.armados, hint: "registros en la hoja", icon: Hammer },
+    { id: "reclamar", label: "Reclamos", value: summary.counts.reclamar, hint: "casos en seguimiento", icon: CalendarClock },
+    { id: "historico", label: "Histórico", value: summary.counts.historico, hint: "registros anteriores", icon: Archive },
+    { id: "reserva", label: "Reservas", value: summary.counts.reserva, hint: "registros disponibles", icon: CalendarClock },
+    { id: "flex", label: "Flex", value: summary.counts.flex, hint: "productos en el listado", icon: Package },
+  ];
   return (
-    <div className="flex flex-col gap-4">
-      <div className="grid gap-3 sm:grid-cols-2">
-        {cards.map((card) => (
-          <button
-            key={card.id}
-            type="button"
-            onClick={() => onOpen(card.id)}
-            className="rounded-2xl border border-line bg-card p-4 text-left"
-          >
-            <p className="text-sm text-muted">{card.label}</p>
-            <p className="text-4xl font-bold">{card.value}</p>
-            <p className="text-sm text-muted">{card.hint}</p>
-          </button>
-        ))}
-      </div>
+    <div className="mx-auto flex max-w-6xl flex-col gap-7">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-muted">LMPM · Resumen operativo</p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">Tablero</h1>
+        </div>
+        <button type="button" onClick={onGuide} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-line bg-card px-3 text-sm font-semibold text-ink shadow-sm">
+          <BookOpen className="size-4" aria-hidden="true" /> Guía de ayuda
+        </button>
+      </header>
+
+      <section aria-label="Indicadores principales" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {featured.map((card) => {
+          const Icon = card.icon;
+          return <button key={card.id} type="button" onClick={() => onOpen(card.id)} className="dashboard-card group min-h-36 p-4 text-left sm:p-5">
+            <span className="flex items-start justify-between gap-3">
+              <span className="text-sm font-semibold text-muted">{card.label}</span>
+              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-deposito-soft text-deposito"><Icon className="size-5" aria-hidden="true" /></span>
+            </span>
+            <span className="mt-3 block text-3xl font-bold tracking-tight tabular-nums sm:text-4xl">{card.value.toLocaleString("es-AR")}</span>
+            <span className="mt-1 block text-sm text-muted">{card.hint}</span>
+          </button>;
+        })}
+      </section>
+
+      <section aria-label="Totales generales">
+        <h2 className="mb-3 text-lg font-bold">Totales generales</h2>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {overview.map((card) => {
+            const Icon = card.icon;
+            return <button key={`${card.id}-${card.label}`} type="button" onClick={() => onOpen(card.id)} className="dashboard-card flex min-h-24 items-center gap-3 p-3.5 text-left">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-line bg-paper text-muted"><Icon className="size-5" aria-hidden="true" /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-semibold text-muted">{card.label}</span>
+                <span className="mt-0.5 block text-2xl font-bold tabular-nums">{card.value.toLocaleString("es-AR")}</span>
+                <span className="block truncate text-xs text-muted">{card.hint}</span>
+              </span>
+            </button>;
+          })}
+        </div>
+      </section>
     </div>
   );
 }

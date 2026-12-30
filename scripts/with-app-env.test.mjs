@@ -7,6 +7,10 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 import {
   APP_ENV_REL_PATH,
+  missingFirebaseBuildEnv,
+  parseNetlifyBuildEnv,
+  readNetlifyBuildEnv,
+  REQUIRED_FIREBASE_BUILD_ENV,
   mergeAppEnv,
   parseAppEnv,
   projectRoot,
@@ -48,6 +52,57 @@ test("a missing app-env.json is a clean no-op", () => {
 test("reads the app env from a workspace", () => {
   const root = makeWorkspace('{"VITE_AUTH_ENABLED":"false"}');
   assert.deepEqual(readAppEnv(root), { VITE_AUTH_ENABLED: "false" });
+});
+
+test("parses only quoted VITE strings from Netlify's build environment section", () => {
+  const parsed = parseNetlifyBuildEnv([
+    "[build]",
+    'VITE_IGNORED = "outside"',
+    "[build.environment]",
+    'NODE_VERSION = "22"',
+    'VITE_AUTH_ENABLED = "false" # auth flag',
+    'VITE_FIREBASE_AUTH_DOMAIN = "lmpm-sync.firebaseapp.com"',
+    "DATABASE_URL = 'not exposed to the browser'",
+    "[functions]",
+    'VITE_IGNORED_TOO = "outside"',
+  ].join("\n"));
+  assert.deepEqual(parsed, {
+    VITE_AUTH_ENABLED: "false",
+    VITE_FIREBASE_AUTH_DOMAIN: "lmpm-sync.firebaseapp.com",
+  });
+});
+
+test("reads the five public Firebase settings from this Netlify site config", () => {
+  const env = readNetlifyBuildEnv(projectRoot());
+  assert.equal(env.VITE_FIREBASE_AUTH_DOMAIN, "lmpm-sync.firebaseapp.com");
+  assert.equal(env.VITE_FIREBASE_PROJECT_ID, "lmpm-sync");
+  assert.equal(env.VITE_FIREBASE_STORAGE_BUCKET, "lmpm-sync.firebasestorage.app");
+  assert.equal(env.VITE_FIREBASE_MESSAGING_SENDER_ID, "620057612765");
+  assert.equal(env.VITE_FIREBASE_APP_ID, "1:620057612765:web:35a8e3323d62b09cef2634");
+  assert.equal(Object.hasOwn(env, "VITE_FIREBASE_API_KEY"), false);
+});
+
+test("validates all six Firebase values and reports missing names only", () => {
+  const complete = Object.fromEntries(REQUIRED_FIREBASE_BUILD_ENV.map((key) => [key, "present"]));
+  complete.VITE_FIREBASE_API_KEY = `AIza${"x".repeat(35)}`;
+  assert.deepEqual(missingFirebaseBuildEnv(complete), []);
+  assert.deepEqual(missingFirebaseBuildEnv({ ...complete, VITE_FIREBASE_APP_ID: "  " }), [
+    "VITE_FIREBASE_APP_ID",
+  ]);
+  assert.deepEqual(missingFirebaseBuildEnv({ ...complete, VITE_FIREBASE_API_KEY: "********************" }), [
+    "VITE_FIREBASE_API_KEY (invalid format)",
+  ]);
+  assert.deepEqual(missingFirebaseBuildEnv({}), REQUIRED_FIREBASE_BUILD_ENV);
+});
+
+test("a Netlify build fails before Vite when its API key is masked", async () => {
+  const error = await execFileAsync(process.execPath, [WRAPPER, "vite", "build"], {
+    env: { ...process.env, NITRO_PRESET: "netlify", VITE_FIREBASE_API_KEY: "********************" },
+  }).catch((result) => result);
+  assert.equal(error.code, 1);
+  assert.match(error.stderr, /Firebase build config is incomplete/);
+  assert.match(error.stderr, /VITE_FIREBASE_API_KEY \(invalid format\)/);
+  assert.doesNotMatch(error.stderr, /AIza/);
 });
 
 test("an explicit process-env override wins over the file", () => {
