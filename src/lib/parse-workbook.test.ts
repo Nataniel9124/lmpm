@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { armadoFechaTimestamp, bultosForMueble, furnitureSkuItems, isPieceOrder, mueblesFromMueble, multiplierFromMueble, parseExport, quantityFromMueble, skuCategoryRank, skuCategorySortLabel, todayArmadoDay, todaySheetDay, workWeekArmadoDays, workWeekDays } from "./parse-workbook.ts";
+import { applyEnvioTail, canonicalDay, splitDay, transporteVista } from "./parse-workbook.ts";
 import { querySheet } from "./query-workbook.ts";
 
 test("una medida 80x190 no se interpreta como cantidad", () => {
@@ -121,6 +122,52 @@ test("la clave secundaria agrupa un mismo mueble aunque cambien SKU y color", ()
     skuCategorySortLabel("MO-67890 - MESA AUXILIAR NEGRO"),
   );
   assert.ok(skuCategorySortLabel("SILLA COMEDOR") < skuCategorySortLabel("SILLON 2 CUERPOS"));
+});
+
+test("COLECTA y PEDIDOS DEL separan el transporte sin reemplazar su nombre", () => {
+  const book = parseExport([
+    "--- Sheet: ENVIOS INTERIOR ---",
+    "CLIENTE,MUEBLE,TRANSPORTE,ESTADO,VENTA",
+    "LUNES 30 DE DICIEMBRE HERNAN,,,,",
+    "COLECTA,,,,",
+    "Cliente Uno,SKU MO-111 - ROPERO,ME,,123456",
+    "PEDIDOS DEL MARTES,,,,",
+    "Cliente Dos,SKU MO-222 - MESA,TRANSPORTE B,,234567",
+  ].join("\n"));
+
+  const colecta = book.envios.find((row) => row.venta === "123456");
+  const pedidosDel = book.envios.find((row) => row.venta === "234567");
+  assert.ok(colecta);
+  assert.ok(pedidosDel);
+  assert.equal(colecta.grupo, "HERNAN");
+  assert.equal(transporteVista(colecta), "ME · Colecta");
+  assert.equal(transporteVista(pedidosDel), "TRANSPORTE B · Pedidos del");
+});
+
+test("COLECTA y PEDIDOS DEL al final de un encabezado no contaminan el día", () => {
+  assert.equal(canonicalDay("LUNES 30 DE DICIEMBRE COLECTA"), "LUNES 30 DE DICIEMBRE");
+  assert.equal(canonicalDay("LUNES 30 DE DICIEMBRE PEDIDOS DEL MARTES"), "LUNES 30 DE DICIEMBRE");
+  assert.deepEqual(splitDay("LUNES 30 DE DICIEMBRE ME COLECTA"), {
+    base: "LUNES 30 DE DICIEMBRE",
+    grupo: "ME",
+  });
+});
+
+test("la lectura incremental aplica PEDIDOS DEL con la misma regla que la lectura completa", () => {
+  const book = parseExport([
+    "--- Sheet: ENVIOS INTERIOR ---",
+    "LUNES 30 DE DICIEMBRE HERNAN,,,,",
+    "Cliente Base,SKU MO-100 - BASE,ME,,123456,@@ROW:20",
+  ].join("\n"));
+
+  applyEnvioTail(book, [
+    { row: 21, values: ["PEDIDOS DEL 29/12", "", "", "", ""] },
+    { row: 22, values: ["Cliente Dos", "SKU MO-222 - MESA", "TRANSPORTE B", "", "234567"] },
+  ], false);
+
+  const imported = book.envios.find((row) => row.venta === "234567");
+  assert.ok(imported);
+  assert.equal(transporteVista(imported), "TRANSPORTE B · Pedidos del");
 });
 
 test("la semana anterior muestra solo sus días disponibles de lunes a sábado", () => {

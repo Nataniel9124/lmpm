@@ -264,7 +264,7 @@ export function canonicalDay(label: string): string {
   text = text.replace(/\b(\d{1,2})(?=DE\b)/g, "$1 ");
   text = text.replace(/\b0+(\d+)\b/g, "$1");
   text = text.replace(new RegExp(`\\b(\\d{1,2})\\s+(${MONTH_WORD})\\b`), "$1 DE $2");
-  text = text.replace(/\b(VIAJE|HERNAN|LEANDRO|LEAN|NICOLAS|NICO|NEEZ|ZIPPIN|FLEX|FLETE|CHAZKI|ME)\b.*$/, "");
+  text = text.replace(/\b(VIAJE|HERNAN|LEANDRO|LEAN|NICOLAS|NICO|NEEZ|ZIPPIN|FLEX|FLETE|CHAZKI|ME|COLECTA|PEDIDOS\s+DEL)\b.*$/, "");
   return text.replace(/\s+/g, " ").trim();
 }
 
@@ -328,6 +328,10 @@ function sectionMark(cliente: string, mueble: string, venta: string, trans = "")
   if (pedido) return pedido;
   const colecta = colectaSectionMark(titleSource);
   if (colecta) return colecta;
+  const titleNormalized = norm(titleSource).replace(/\s+/g, " ").trim();
+  if (titleNormalized === "COLECTA") return "Colecta";
+  const pedidosDel = /^PEDIDOS\s+DEL(?:\s+(.+))?$/.exec(titleNormalized);
+  if (pedidosDel && (!pedidosDel[1] || isSectionDateSuffix(pedidosDel[1]) || /^(LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO|DOMINGO)\b/.test(pedidosDel[1]))) return "Pedidos del";
   if (/^\d{6,}$/.test((venta || "").replace(/\s/g, ""))) return "";
   const title = norm(titleSource).replace(/\s+/g, " ").trim();
   const text = norm(`${cliente} ${mueble} ${trans}`).replace(/\s+/g, " ").trim();
