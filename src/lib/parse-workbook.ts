@@ -302,7 +302,7 @@ function sheetPaint(row: string[]): { marcaHoja: string | null; etiquetadoHoja: 
 }
 
 function isSectionDateSuffix(value: string): boolean {
-  const text = norm(value).replace(/\s+/g, " ").trim();
+  const text = norm(value).replace(/\s+/g, " ").trim().replace(/^(?:\(|\[)\s*/, "").replace(/\s*(?:\)|\])$/, "").trim();
   if (/^\d{1,8}$/.test(text)) return true;
   if (/^\d{1,2}\s*[/-]\s*\d{1,2}(?:\s*[/-]\s*\d{2,4})?$/.test(text)) return true;
   if (new RegExp(`^\\d{1,2}\\s+DE\\s+(?:${MONTH_WORD})(?:\\s+DE\\s+\\d{2,4})?$`).test(text)) return true;
@@ -318,7 +318,8 @@ function pedidoSectionMark(source: string): string {
 
 function colectaSectionMark(source: string): string {
   const title = norm(source).replace(/\s+/g, " ").trim();
-  return /^COLECTA\s+DE(?:\s+.+)?$/.test(title) ? clean(source) || "Colecta de" : "";
+  if (title === "COLECTA") return "Colecta";
+  return /^COLECTA(?:\s+DE(?:\s+.+)?|\s+\(.+\)|\s+\d{1,2}.*)?$/.test(title) ? clean(source) || "Colecta" : "";
 }
 
 function sectionMark(cliente: string, mueble: string, venta: string, trans = ""): string {
@@ -329,9 +330,10 @@ function sectionMark(cliente: string, mueble: string, venta: string, trans = "")
   const colecta = colectaSectionMark(titleSource);
   if (colecta) return colecta;
   const titleNormalized = norm(titleSource).replace(/\s+/g, " ").trim();
-  if (titleNormalized === "COLECTA") return "Colecta";
   const pedidosDel = /^PEDIDOS\s+DEL(?:\s+(.+))?$/.exec(titleNormalized);
-  if (pedidosDel && (!pedidosDel[1] || isSectionDateSuffix(pedidosDel[1]) || /^(LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO|DOMINGO)\b/.test(pedidosDel[1]))) return "Pedidos del";
+  if (pedidosDel && (!pedidosDel[1] || isSectionDateSuffix(pedidosDel[1]) || /^(LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO|DOMINGO)\b/.test(pedidosDel[1]) || /^\(.+\)$/.test(pedidosDel[1]))) {
+    return pedidosDel[1] ? clean(titleSource) : "Pedidos del";
+  }
   if (/^\d{6,}$/.test((venta || "").replace(/\s/g, ""))) return "";
   const title = norm(titleSource).replace(/\s+/g, " ").trim();
   const text = norm(`${cliente} ${mueble} ${trans}`).replace(/\s+/g, " ").trim();

@@ -141,7 +141,7 @@ test("COLECTA y PEDIDOS DEL separan el transporte sin reemplazar su nombre", () 
   assert.ok(pedidosDel);
   assert.equal(colecta.grupo, "HERNAN");
   assert.equal(transporteVista(colecta), "ME · Colecta");
-  assert.equal(transporteVista(pedidosDel), "TRANSPORTE B · Pedidos del");
+  assert.equal(transporteVista(pedidosDel), "TRANSPORTE B · PEDIDOS DEL MARTES");
 });
 
 test("COLECTA y PEDIDOS DEL al final de un encabezado no contaminan el día", () => {
@@ -167,7 +167,7 @@ test("la lectura incremental aplica PEDIDOS DEL con la misma regla que la lectur
 
   const imported = book.envios.find((row) => row.venta === "234567");
   assert.ok(imported);
-  assert.equal(transporteVista(imported), "TRANSPORTE B · Pedidos del");
+  assert.equal(transporteVista(imported), "TRANSPORTE B · PEDIDOS DEL 29/12");
 });
 
 test("la semana anterior muestra solo sus días disponibles de lunes a sábado", () => {
@@ -275,9 +275,11 @@ test("Armados cuenta como desarmadas las filas sin terminar, incluyendo en proce
 test("Envíos usa colectas, pedidos y títulos de viaje/ordenamiento como separadores y no como pedidos", () => {
   const markers = [
     { cells: ["COLECTA DE", "30/12"], expected: "COLECTA DE 30/12" },
+    { cells: ["COLECTA (15hs / 16hs)", ""], expected: "COLECTA (15hs / 16hs)" },
     { cells: ["PEDIDO DE", ""], expected: "PEDIDO DE" },
     { cells: ["PEDIDO", ""], expected: "PEDIDO" },
     { cells: ["PEDIDOS DE", "123456"], expected: "PEDIDOS DE 123456" },
+    { cells: ["PEDIDOS DEL (28/12)", ""], expected: "PEDIDOS DEL (28/12)" },
     { cells: ["PEDIDOS", "30/12"], expected: "PEDIDOS 30/12" },
     { cells: ["PEDIDOS DE 30/12", ""], expected: "PEDIDOS DE 30/12" },
     { cells: ["PEDIDOS DE", "MIÉRCOLES 30 DE DICIEMBRE"], expected: "PEDIDOS DE MIÉRCOLES 30 DE DICIEMBRE" },
@@ -326,6 +328,10 @@ test("Envíos aplica los separadores también al completar una lectura parcial",
     { row: 12, values: ["Cliente colecta", "SKU MO-10001", "HERNAN", "", "100002"] },
     { row: 13, values: ["PEDIDOS DE", "MIÉRCOLES 30 DE DICIEMBRE", "", "", ""] },
     { row: 14, values: ["Cliente pedidos", "SKU MO-10002", "HERNAN", "", "100003"] },
+    { row: 15, values: ["COLECTA (15hs / 16hs)", "", "", "", ""] },
+    { row: 16, values: ["Cliente horario", "SKU MO-10003", "ME", "", "100004"] },
+    { row: 17, values: ["PEDIDOS DEL (28/12)", "", "", "", ""] },
+    { row: 18, values: ["Cliente zippin", "SKU MO-10004", "ZIPPIN", "", "100005"] },
   ], true);
 
   assert.equal(book.envios.some((envio) => envio.sheetRow === 11), false);
@@ -340,4 +346,10 @@ test("Envíos aplica los separadores también al completar una lectura parcial",
   assert.equal(pedidosOrder.vuelta, "PEDIDOS DE MIÉRCOLES 30 DE DICIEMBRE");
   assert.equal(pedidosOrder.day, "LUNES 28 DE DICIEMBRE");
   assert.equal(pedidosOrder.grupo, "HERNAN");
+  const horarioOrder = book.envios.find((envio) => envio.sheetRow === 16);
+  assert.ok(horarioOrder);
+  assert.equal(transporteVista(horarioOrder), "ME · COLECTA (15hs / 16hs)");
+  const zippinOrder = book.envios.find((envio) => envio.sheetRow === 18);
+  assert.ok(zippinOrder);
+  assert.equal(transporteVista(zippinOrder), "ZIPPIN · PEDIDOS DEL (28/12)");
 });
