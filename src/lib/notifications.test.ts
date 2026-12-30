@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { armadoNotificationFromEvent, compareEnvioSnapshots, isCancelledEnvio } from "./notifications.ts";
+import { armadoNotificationFromEvent, compareEnvioSnapshots, dismissNotification, isCancelledEnvio, readDismissedNotificationIds, readSnoozedNotificationIds, restoreSnoozedNotification, snoozeNotification } from "./notifications.ts";
 import type { Envio } from "./workbook-types.ts";
 
 function envio(overrides: Partial<Envio> = {}): Envio {
@@ -21,6 +21,42 @@ function envio(overrides: Partial<Envio> = {}): Envio {
     ...overrides,
   };
 }
+
+function withMemoryStorage(run: () => void) {
+  const values = new Map<string, string>();
+  const original = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { localStorage: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { values.set(key, value); },
+    } },
+  });
+  try {
+    run();
+  } finally {
+    if (original) Object.defineProperty(globalThis, "window", original);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+}
+
+test("posponer y restaurar persiste la selección local diaria", () => {
+  withMemoryStorage(() => {
+    assert.ok(snoozeNotification("aviso-1").has("aviso-1"));
+    assert.ok(readSnoozedNotificationIds().has("aviso-1"));
+    assert.equal(restoreSnoozedNotification("aviso-1").has("aviso-1"), false);
+    assert.equal(readSnoozedNotificationIds().has("aviso-1"), false);
+  });
+});
+
+test("eliminar un aviso pospuesto lo descarta y limpia su marca de guardado", () => {
+  withMemoryStorage(() => {
+    snoozeNotification("aviso-2");
+    dismissNotification("aviso-2");
+    assert.equal(readSnoozedNotificationIds().has("aviso-2"), false);
+    assert.equal(readDismissedNotificationIds().has("aviso-2"), true);
+  });
+});
 
 test("reconoce la cancelación escrita en la columna de estado", () => {
   const previous = envio();

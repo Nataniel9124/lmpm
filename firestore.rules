@@ -74,6 +74,7 @@ service cloud.firestore {
         && shortString(request.resource.data, 'stateId', 240)
         && shortString(request.resource.data, 'rowKey', 240)
         && request.resource.data.sheetRow is int
+        && request.resource.data.sheetRow >= 1
         && shortString(request.resource.data, 'day', 80)
         && shortString(request.resource.data, 'cliente', 160)
         && shortString(request.resource.data, 'mueble', 1000)
@@ -81,9 +82,20 @@ service cloud.firestore {
         && shortString(request.resource.data, 'venta', 120)
         && (request.resource.data.color == null || shortString(request.resource.data, 'color', 80))
         && request.resource.data.tagged is bool
-        && request.resource.data.status == 'confirmado'
+        && request.resource.data.status in ['pendiente', 'procesando', 'confirmado', 'fallido', 'conflicto']
+        && request.resource.data.dirty is bool
+        && request.resource.data.revision is int
+        && request.resource.data.revision >= 1
         && request.resource.data.sheetRevision is int
         && request.resource.data.sheetRevision >= 0
+        && (request.resource.data.get('baseColor', null) == null || shortString(request.resource.data, 'baseColor', 80))
+        && request.resource.data.get('baseTagged', false) is bool
+        && request.resource.data.get('baseSheetRevision', 0) is int
+        && (request.resource.data.get('conflictColor', null) == null || shortString(request.resource.data, 'conflictColor', 80))
+        && (request.resource.data.get('conflictTagged', null) == null || request.resource.data.get('conflictTagged', null) is bool)
+        && request.resource.data.get('conflictHasState', false) is bool
+        && (request.resource.data.get('conflictSheetRevision', null) == null || request.resource.data.get('conflictSheetRevision', null) is int)
+        && (request.resource.data.get('conflictMessage', null) == null || shortString(request.resource.data, 'conflictMessage', 300))
         && request.resource.data.updatedBy == request.auth.token.email
         && shortString(request.resource.data, 'updatedBy', 254)
         && (request.resource.data.get('originSessionId', null) == null || shortString(request.resource.data, 'originSessionId', 160));
@@ -92,12 +104,40 @@ service cloud.firestore {
     function liveStateImmutableFieldsUnchanged() {
       return request.resource.data.stateId == resource.data.stateId
         && request.resource.data.rowKey == resource.data.rowKey
-        && request.resource.data.sheetRow == resource.data.sheetRow
         && request.resource.data.day == resource.data.day
         && request.resource.data.cliente == resource.data.cliente
         && request.resource.data.mueble == resource.data.mueble
         && request.resource.data.trans == resource.data.trans
         && request.resource.data.venta == resource.data.venta;
+    }
+
+    function liveStateRevisionTransitionAllowed() {
+      return (
+          request.resource.data.revision == resource.data.get('revision', 0) + 1
+          && ((request.resource.data.status == 'pendiente' && request.resource.data.dirty == true)
+            || (resource.data.status == 'conflicto' && request.resource.data.status == 'confirmado' && request.resource.data.dirty == false))
+        ) || (
+          request.resource.data.revision == resource.data.get('revision', 0)
+          && resource.data.get('dirty', false) == true
+          && resource.data.status == 'pendiente'
+          && ((request.resource.data.status == 'confirmado' && request.resource.data.dirty == false
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'dirty', 'color', 'tagged', 'updatedBy', 'updatedAt', 'sheetRevision',
+                'baseColor', 'baseTagged', 'baseSheetRevision', 'conflictColor', 'conflictTagged',
+                'conflictHasState', 'conflictSheetRevision', 'conflictMessage'
+              ]))
+            || (request.resource.data.status == 'conflicto' && request.resource.data.dirty == true
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'updatedBy', 'updatedAt', 'conflictColor', 'conflictTagged',
+                'conflictHasState', 'conflictSheetRevision', 'conflictMessage'
+              ]))
+            || (request.resource.data.status == 'pendiente' && request.resource.data.dirty == true
+              && request.resource.data.color == resource.data.color
+              && request.resource.data.tagged == resource.data.tagged
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'sheetRevision', 'baseColor', 'baseTagged', 'baseSheetRevision', 'updatedBy', 'updatedAt'
+              ])))
+        );
     }
 
     function validPresence(sessionId) {
@@ -169,10 +209,14 @@ service cloud.firestore {
 
     match /lmpm_live_state/{stateId} {
       allow read: if googleUser();
-      allow create: if googleUser() && validLiveState(stateId);
+      allow create: if googleUser()
+        && validLiveState(stateId)
+        && request.resource.data.status == 'pendiente'
+        && request.resource.data.dirty == true;
       allow update: if googleUser()
         && validLiveState(stateId)
         && liveStateImmutableFieldsUnchanged()
+        && liveStateRevisionTransitionAllowed()
         && request.resource.data.sheetRevision >= resource.data.get('sheetRevision', 0)
         && (request.resource.data.get('statusChangedBy', null) == resource.data.get('statusChangedBy', null)
           || request.resource.data.get('statusChangedBy', null) == request.auth.token.email)

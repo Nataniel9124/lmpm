@@ -1,0 +1,307 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function googleUser() {
+      return signedIn()
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() in [
+          'marianpote@gmail.com',
+          'isaitev@gmail.com',
+          'aaron.fontana.33@gmail.com',
+          'aaron.secundario.33@gmail.com',
+          'acostamauroivan@gmail.com',
+          'carabajalpablo05@gmail.com',
+          'imlmuzzu@gmail.com',
+          'joel.mascaro11@gmail.com',
+          'lucasperaltarobles@gmail.com',
+          'muebleseconomicos101@gmail.com',
+          'muebleseconomicos103@gmail.com',
+          'raoemiliano5@gmail.com',
+          'toby.penalva7@gmail.com',
+          'tomidispagna@gmail.com'
+        ];
+    }
+
+    function shortString(data, field, maxLength) {
+      return data[field] is string && data[field].size() <= maxLength;
+    }
+
+    function validOperation(operationId) {
+      return request.resource.data.operationId == operationId
+        && shortString(request.resource.data, 'operationId', 240)
+        && shortString(request.resource.data, 'rowKey', 240)
+        && request.resource.data.sheetRow is int
+        && shortString(request.resource.data, 'day', 80)
+        && shortString(request.resource.data, 'cliente', 160)
+        && shortString(request.resource.data, 'mueble', 1000)
+        && shortString(request.resource.data, 'trans', 160)
+        && shortString(request.resource.data, 'venta', 120)
+        && request.resource.data.status in ['pendiente', 'procesando', 'confirmado', 'fallido']
+        && request.resource.data.attempts is int
+        && request.resource.data.attempts >= 0
+        && request.resource.data.attempts <= 20
+        && request.resource.data.tagged is bool
+        && request.resource.data.expectedTagged is bool
+        && request.resource.data.actor == request.auth.token.email
+        && shortString(request.resource.data, 'actor', 254)
+        && (request.resource.data.beforeColor == null || shortString(request.resource.data, 'beforeColor', 80))
+        && (request.resource.data.beforeTagged == null || request.resource.data.beforeTagged is bool);
+    }
+
+    function operationImmutableFieldsUnchanged() {
+      return request.resource.data.operationId == resource.data.operationId
+        && request.resource.data.rowKey == resource.data.rowKey
+        && request.resource.data.sheetRow == resource.data.sheetRow
+        && request.resource.data.day == resource.data.day
+        && request.resource.data.cliente == resource.data.cliente
+        && request.resource.data.mueble == resource.data.mueble
+        && request.resource.data.trans == resource.data.trans
+        && request.resource.data.venta == resource.data.venta
+        && request.resource.data.actor == resource.data.actor
+        && request.resource.data.beforeColor == resource.data.beforeColor
+        && request.resource.data.beforeTagged == resource.data.beforeTagged;
+    }
+
+    function validLiveState(stateId) {
+      return request.resource.data.stateId == stateId
+        && shortString(request.resource.data, 'stateId', 240)
+        && shortString(request.resource.data, 'rowKey', 240)
+        && request.resource.data.sheetRow is int
+        && request.resource.data.sheetRow >= 1
+        && shortString(request.resource.data, 'day', 80)
+        && shortString(request.resource.data, 'cliente', 160)
+        && shortString(request.resource.data, 'mueble', 1000)
+        && shortString(request.resource.data, 'trans', 160)
+        && shortString(request.resource.data, 'venta', 120)
+        && (request.resource.data.color == null || shortString(request.resource.data, 'color', 80))
+        && request.resource.data.tagged is bool
+        && request.resource.data.status in ['pendiente', 'procesando', 'confirmado', 'fallido', 'conflicto']
+        && request.resource.data.dirty is bool
+        && request.resource.data.revision is int
+        && request.resource.data.revision >= 1
+        && request.resource.data.sheetRevision is int
+        && request.resource.data.sheetRevision >= 0
+        && (request.resource.data.get('baseColor', null) == null || shortString(request.resource.data, 'baseColor', 80))
+        && request.resource.data.get('baseTagged', false) is bool
+        && request.resource.data.get('baseSheetRevision', 0) is int
+        && (request.resource.data.get('conflictColor', null) == null || shortString(request.resource.data, 'conflictColor', 80))
+        && (request.resource.data.get('conflictTagged', null) == null || request.resource.data.get('conflictTagged', null) is bool)
+        && request.resource.data.get('conflictHasState', false) is bool
+        && (request.resource.data.get('conflictSheetRevision', null) == null || request.resource.data.get('conflictSheetRevision', null) is int)
+        && (request.resource.data.get('conflictMessage', null) == null || shortString(request.resource.data, 'conflictMessage', 300))
+        && request.resource.data.updatedBy == request.auth.token.email
+        && shortString(request.resource.data, 'updatedBy', 254)
+        && (request.resource.data.get('originSessionId', null) == null || shortString(request.resource.data, 'originSessionId', 160));
+    }
+
+    function hasNoBatchStateFields(data) {
+      return !data.keys().hasAny([
+        'dirty', 'revision', 'baseColor', 'baseTagged', 'baseSheetRevision', 'conflictColor',
+        'conflictTagged', 'conflictHasState', 'conflictSheetRevision', 'conflictMessage'
+      ]);
+    }
+
+    function validLegacyLiveState(stateId) {
+      return request.resource.data.stateId == stateId
+        && shortString(request.resource.data, 'stateId', 240)
+        && shortString(request.resource.data, 'rowKey', 240)
+        && request.resource.data.sheetRow is int
+        && request.resource.data.sheetRow >= 1
+        && shortString(request.resource.data, 'day', 80)
+        && shortString(request.resource.data, 'cliente', 160)
+        && shortString(request.resource.data, 'mueble', 1000)
+        && shortString(request.resource.data, 'trans', 160)
+        && shortString(request.resource.data, 'venta', 120)
+        && (request.resource.data.color == null || shortString(request.resource.data, 'color', 80))
+        && request.resource.data.tagged is bool
+        && request.resource.data.status == 'confirmado'
+        && request.resource.data.sheetRevision is int
+        && request.resource.data.sheetRevision >= 0
+        && request.resource.data.updatedBy == request.auth.token.email
+        && shortString(request.resource.data, 'updatedBy', 254)
+        && (request.resource.data.get('originSessionId', null) == null || shortString(request.resource.data, 'originSessionId', 160));
+    }
+
+    function legacyLiveStateImmutableFieldsUnchanged() {
+      return request.resource.data.stateId == resource.data.stateId
+        && request.resource.data.rowKey == resource.data.rowKey
+        && request.resource.data.sheetRow == resource.data.sheetRow
+        && request.resource.data.day == resource.data.day
+        && request.resource.data.cliente == resource.data.cliente
+        && request.resource.data.mueble == resource.data.mueble
+        && request.resource.data.trans == resource.data.trans
+        && request.resource.data.venta == resource.data.venta;
+    }
+
+    function liveStateImmutableFieldsUnchanged() {
+      return request.resource.data.stateId == resource.data.stateId
+        && request.resource.data.rowKey == resource.data.rowKey
+        && request.resource.data.day == resource.data.day
+        && request.resource.data.cliente == resource.data.cliente
+        && request.resource.data.mueble == resource.data.mueble
+        && request.resource.data.trans == resource.data.trans
+        && request.resource.data.venta == resource.data.venta;
+    }
+
+    function liveStateRevisionTransitionAllowed() {
+      return (
+          request.resource.data.revision == resource.data.get('revision', 0) + 1
+          && ((request.resource.data.status == 'pendiente' && request.resource.data.dirty == true)
+            || (resource.data.status == 'conflicto' && request.resource.data.status == 'confirmado' && request.resource.data.dirty == false))
+        ) || (
+          request.resource.data.revision == resource.data.get('revision', 0)
+          && resource.data.get('dirty', false) == true
+          && resource.data.status == 'pendiente'
+          && ((request.resource.data.status == 'confirmado' && request.resource.data.dirty == false
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'dirty', 'color', 'tagged', 'updatedBy', 'updatedAt', 'sheetRevision',
+                'baseColor', 'baseTagged', 'baseSheetRevision', 'conflictColor', 'conflictTagged',
+                'conflictHasState', 'conflictSheetRevision', 'conflictMessage'
+              ]))
+            || (request.resource.data.status == 'conflicto' && request.resource.data.dirty == true
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'status', 'updatedBy', 'updatedAt', 'conflictColor', 'conflictTagged',
+                'conflictHasState', 'conflictSheetRevision', 'conflictMessage'
+              ]))
+            || (request.resource.data.status == 'pendiente' && request.resource.data.dirty == true
+              && request.resource.data.color == resource.data.color
+              && request.resource.data.tagged == resource.data.tagged
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'sheetRevision', 'baseColor', 'baseTagged', 'baseSheetRevision', 'updatedBy', 'updatedAt'
+              ])))
+        );
+    }
+
+    function validPresence(sessionId) {
+      return request.resource.data.sessionId == sessionId
+        && request.resource.data.email == request.auth.token.email
+        && shortString(request.resource.data, 'email', 254)
+        && shortString(request.resource.data, 'sessionId', 160)
+        && shortString(request.resource.data, 'name', 80)
+        && request.resource.data.action in [
+          'viendo un transporte',
+          'viendo muebles repetidos',
+          'haciendo un cambio de estado',
+          'confirmando rotulación',
+          'inactivo'
+        ]
+        && shortString(request.resource.data, 'day', 80)
+        && (request.resource.data.transport == null || shortString(request.resource.data, 'transport', 160));
+    }
+
+    function validNotification(notificationId) {
+      return request.resource.data.id == notificationId
+        && shortString(request.resource.data, 'id', 400)
+        && request.resource.data.kind in ['nuevo', 'cancelado', 'armado']
+        && shortString(request.resource.data, 'day', 80)
+        && shortString(request.resource.data, 'trans', 160)
+        && request.resource.data.count is int
+        && request.resource.data.count >= 1
+        && request.resource.data.count <= 100
+        && shortString(request.resource.data, 'storageDay', 20)
+        && request.resource.data.read is bool
+        && shortString(request.resource.data, 'createdAt', 80)
+        && (request.resource.data.get('originSessionId', null) == null || shortString(request.resource.data, 'originSessionId', 160));
+    }
+
+    function notificationImmutableFieldsUnchanged() {
+      return request.resource.data.id == resource.data.id
+        && request.resource.data.kind == resource.data.kind
+        && request.resource.data.day == resource.data.day
+        && request.resource.data.trans == resource.data.trans
+        && request.resource.data.count == resource.data.count
+        && request.resource.data.storageDay == resource.data.storageDay
+        && request.resource.data.createdAt == resource.data.createdAt;
+    }
+
+    function validDispatch(dispatchId) {
+      return request.resource.data.id == dispatchId
+        && shortString(request.resource.data, 'id', 80)
+        && shortString(request.resource.data, 'day', 80)
+        && shortString(request.resource.data, 'transport', 160)
+        && request.resource.data.done is bool
+        && request.resource.data.updatedBy == request.auth.token.email
+        && shortString(request.resource.data, 'updatedBy', 254);
+    }
+
+    function dispatchIdentityUnchanged() {
+      return request.resource.data.id == resource.data.id
+        && request.resource.data.day == resource.data.day
+        && request.resource.data.transport == resource.data.transport;
+    }
+
+    match /lmpm_operations/{operationId} {
+      allow read: if googleUser();
+      allow create: if googleUser() && validOperation(operationId);
+      allow update: if googleUser()
+        && validOperation(operationId)
+        && operationImmutableFieldsUnchanged();
+      allow delete: if false;
+    }
+
+    match /lmpm_live_state/{stateId} {
+      allow read: if googleUser();
+      allow create: if googleUser()
+        && (hasNoBatchStateFields(request.resource.data)
+          ? validLegacyLiveState(stateId)
+          : (validLiveState(stateId)
+            && request.resource.data.status == 'pendiente'
+            && request.resource.data.dirty == true));
+      allow update: if googleUser()
+        && (hasNoBatchStateFields(resource.data)
+          ? (hasNoBatchStateFields(request.resource.data)
+            && validLegacyLiveState(stateId)
+            && legacyLiveStateImmutableFieldsUnchanged()
+            && request.resource.data.sheetRevision >= resource.data.get('sheetRevision', 0)
+            && (request.resource.data.get('statusChangedBy', null) == resource.data.get('statusChangedBy', null)
+              || request.resource.data.get('statusChangedBy', null) == request.auth.token.email)
+            && (request.resource.data.get('taggedChangedBy', null) == resource.data.get('taggedChangedBy', null)
+              || request.resource.data.get('taggedChangedBy', null) == request.auth.token.email))
+          : ((request.resource.data.status == 'confirmado'
+              && request.resource.data.get('dirty', false) == true)
+            ? false
+            : (validLiveState(stateId)
+              && liveStateImmutableFieldsUnchanged()
+              && liveStateRevisionTransitionAllowed()
+              && request.resource.data.sheetRevision >= resource.data.get('sheetRevision', 0)
+              && (request.resource.data.get('statusChangedBy', null) == resource.data.get('statusChangedBy', null)
+                || request.resource.data.get('statusChangedBy', null) == request.auth.token.email)
+              && (request.resource.data.get('taggedChangedBy', null) == resource.data.get('taggedChangedBy', null)
+                || request.resource.data.get('taggedChangedBy', null) == request.auth.token.email))));
+      allow delete: if false;
+    }
+
+    match /lmpm_presence/{sessionId} {
+      allow read: if googleUser();
+      allow create, update: if googleUser() && validPresence(sessionId);
+      allow delete: if googleUser() && resource.data.sessionId == sessionId;
+    }
+
+    match /lmpm_notifications/{notificationId} {
+      allow read: if googleUser();
+      allow create: if googleUser() && validNotification(notificationId);
+      allow update: if googleUser()
+        && validNotification(notificationId)
+        && notificationImmutableFieldsUnchanged();
+      allow delete: if false;
+    }
+
+    match /lmpm_dispatch/{dispatchId} {
+      allow read: if googleUser();
+      allow create: if googleUser() && validDispatch(dispatchId);
+      allow update: if googleUser() && validDispatch(dispatchId) && dispatchIdentityUnchanged();
+      allow delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

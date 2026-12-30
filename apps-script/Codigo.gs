@@ -22,7 +22,7 @@ function parameter_(event, name) {
 
 function doGet(e) {
   try {
-    if (parameter_(e, "ping") === "1") return jsonResponse_({ ok: true, fast: 1, move: 1, lastWriteWins: 1, durableAudit: 1, sheetExport: 1, fingerprint: fastFingerprint_() });
+    if (parameter_(e, "ping") === "1") return jsonResponse_({ ok: true, fast: 1, move: 1, lastWriteWins: 1, durableAudit: 1, batchPaint: 1, sheetExport: 1, fingerprint: fastFingerprint_() });
     if (parameter_(e, "tail") === "1") return jsonResponse_(tail_());
     if (parameter_(e, "events") === "1") return jsonResponse_(changeFeed_(String(parameter_(e, "since") || "")));
     if (parameter_(e, "operation")) return jsonResponse_(operationStatus_(String(parameter_(e, "operation"))));
@@ -50,6 +50,9 @@ function doPost(e) {
         break;
       case "armado":
         result = actualizarArmado_(data);
+        break;
+      case "paintBatch":
+        result = pintarEnviosBatch_(data);
         break;
       default:
         result = pintarEnvio_(data);
@@ -803,13 +806,65 @@ function csvCell_(value) {
   return text;
 }
 
-function pintarEnvio_(data) {
-  // LockService mantiene la comparación y la escritura como una operación atómica.
+function pintarEnviosBatch_(data) {
+  var operations = data && data.operations;
+  if (!Array.isArray(operations) || operations.length < 1 || operations.length > 50) {
+    return { ok: false, error: "El lote debe incluir entre 1 y 50 operaciones." };
+  }
+  var seen = {};
+  for (var i = 0; i < operations.length; i++) {
+    var item = operations[i];
+    var id = String(item && item.operationId || "").trim();
+    if (!id || id.length > 240 || seen[id]) return { ok: false, error: "Cada operación del lote requiere un operationId único." };
+    if (!item || typeof item.day !== "string" || !item.day.trim() || typeof item.tagged !== "boolean" || !(item.color === null || typeof item.color === "string")) {
+      return { ok: false, error: "El lote contiene una operación de pintado inválida." };
+    }
+    seen[id] = true;
+  }
+
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(10000);
   } catch (error) {
     return { ok: false, error: "Hay otra sincronización en curso. Probá de nuevo." };
+  }
+  try {
+    var results = operations.map(function (item) {
+      try {
+        var result = pintarEnvio_(item, true);
+        var status = result.ok ? "applied" : result.notFound ? "notFound"
+          : result.superseded ? "superseded" : result.conflict ? "conflict" : "failed";
+        return {
+          operationId: String(item.operationId),
+          status: status,
+          ok: result.ok === true,
+          row: result.row,
+          color: result.color,
+          tagged: result.tagged,
+          revision: result.revision,
+          idempotent: result.idempotent === true,
+          overwritten: result.overwritten === true,
+          error: result.error,
+        };
+      } catch (error) {
+        return { operationId: String(item.operationId), status: "failed", ok: false, error: String(error) };
+      }
+    });
+    return { ok: true, results: results };
+  } finally {
+    try { lock.releaseLock(); } catch (error) {}
+  }
+}
+
+function pintarEnvio_(data, batchLockHeld) {
+  // LockService mantiene la comparación y la escritura como una operación atómica.
+  var lock = batchLockHeld ? null : LockService.getScriptLock();
+  if (!batchLockHeld) {
+    try {
+      lock.waitLock(10000);
+    } catch (error) {
+      return { ok: false, error: "Hay otra sincronización en curso. Probá de nuevo." };
+    }
   }
   try {
   var sheet = SpreadsheetApp.getActive().getSheetByName(ENVIO_SHEET_NAME_);
@@ -828,12 +883,26 @@ function pintarEnvio_(data) {
   var trans = norm_(data.trans);
   var found = -1;
   var requestedRow = Number(data.row) || 0;
-  if (requestedRow >= 2 && requestedRow <= last) {
+  if (data.strictExpected === true) {
+    var expectedDay = exportDayKey_(data.day || "");
+    if (!expectedDay) return { ok: false, error: "El lote requiere un día de envío válido." };
+    var strictDays = dayLabelsUntil_(sheet, last);
+    var strictValues = sheet.getRange(1, 1, last, 5).getDisplayValues();
+    var strictMatches = [];
+    for (var strictIndex = 1; strictIndex < strictValues.length; strictIndex++) {
+      if (norm_(strictDays[strictIndex + 1]) === norm_(expectedDay)
+        && envioIdentityMatches_(strictValues[strictIndex], data, cliente, mueble, trans, venta)) strictMatches.push(strictIndex + 1);
+    }
+    if (strictMatches.length > 1) {
+      return { ok: false, conflict: true, ambiguous: true, error: "Hay más de una fila con la identidad de este envío; no se pintó ninguna." };
+    }
+    if (strictMatches.length === 1) found = strictMatches[0];
+  } else if (requestedRow >= 2 && requestedRow <= last) {
     var known = sheet.getRange(requestedRow, 1, 1, 5).getDisplayValues()[0];
     if (envioIdentityMatches_(known, data, cliente, mueble, trans, venta)) found = requestedRow;
   }
 
-  if (found < 0) {
+  if (found < 0 && data.strictExpected !== true) {
     var values = sheet.getRange(1, 1, last, 5).getDisplayValues();
     var matches = [];
     for (var i = 1; i < values.length; i++) {
@@ -844,10 +913,17 @@ function pintarEnvio_(data) {
     }
     if (matches.length === 1) found = matches[0];
   }
-  if (found < 0) return { ok: false, conflict: true, error: "El envío cambió o fue eliminado. Actualizá la vista antes de editar." };
+  if (found < 0) return { ok: false, notFound: true, error: "El envío cambió o fue eliminado. Actualizá la vista antes de editar." };
 
   var previousPaint = envioPaintState_(sheet, found);
   if (previousAuditRow) {
+    var sameAuditPayload = compact_(prior[6]) === venta && norm_(prior[7]) === cliente
+      && norm_(prior[8]).slice(0, 80) === mueble && norm_(prior[9]) === trans
+      && (data.strictExpected !== true || norm_(prior[5]) === norm_(expectedDay))
+      && (prior[12] || null) === (data.color || null) && (prior[13] === true) === (data.tagged === true);
+    if (!sameAuditPayload) {
+      return { ok: false, conflict: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0), error: "El operationId ya existe con un contenido distinto." };
+    }
     var auditStatus = String(prior[3]);
     var desiredAlreadyApplied = previousPaint.color === (prior[12] || null) && previousPaint.tagged === (prior[13] === true);
     if (desiredAlreadyApplied) {
@@ -857,7 +933,7 @@ function pintarEnvio_(data) {
     // Repetir una operación ya confirmada nunca debe reponer un estado viejo.
     // Una acción nueva tiene otro operationId y siempre puede sobrescribir.
     if (auditStatus === "CONFIRMADA") {
-      return { ok: false, conflict: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0), error: "Esta operación ya fue confirmada pero quedó superada por una acción posterior." };
+      return { ok: false, conflict: true, superseded: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0), error: "Esta operación ya fue confirmada pero quedó superada por una acción posterior." };
     }
     var auditBeforeStillCurrent = previousPaint.color === (prior[10] || null) && previousPaint.tagged === (prior[11] === true);
     if (!auditBeforeStillCurrent || auditStatus === "CONFLICTO") {
@@ -868,6 +944,9 @@ function pintarEnvio_(data) {
   var overwritten =
     (data.expectedColor !== undefined && previousPaint.color !== (data.expectedColor || null)) ||
     (data.expectedTagged !== undefined && previousPaint.tagged !== Boolean(data.expectedTagged));
+  if (data.strictExpected === true && overwritten) {
+    return { ok: false, conflict: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0), error: "Sheets cambió desde la lectura base; el pedido requiere resolver el conflicto." };
+  }
   var dayLabels = dayLabelsUntil_(sheet, found);
   var auditRow = previousAuditRow || appendAuditStarted_(auditSheet, {
     operationId: operationId || Utilities.getUuid(),
@@ -903,7 +982,7 @@ function pintarEnvio_(data) {
     revision: sheetRevision,
   };
   } finally {
-    try { lock.releaseLock(); } catch (error) {}
+    if (!batchLockHeld) try { lock.releaseLock(); } catch (error) {}
   }
 }
 

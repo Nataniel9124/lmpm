@@ -41,7 +41,7 @@ export type SyncOperation = {
   updatedAt?: unknown;
 };
 
-export type LiveStateStatus = "pendiente" | "procesando" | "confirmado" | "fallido";
+export type LiveStateStatus = "pendiente" | "procesando" | "confirmado" | "fallido" | "conflicto";
 
 export type LiveState = {
   stateId: string;
@@ -54,6 +54,15 @@ export type LiveState = {
   venta: string;
   color: string | null;
   tagged: boolean;
+  dirty?: boolean;
+  baseColor?: string | null;
+  baseTagged?: boolean;
+  baseSheetRevision?: number;
+  conflictColor?: string | null;
+  conflictTagged?: boolean;
+  conflictHasState?: boolean;
+  conflictSheetRevision?: number;
+  conflictMessage?: string | null;
   status: LiveStateStatus;
   updatedBy: string;
   statusChangedBy?: string | null;
@@ -264,25 +273,39 @@ export async function updateOperationStatus(
   return true;
 }
 
-export async function publishLiveState(state: Omit<LiveState, "updatedAt">, db?: Firestore): Promise<boolean> {
+export async function publishLiveState(state: Omit<LiveState, "updatedAt">, db?: Firestore): Promise<number | null> {
   const resolvedDb = await resolveDb(db);
-  if (!resolvedDb) return false;
+  if (!resolvedDb) return null;
   const normalized = createLiveState(state);
   const reference = doc(resolvedDb, LIVE_STATE_COLLECTION, normalized.stateId);
-  let published = false;
+  let publishedRevision: number | null = null;
   await runTransaction(resolvedDb, async (transaction) => {
-    published = false;
+    publishedRevision = null;
     const snapshot = await transaction.get(reference);
     const current = snapshot.exists() ? snapshot.data() as LiveState : null;
-    if (current && isStaleSheetRevision(normalized.sheetRevision, current.sheetRevision)) return;
+    if (current?.status === "conflicto") return;
+    const revision = (current?.revision ?? 0) + 1;
+    if (!Number.isSafeInteger(revision)) throw new Error("La revisión del estado vivo excedió el rango seguro.");
     transaction.set(reference, {
       ...normalized,
+      status: "pendiente",
+      dirty: true,
+      revision,
+      sheetRevision: current?.sheetRevision ?? normalized.sheetRevision ?? 0,
+      baseColor: current?.dirty ? current.baseColor ?? null : normalized.baseColor ?? null,
+      baseTagged: current?.dirty ? current.baseTagged === true : normalized.baseTagged === true,
+      baseSheetRevision: current?.dirty ? current.baseSheetRevision ?? current.sheetRevision ?? 0 : normalized.baseSheetRevision ?? normalized.sheetRevision ?? 0,
+      conflictColor: null,
+      conflictTagged: null,
+      conflictHasState: false,
+      conflictSheetRevision: null,
+      conflictMessage: null,
       createdAt: current?.createdAt ?? serverTimestamp(),
       updatedAt: serverTimestamp(),
     }, { merge: true });
-    published = true;
+    publishedRevision = revision;
   });
-  return published;
+  return publishedRevision;
 }
 
 export function createLiveState(input: Omit<LiveState, "updatedAt">): Omit<LiveState, "updatedAt"> {
@@ -303,6 +326,15 @@ export function createLiveState(input: Omit<LiveState, "updatedAt">): Omit<LiveS
   if (input.taggedChangedBy !== undefined) normalized.taggedChangedBy = input.taggedChangedBy === null ? null : clean(input.taggedChangedBy).slice(0, 254);
   if (input.taggedChangedAt !== undefined) normalized.taggedChangedAt = input.taggedChangedAt;
   if (input.originSessionId) normalized.originSessionId = clean(input.originSessionId).slice(0, 160);
+  if (input.dirty !== undefined) normalized.dirty = input.dirty === true;
+  if (input.baseColor !== undefined) normalized.baseColor = input.baseColor?.trim() || null;
+  if (input.baseTagged !== undefined) normalized.baseTagged = input.baseTagged === true;
+  if (Number.isSafeInteger(input.baseSheetRevision) && (input.baseSheetRevision ?? -1) >= 0) normalized.baseSheetRevision = input.baseSheetRevision;
+  if (input.conflictColor !== undefined) normalized.conflictColor = input.conflictColor?.trim() || null;
+  if (input.conflictTagged !== undefined) normalized.conflictTagged = input.conflictTagged === true;
+  if (input.conflictHasState !== undefined) normalized.conflictHasState = input.conflictHasState === true;
+  if (Number.isSafeInteger(input.conflictSheetRevision) && (input.conflictSheetRevision ?? -1) >= 0) normalized.conflictSheetRevision = input.conflictSheetRevision;
+  if (input.conflictMessage !== undefined) normalized.conflictMessage = input.conflictMessage === null ? null : clean(input.conflictMessage).slice(0, 300);
   if (Number.isInteger(input.revision) && (input.revision ?? 0) >= 0) normalized.revision = input.revision;
   if (Number.isSafeInteger(input.sheetRevision) && (input.sheetRevision ?? -1) >= 0) normalized.sheetRevision = input.sheetRevision;
   return normalized;
@@ -360,6 +392,185 @@ export async function updateLiveState(
     transaction.update(reference, patch);
   });
   return true;
+}
+
+export async function settleLiveState(stateId: string, expectedRevision: number, sheetRevision: number, color: string | null, tagged: boolean, updatedBy: string, db?: Firestore): Promise<boolean> {
+  const resolvedDb = await resolveDb(db);
+  if (!resolvedDb) return false;
+  const reference = doc(resolvedDb, LIVE_STATE_COLLECTION, stateId);
+  let settled = false;
+  await runTransaction(resolvedDb, async (transaction) => {
+    settled = false;
+    const snapshot = await transaction.get(reference);
+    if (!snapshot.exists()) return;
+    const current = snapshot.data() as LiveState;
+    if (current.revision !== expectedRevision || current.status !== "pendiente" || current.dirty !== true || !Number.isSafeInteger(sheetRevision)) return;
+    const revision = Math.max(current.sheetRevision ?? 0, sheetRevision);
+    transaction.update(reference, {
+      status: "confirmado", dirty: false, color, tagged, updatedBy: clean(updatedBy).slice(0, 254),
+      sheetRevision: revision, baseColor: color, baseTagged: tagged, baseSheetRevision: revision,
+      conflictColor: null, conflictTagged: null, conflictHasState: false,
+      conflictSheetRevision: null, conflictMessage: null, updatedAt: serverTimestamp(),
+    });
+    settled = true;
+  });
+  return settled;
+}
+
+export function classifyLiveBatchCompletion(input: {
+  capturedRevision: number;
+  currentRevision: number;
+  currentStatus: LiveStateStatus;
+  currentDirty: boolean;
+  currentColor: string | null;
+  currentTagged: boolean;
+  paintedColor: string | null;
+  paintedTagged: boolean;
+}): "settle" | "settleLatest" | "rebase" | "stale" {
+  if (input.currentRevision === input.capturedRevision && input.currentDirty && input.currentStatus === "pendiente") return "settle";
+  if (input.currentRevision > input.capturedRevision && input.currentDirty && input.currentStatus === "pendiente") {
+    return input.currentColor === input.paintedColor && input.currentTagged === input.paintedTagged ? "settleLatest" : "rebase";
+  }
+  return "stale";
+}
+
+export async function completeLiveStateBatch(
+  stateId: string,
+  capturedRevision: number,
+  sheetRevision: number,
+  paintedColor: string | null,
+  paintedTagged: boolean,
+  updatedBy: string,
+  db?: Firestore,
+): Promise<"settled" | "rebased" | null> {
+  const resolvedDb = await resolveDb(db);
+  if (!resolvedDb) return null;
+  if (!Number.isSafeInteger(sheetRevision) || sheetRevision < 0) return null;
+  const reference = doc(resolvedDb, LIVE_STATE_COLLECTION, stateId);
+  let outcome: "settled" | "rebased" | null = null;
+  await runTransaction(resolvedDb, async (transaction) => {
+    outcome = null;
+    const snapshot = await transaction.get(reference);
+    if (!snapshot.exists()) return;
+    const current = snapshot.data() as LiveState;
+    const decision = classifyLiveBatchCompletion({
+      capturedRevision,
+      currentRevision: current.revision ?? 0,
+      currentStatus: current.status,
+      currentDirty: current.dirty === true,
+      currentColor: current.color,
+      currentTagged: current.tagged,
+      paintedColor,
+      paintedTagged,
+    });
+    if (decision === "stale") return;
+    const revision = Math.max(current.sheetRevision ?? 0, sheetRevision);
+    if (decision === "rebase") {
+      transaction.update(reference, {
+        sheetRevision: revision,
+        baseColor: paintedColor,
+        baseTagged: paintedTagged,
+        baseSheetRevision: revision,
+        updatedBy: clean(updatedBy).slice(0, 254),
+        updatedAt: serverTimestamp(),
+      });
+      outcome = "rebased";
+      return;
+    }
+    transaction.update(reference, {
+      status: "confirmado",
+      dirty: false,
+      color: paintedColor,
+      tagged: paintedTagged,
+      sheetRevision: revision,
+      baseColor: paintedColor,
+      baseTagged: paintedTagged,
+      baseSheetRevision: revision,
+      conflictColor: null,
+      conflictTagged: null,
+      conflictHasState: false,
+      conflictSheetRevision: null,
+      conflictMessage: null,
+      updatedBy: clean(updatedBy).slice(0, 254),
+      updatedAt: serverTimestamp(),
+    });
+    outcome = "settled";
+  });
+  return outcome;
+}
+
+export async function markLiveStateConflict(
+  stateId: string,
+  expectedRevision: number,
+  conflict: { color?: string | null; tagged?: boolean; sheetRevision?: number; message: string },
+  updatedBy: string,
+  db?: Firestore,
+): Promise<boolean> {
+  const resolvedDb = await resolveDb(db);
+  if (!resolvedDb) return false;
+  const reference = doc(resolvedDb, LIVE_STATE_COLLECTION, stateId);
+  let marked = false;
+  await runTransaction(resolvedDb, async (transaction) => {
+    marked = false;
+    const snapshot = await transaction.get(reference);
+    if (!snapshot.exists()) return;
+    const current = snapshot.data() as LiveState;
+    if (current.revision !== expectedRevision || current.status !== "pendiente" || current.dirty !== true) return;
+    const hasState = typeof conflict.tagged === "boolean";
+    transaction.update(reference, {
+      status: "conflicto",
+      updatedBy: clean(updatedBy).slice(0, 254),
+      conflictColor: hasState ? conflict.color ?? null : null,
+      conflictTagged: hasState ? conflict.tagged : null,
+      conflictHasState: hasState,
+      conflictSheetRevision: Number.isSafeInteger(conflict.sheetRevision) ? conflict.sheetRevision : null,
+      conflictMessage: clean(conflict.message).slice(0, 300),
+      updatedAt: serverTimestamp(),
+    });
+    marked = true;
+  });
+  return marked;
+}
+
+export async function resolveLiveStateConflict(
+  stateId: string,
+  expectedRevision: number,
+  choice: "app" | "sheet",
+  updatedBy: string,
+  db?: Firestore,
+): Promise<number | null> {
+  const resolvedDb = await resolveDb(db);
+  if (!resolvedDb) return null;
+  const reference = doc(resolvedDb, LIVE_STATE_COLLECTION, stateId);
+  let resolvedRevision: number | null = null;
+  await runTransaction(resolvedDb, async (transaction) => {
+    resolvedRevision = null;
+    const snapshot = await transaction.get(reference);
+    if (!snapshot.exists()) return;
+    const current = snapshot.data() as LiveState;
+    if (current.revision !== expectedRevision || current.status !== "conflicto" || current.dirty !== true || current.conflictHasState !== true) return;
+    const revision = (current.revision ?? 0) + 1;
+    if (!Number.isSafeInteger(revision)) throw new Error("La revisión del estado vivo excedió el rango seguro.");
+    const sheetColor = current.conflictColor ?? null;
+    const sheetTagged = current.conflictTagged === true;
+    const sheetRevision = Math.max(current.sheetRevision ?? 0, current.conflictSheetRevision ?? 0);
+    transaction.update(reference, {
+      color: choice === "sheet" ? sheetColor : current.color,
+      tagged: choice === "sheet" ? sheetTagged : current.tagged,
+      status: choice === "sheet" ? "confirmado" : "pendiente",
+      dirty: choice === "app",
+      revision,
+      updatedBy: clean(updatedBy).slice(0, 254),
+      sheetRevision,
+      baseColor: sheetColor,
+      baseTagged: sheetTagged,
+      baseSheetRevision: sheetRevision,
+      conflictColor: null, conflictTagged: null, conflictHasState: false,
+      conflictSheetRevision: null, conflictMessage: null, updatedAt: serverTimestamp(),
+    });
+    resolvedRevision = revision;
+  });
+  return resolvedRevision;
 }
 
 export function listenOperation(

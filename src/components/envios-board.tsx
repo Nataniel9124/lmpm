@@ -1,14 +1,13 @@
 import { useServerFn } from "@tanstack/react-start";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check, RotateCcw, X } from "lucide-react";
-import { saveOverride } from "@/lib/overrides.functions";
-import { checkSyncOperation, processSyncOperation } from "@/lib/workbook.functions";
+import { fetchEnvioSnapshot, paintEnvioBatch } from "@/lib/workbook.functions";
 import { getAuthorizedGoogleIdToken } from "@/lib/firebase.runtime";
-import { MARKS, envioKey, markById, type SheetOverride } from "@/lib/marks";
+import { MARKS, envioIdentityKey, envioKey, markById } from "@/lib/marks";
 import { dayStamp, extractSku, furnitureSkuItems, isPieceOrder, mueblesFromMueble, quantityFromMueble, skuCategoryRank, skuCategorySortLabel, skuKey, todaySheetDay, transporteVista, workWeekDays } from "@/lib/parse-workbook";
 import type { Envio, SheetPayload } from "@/lib/workbook-types";
-import { createSyncQueue } from "@/lib/sync-queue";
-import { listenTransportDispatches, liveStateIdForRow, publishTransportDispatch, reconcileLocalOperation } from "@/lib/firebase-sync";
+import { listenTransportDispatches, liveStateIdForRow, publishTransportDispatch } from "@/lib/firebase-sync";
+import { batchResultSummary, planPendingPaints, type PendingPaintState, type SheetPaintSnapshot } from "@/lib/paint-sync";
 
 const ROTULO_KEY = "pys-rotulado";
 
@@ -35,6 +34,7 @@ type Pending = {
 
 type ViewRow = {
   key: string;
+  identityKey: string;
   source: Envio;
   cliente: string;
   mueble: string;
@@ -70,6 +70,13 @@ type RecentChange = {
   at: number;
 };
 
+export type EnviosSheetSyncStatus = {
+  pendingCount: number;
+  conflictCount: number;
+  syncing: boolean;
+  ready: boolean;
+};
+
 const RECENT_CHANGES_KEY = "lmpm-recent-state-changes";
 const DAY_RAIL_COLLAPSED_KEY = "lmpm-day-rail-collapsed";
 
@@ -83,20 +90,6 @@ function readRecentChanges(): RecentChange[] {
   }
 }
 
-function blankOverride(rowKey: string, color: string | null): SheetOverride {
-  return {
-    rowKey,
-    sheet: "envios",
-    color,
-    cliente: null,
-    mueble: null,
-    trans: null,
-    estado: null,
-    venta: null,
-    nota: null,
-  };
-}
-
 export function EnviosBoard({
   page,
   query,
@@ -107,11 +100,14 @@ export function EnviosBoard({
   onMore,
   onDay,
   onRefresh,
+  onScriptTaskChange,
   selectedDay,
   onActivity,
   recentHistoryOpen,
   onRecentHistoryOpenChange,
   actorEmail,
+  onSyncStatusChange,
+  registerSyncAction,
 }: {
   page: SheetPayload;
   query: string;
@@ -122,15 +118,17 @@ export function EnviosBoard({
   onMore: () => void;
   onDay: (day: string) => void;
   onRefresh: (fresh?: boolean) => void;
+  onScriptTaskChange: (delta: 1 | -1) => void;
   selectedDay?: string;
   onActivity: (action: string) => void;
   recentHistoryOpen: boolean;
   onRecentHistoryOpenChange: (open: boolean) => void;
   actorEmail: string;
+  onSyncStatusChange: (status: EnviosSheetSyncStatus | null) => void;
+  registerSyncAction: (action: (() => void) | null) => void;
 }) {
-  const save = useServerFn(saveOverride);
-  const processOperation = useServerFn(processSyncOperation);
-  const checkOperation = useServerFn(checkSyncOperation);
+  const loadEnvioSnapshot = useServerFn(fetchEnvioSnapshot);
+  const paintBatch = useServerFn(paintEnvioBatch);
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const [summaryFilter, setSummaryFilter] = useState("todos");
   const [transportOpen, setTransportOpen] = useState(false);
@@ -145,13 +143,17 @@ export function EnviosBoard({
   const [peekRecentKey, setPeekRecentKey] = useState<string | null>(null);
   const [dayRailCollapsed, setDayRailCollapsed] = useState(false);
   const [savingKeys, setSavingKeys] = useState<Set<string>>(new Set());
-  const syncQueueRef = useRef(createSyncQueue());
+  const publishQueueRef = useRef(new Map<string, Promise<number | null>>());
+  const publishedRevisionRef = useRef(new Map<string, number>());
+  const syncPendingPaintActionRef = useRef<() => void>(() => undefined);
+  const [syncingBatch, setSyncingBatch] = useState(false);
+  const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
+  const [resolvingConflicts, setResolvingConflicts] = useState<Set<string>>(new Set());
   const popRef = useRef<HTMLDivElement | null>(null);
   const railRef = useRef<HTMLDivElement | null>(null);
   const dayBarRef = useRef<HTMLDivElement | null>(null);
   const [compact, setCompact] = useState(false);
   const liveRevisionRef = useRef(new Map<string, number>());
-  const confirmedPaintRef = useRef(new Map<string, { color: string | null; tagged: boolean }>());
   const pendingWriteCountRef = useRef(new Map<string, number>());
   const holdTimerRef = useRef<number | null>(null);
   const holdTriggeredRef = useRef(false);
@@ -212,69 +214,22 @@ export function EnviosBoard({
   }, [chosen]);
 
   useEffect(() => {
-    const confirmed: Array<{ key: string; operationId?: string }> = [];
-    const superseded: Array<{ key: string; operationId?: string; revision: number; color: string | null; tagged: boolean }> = [];
-    for (const row of page.rows as Envio[]) {
-      const key = envioKey(row);
-      const local = pending[key];
-      if (!local || pendingWriteCountRef.current.has(key)) continue;
-      if (liveRevisionRef.current.get(key) !== local.revision) continue;
-      const actualColor = row.marcaHoja ?? null;
-      const actualTagged = row.etiquetadoHoja;
-      const reconciliation = reconcileLocalOperation({
-        desiredColor: local.color,
-        desiredTagged: local.tagged,
-        baseColor: local.baseColor,
-        baseTagged: local.baseTagged,
-        actualColor,
-        actualTagged,
-        baseSheetRevision: local.baseSheetRevision,
-        actualSheetRevision: row.sheetRevision,
-      });
-      if (reconciliation?.status === "confirmado") {
-        confirmed.push({ key, operationId: local.operationId });
-      } else if (reconciliation?.status === "fallido") {
-        superseded.push({ key, operationId: local.operationId, revision: local.revision, color: actualColor, tagged: actualTagged });
-      }
-    }
-    if (!confirmed.length && !superseded.length) return;
-    for (const item of superseded) {
-      liveRevisionRef.current.set(item.key, Math.max(Date.now() * 1000, item.revision + 1));
-      confirmedPaintRef.current.set(item.key, { color: item.color, tagged: item.tagged });
-    }
     setPending((current) => {
       const next = { ...current };
       let changed = false;
-      for (const item of confirmed) {
-        if (next[item.key]?.revision !== liveRevisionRef.current.get(item.key)) continue;
-        delete next[item.key];
-        changed = true;
-      }
-      for (const item of superseded) {
-        if (next[item.key]?.revision !== item.revision) continue;
-        delete next[item.key];
-        changed = true;
+      for (const row of page.rows as Envio[]) {
+        const key = envioKey(row);
+        const local = next[key];
+        const publishedRevision = publishedRevisionRef.current.get(envioIdentityKey(row));
+        if (!local || publishedRevision === undefined || row.liveRevision === undefined) continue;
+        if (row.liveRevision > publishedRevision || (row.liveRevision === publishedRevision && row.marcaHoja === local.color && row.etiquetadoHoja === local.tagged)) {
+          delete next[key];
+          changed = true;
+        }
       }
       return changed ? next : current;
     });
-    for (const item of confirmed) {
-      if (!item.operationId) continue;
-      void import("@/lib/firebase-sync")
-        .then((firebase) => firebase.updateOperationStatus(item.operationId!, "confirmado", { error: null }))
-        .catch(() => undefined);
-    }
-    const confirmedIds = new Set(confirmed.map((item) => item.operationId).filter(Boolean));
-    if (confirmedIds.size) {
-      setRecentChanges((current) => {
-        const next = current.map((item) => confirmedIds.has(item.operationId) ? { ...item, status: "confirmado" as const } : item);
-        window.sessionStorage.setItem(RECENT_CHANGES_KEY, JSON.stringify(next));
-        return next;
-      });
-    }
-    if (superseded.length) {
-      setNotice("Otro usuario hizo un cambio posterior en este envío; ya se muestra el último estado recibido.");
-    }
-  }, [page.rows, pending, savingKeys]);
+  }, [page.rows]);
 
   useEffect(() => {
     setSelected(null);
@@ -289,8 +244,9 @@ export function EnviosBoard({
   useEffect(() => {
     setPending({});
     liveRevisionRef.current.clear();
-    confirmedPaintRef.current.clear();
     pendingWriteCountRef.current.clear();
+    publishedRevisionRef.current.clear();
+    publishQueueRef.current.clear();
   }, [chosen]);
 
   useEffect(() => {
@@ -304,6 +260,7 @@ export function EnviosBoard({
       const sheetColor = row.marcaHoja ?? null;
       return {
         key,
+        identityKey: envioIdentityKey(row),
         source: row,
         cliente: row.cliente,
         mueble: row.mueble,
@@ -469,46 +426,51 @@ export function EnviosBoard({
     return row.vuelta;
   }
   const active = viewed.find((row) => row.key === selected) ?? null;
+  const syncPendingCount = new Set(
+    viewed
+      .filter((row) => row.source.liveStatus !== "conflicto" && (
+        row.source.liveDirty === true
+        || Boolean(pending[row.key] && (row.source.liveStatus !== "confirmado" || row.source.liveRevision !== publishedRevisionRef.current.get(row.identityKey)))
+      ))
+      .map((row) => row.identityKey),
+  ).size;
+  const conflictRows = viewed.filter((row) => row.source.liveStatus === "conflicto");
 
   function remember(row: ViewRow, color: string | null, tagged: boolean) {
     const previousRevision = liveRevisionRef.current.get(row.key) ?? 0;
     const revision = Math.max(Date.now() * 1000, previousRevision + 1);
-    const operationId = `${row.key}|ROW:${row.sheetRow}|REV:${revision}`;
+    const operationId = `${row.identityKey}|LOCAL:${revision}`;
     liveRevisionRef.current.set(row.key, revision);
-    pendingWriteCountRef.current.set(row.key, (pendingWriteCountRef.current.get(row.key) ?? 0) + 1);
-    setPending((current) => {
-      const previous = current[row.key];
-      return {
-        ...current,
-        [row.key]: {
-          color,
-          tagged,
-          baseColor: previous?.baseColor ?? row.marcaHoja,
-          baseTagged: previous?.baseTagged ?? row.etiquetadoHoja,
-          baseSheetRevision: previous?.baseSheetRevision ?? row.source.sheetRevision,
-          revision,
-          operationId,
-        },
-      };
-    });
-    return { revision, operationId };
+    const prior = pending[row.key];
+    const baseColor = prior?.baseColor ?? (row.source.liveDirty ? row.source.liveBaseColor ?? null : row.marcaHoja);
+    const baseTagged = prior?.baseTagged ?? (row.source.liveDirty ? row.source.liveBaseTagged === true : row.etiquetadoHoja);
+    const baseSheetRevision = prior?.baseSheetRevision ?? row.source.liveBaseSheetRevision ?? row.source.sheetRevision ?? 0;
+    setPending((current) => ({
+      ...current,
+      [row.key]: { color, tagged, baseColor, baseTagged, baseSheetRevision, revision, operationId },
+    }));
+    return { revision, operationId, baseColor, baseTagged, baseSheetRevision };
   }
 
   function persist(row: ViewRow, color: string | null, tagged: boolean) {
     if (isRetiro(row)) return;
+    if (row.source.liveStatus === "conflicto") {
+      setNotice("Este envío tiene un conflicto con Sheets. Elegí primero si conservar el estado de la app o aceptar el de la hoja.");
+      return;
+    }
+    if (viewed.filter((candidate) => candidate.identityKey === row.identityKey).length !== 1) {
+      setNotice("No se distingue de forma única este pedido en Sheets. Revisá cliente, mueble, transporte y venta antes de cambiarlo.");
+      return;
+    }
     onActivity("haciendo un cambio de estado");
     setSavingKeys((current) => new Set(current).add(row.key));
-    const { revision, operationId } = remember(row, color, tagged);
+    pendingWriteCountRef.current.set(row.key, (pendingWriteCountRef.current.get(row.key) ?? 0) + 1);
     setNotice(null);
-    const next = { ...blankOverride(row.key, color), nota: tagged ? "etiquetado" : null, cliente: row.cliente, mueble: row.mueble, trans: row.trans, venta: row.venta };
-    const liveStateId = liveStateIdForRow(row.key);
-    const confirmedBefore = confirmedPaintRef.current.get(row.key) ?? { color: row.marcaHoja, tagged: row.etiquetadoHoja };
-    if (!confirmedPaintRef.current.has(row.key)) {
-      confirmedPaintRef.current.set(row.key, { color: row.marcaHoja, tagged: row.etiquetadoHoja });
-    }
-    const changedStatus = confirmedBefore.color !== color;
-    const changedTagged = confirmedBefore.tagged !== tagged;
+    setSyncFeedback(null);
+    const { revision, operationId, baseColor, baseTagged, baseSheetRevision } = remember(row, color, tagged);
+    const stateId = liveStateIdForRow(row.identityKey);
     const actor = actorEmail.trim().slice(0, 254);
+    const updatedBy = actor || "usuario";
     const recentChange: RecentChange = {
       operationId,
       rowKey: row.key,
@@ -517,247 +479,252 @@ export function EnviosBoard({
       mueble: row.mueble,
       venta: row.venta,
       sheetRow: row.sheetRow,
-      beforeColor: confirmedBefore.color,
-      beforeTagged: confirmedBefore.tagged,
+      beforeColor: row.color,
+      beforeTagged: row.tagged,
       afterColor: color,
       afterTagged: tagged,
       status: "pendiente",
       at: Date.now(),
     };
     updateRecentChange(recentChange);
-    const auditPatch = {
-      ...(changedStatus && actor ? { statusChangedBy: actor, statusChangedAt: Date.now() } : {}),
-      ...(changedTagged && actor ? { taggedChangedBy: actor, taggedChangedAt: Date.now() } : {}),
-    };
-    const publishConfirmedLiveState = async (result: { revision?: number; color?: string | null; tagged?: boolean }) => {
-      if (typeof result.revision !== "number" || !Number.isSafeInteger(result.revision) || result.revision < 0) {
-        console.error("Apps Script confirmó el cambio sin una revisión válida; no se publica el estado vivo.");
-        return;
-      }
-      try {
-        const firebase = await import("@/lib/firebase-sync");
-        const updatedBy = actorEmail.slice(0, 254);
-        const originSessionId = typeof window !== "undefined"
-          ? window.sessionStorage.getItem("pys-presence-session")?.slice(0, 160) || undefined
-          : undefined;
-        await firebase.publishLiveState({
-          stateId: liveStateId,
-          rowKey: row.key,
-          sheetRow: row.sheetRow,
-          day: row.source.day,
-          cliente: row.cliente,
-          mueble: row.mueble,
-          trans: row.trans,
-          venta: row.venta,
-          color: result.color ?? color,
-          tagged: result.tagged ?? tagged,
-          status: "confirmado",
-          updatedBy,
-          originSessionId,
-          revision: result.revision,
-          sheetRevision: result.revision,
-          ...auditPatch,
-        });
-      } catch (error) {
-        console.error("No se pudo publicar en Firebase el estado confirmado por Apps Script", error);
-      }
-    };
-    const firebaseOperation = import("@/lib/firebase-sync")
-      .then(async (firebase) => {
-        const operation = firebase.createOperation({
-          operationId,
-          rowKey: row.key,
-          sheetRow: row.sheetRow,
-          day: row.source.day,
-          cliente: row.cliente,
-          mueble: row.mueble,
-          trans: row.trans,
-          venta: row.venta,
-          color,
-          tagged,
-          expectedColor: row.color,
-          expectedTagged: row.tagged,
-          actor,
-          beforeColor: confirmedBefore.color,
-          beforeTagged: confirmedBefore.tagged,
-          status: "pendiente",
-          attempts: 0,
-          error: null,
-        });
-        const published = await firebase.publishOperation(operation);
-        return { firebase, published };
-      })
-      .catch((error) => {
-        console.error("No se pudo publicar la operación de sincronización en Firebase", error);
-        return null;
+    const changedStatus = row.color !== color;
+    const changedTagged = row.tagged !== tagged;
+    const priorTask = publishQueueRef.current.get(row.identityKey) ?? Promise.resolve(null);
+    const task = priorTask.catch(() => null).then(async () => {
+      const firebase = await import("@/lib/firebase-sync");
+      const originSessionId = typeof window !== "undefined"
+        ? window.sessionStorage.getItem("pys-presence-session")?.slice(0, 160) || undefined
+        : undefined;
+      return firebase.publishLiveState({
+        stateId,
+        rowKey: row.identityKey,
+        sheetRow: row.sheetRow,
+        day: row.source.day,
+        cliente: row.cliente,
+        mueble: row.mueble,
+        trans: row.trans,
+        venta: row.venta,
+        color,
+        tagged,
+        status: "pendiente",
+        dirty: true,
+        baseColor,
+        baseTagged,
+        baseSheetRevision,
+        updatedBy,
+        originSessionId,
+        sheetRevision: baseSheetRevision,
+        ...(changedStatus && actor ? { statusChangedBy: actor, statusChangedAt: Date.now() } : {}),
+        ...(changedTagged && actor ? { taggedChangedBy: actor, taggedChangedAt: Date.now() } : {}),
       });
-    const updateRemote = (result: Awaited<typeof firebaseOperation>, status: "procesando" | "confirmado" | "fallido", error: string | null = null) => {
-      if (!result) return;
-      const updates: Promise<unknown>[] = [];
-      if (result.published) updates.push(result.firebase.updateOperationStatus(operationId, status, { error }));
-      void Promise.all(updates).catch((error) => {
-        console.error("No se pudo actualizar el estado de sincronización en Firebase", error);
-      });
-    };
-    const rollbackLatest = (message: string, conflict = false, actual?: { color: string | null; tagged: boolean }) => {
-      if (liveRevisionRef.current.get(row.key) !== revision) return;
-      const rollback = actual ?? confirmedPaintRef.current.get(row.key) ?? { color: row.marcaHoja, tagged: row.etiquetadoHoja };
-      const rollbackRevision = Math.max(Date.now() * 1000, revision + 1);
-      liveRevisionRef.current.set(row.key, rollbackRevision);
-      setPending((current) => {
-        const local = current[row.key];
-        if (!local || local.revision !== revision) return current;
-        return {
-          ...current,
-          [row.key]: { ...local, color: rollback.color, tagged: rollback.tagged, revision: rollbackRevision, operationId: undefined },
-        };
-      });
-      setNotice(conflict
-        ? "Otro usuario actualizó este envío. Se recargó el estado actual; revisalo antes de volver a editar."
-        : message);
-    };
-    const verifyOperation = async () => {
-      for (let attempt = 0; attempt < 15; attempt++) {
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 1200));
-        if (liveRevisionRef.current.get(row.key) !== revision) return;
-        try {
-          const audit = await checkOperation({ data: { operationId, authToken: await getAuthorizedGoogleIdToken() } });
-          if (audit.status === "confirmada") {
-            const actual = { color: audit.color ?? color, tagged: audit.tagged ?? tagged };
-            confirmedPaintRef.current.set(row.key, actual);
-            updateRecentChange({ ...recentChange, status: "confirmado" });
-            setPending((current) => {
-              if (current[row.key]?.revision !== revision) return current;
-              const nextPending = { ...current };
-              delete nextPending[row.key];
-              return nextPending;
-            });
-            void firebaseOperation.then((result) => updateRemote(result, "confirmado"));
-            await publishConfirmedLiveState({ revision: audit.revision, color: actual.color, tagged: actual.tagged });
-            try { await save({ data: { ...next, color: actual.color, nota: actual.tagged ? "etiquetado" : null, authToken: await getAuthorizedGoogleIdToken() } }); } catch { /* La hoja y la auditoría ya confirmaron el cambio. */ }
-            setNotice(`Cambio confirmado en la hoja para ${row.cliente}.`);
-            onRefresh(true);
-            return;
-          }
-          if (audit.status === "conflicto") {
-            updateRecentChange({ ...recentChange, status: "fallido" });
-            if (audit.color !== undefined && audit.tagged !== undefined) {
-              const actual = { color: audit.color, tagged: audit.tagged };
-              confirmedPaintRef.current.set(row.key, actual);
-              await publishConfirmedLiveState({ revision: audit.revision, ...actual });
-              const actualRevision = revision + 1;
-              liveRevisionRef.current.set(row.key, actualRevision);
-              setPending((current) => ({ ...current, [row.key]: { ...actual, baseColor: actual.color, baseTagged: actual.tagged, revision: actualRevision } }));
-            } else {
-              setPending((current) => {
-                if (current[row.key]?.revision !== revision) return current;
-                const nextPending = { ...current };
-                delete nextPending[row.key];
-                return nextPending;
-              });
-            }
-            void firebaseOperation.then((result) => updateRemote(result, "fallido", "Sheets confirmó un conflicto con otro cambio."));
-            setNotice("La hoja confirmó que otro cambio quedó vigente. Se muestra el estado real y no se aplicó el deshacer/cambio pendiente.");
-            onRefresh(true);
-            return;
-          }
-          if (audit.ok && audit.status === "no_encontrada") {
-            const error = "La auditoría durable no encontró esta operación; no se aplicó el cambio.";
-            updateRecentChange({ ...recentChange, status: "fallido" });
-            void firebaseOperation.then((result) => updateRemote(result, "fallido", error));
-            rollbackLatest(error);
-            onRefresh(true);
-            return;
-          }
-        } catch (error) {
-          console.warn("No se pudo consultar todavía la auditoría de Apps Script", error);
-        }
+    }).catch((error) => {
+      console.error("No se pudo publicar el estado pendiente en Firebase", error);
+      return null;
+    });
+    publishQueueRef.current.set(row.identityKey, task);
+    void task.then((publishedRevision) => {
+      if (publishedRevision !== null) {
+        publishedRevisionRef.current.set(row.identityKey, publishedRevision);
+      } else {
+        setNotice("No se pudo compartir el estado en tiempo real. El cambio permanece visible en esta sesión; revisá la conexión.");
       }
-      if (liveRevisionRef.current.get(row.key) === revision) {
-        setNotice(`El cambio de ${row.cliente} sigue en verificación. No lo revertimos; actualizá la vista más tarde para reconciliarlo.`);
-        onRefresh(true);
-      }
-    };
-    void (async () => {
-      try {
-        const painted = await syncQueueRef.current.enqueue(async () => {
-          void firebaseOperation.then((result) => updateRemote(result, "procesando"));
-          const expected = confirmedPaintRef.current.get(row.key) ?? { color: row.marcaHoja, tagged: row.etiquetadoHoja };
-          const result = await processOperation({
-            data: {
-              operationId,
-              row: row.sheetRow,
-              cliente: row.cliente,
-              mueble: row.mueble,
-              trans: row.trans,
-              venta: row.venta,
-              color,
-              tagged,
-              expectedColor: expected.color,
-              expectedTagged: expected.tagged,
-              actor: actor || "usuario",
-              beforeColor: expected.color,
-              beforeTagged: expected.tagged,
-              authToken: await getAuthorizedGoogleIdToken(),
-            },
-          });
-          if (result.operationId !== operationId) throw new Error("La hoja devolvió una confirmación de operación distinta.");
-          if (result.ok) {
-            confirmedPaintRef.current.set(row.key, { color, tagged });
-            if (liveRevisionRef.current.get(row.key) === revision) {
-              try {
-                await save({ data: { ...next, authToken: await getAuthorizedGoogleIdToken() } });
-              } catch {
-                if (liveRevisionRef.current.get(row.key) === revision) setNotice("El cambio se guardó en la hoja, pero no se pudo actualizar el respaldo local.");
-              }
-            }
-          }
-          return result;
-        });
-        if (!painted.ok) {
-          void firebaseOperation.then((result) => updateRemote(result, "fallido", painted.error));
-          if (painted.conflict) {
-            updateRecentChange({ ...recentChange, status: "fallido" });
-            const actual = painted.tagged !== undefined && "color" in painted
-              ? { color: painted.color ?? null, tagged: painted.tagged }
-              : undefined;
-            if (actual && painted.revision !== undefined) void publishConfirmedLiveState({ revision: painted.revision, ...actual });
-            rollbackLatest(painted.error, true, actual);
-          } else if (painted.error.includes("requieren publicar la nueva versión de Apps Script")) {
-            updateRecentChange({ ...recentChange, status: "fallido" });
-            rollbackLatest(painted.error);
-          } else {
-            updateRecentChange({ ...recentChange, status: "verificando" });
-            setNotice(`Verificando el cambio de ${row.cliente} en la hoja…`);
-            void verifyOperation();
-          }
-          return;
-        }
-        updateRecentChange({ ...recentChange, status: "confirmado" });
-        void firebaseOperation.then((result) => updateRemote(result, "confirmado"));
-        await publishConfirmedLiveState(painted);
-      } catch {
-        const error = "No se pudo guardar el cambio en Apps Script.";
-        void firebaseOperation.then((result) => updateRemote(result, "procesando", error));
-        updateRecentChange({ ...recentChange, status: "verificando" });
-        setNotice("La respuesta tardó o no se pudo confirmar. El estado queda visible mientras verificamos la hoja.");
-        void verifyOperation();
-      } finally {
-        const remaining = Math.max(0, (pendingWriteCountRef.current.get(row.key) ?? 1) - 1);
-        if (remaining > 0) {
-          pendingWriteCountRef.current.set(row.key, remaining);
-        } else {
-          pendingWriteCountRef.current.delete(row.key);
+    }).finally(() => {
+      if (publishQueueRef.current.get(row.identityKey) === task) publishQueueRef.current.delete(row.identityKey);
+      const remaining = Math.max(0, (pendingWriteCountRef.current.get(row.key) ?? 1) - 1);
+      if (remaining > 0) pendingWriteCountRef.current.set(row.key, remaining);
+      else {
+        pendingWriteCountRef.current.delete(row.key);
+        if (liveRevisionRef.current.get(row.key) === revision) {
           onActivity("inactivo");
           setSavingKeys((current) => {
-            const nextKeys = new Set(current);
-            nextKeys.delete(row.key);
-            return nextKeys;
+            const next = new Set(current);
+            next.delete(row.key);
+            return next;
           });
-          onRefresh(true);
         }
       }
-    })();
+    }).catch(() => undefined);
+  }
+
+  async function syncPendingPaints() {
+    if (syncingBatch || !ready || syncPendingCount === 0) return;
+    setSyncingBatch(true);
+    onScriptTaskChange(1);
+    setSyncFeedback(null);
+    setNotice(null);
+    let applied = 0;
+    let conflicts = 0;
+    let failed = 0;
+    let rebased = 0;
+    try {
+      await Promise.all([...publishQueueRef.current.values()].map((task) => task.catch(() => null)));
+      const candidates: PendingPaintState[] = [];
+      const sourceRows = page.rows as Envio[];
+      for (const source of sourceRows) {
+        const rowKey = envioKey(source);
+        const local = pending[rowKey];
+        const identityKey = envioIdentityKey(source);
+        const publishedRevision = publishedRevisionRef.current.get(identityKey);
+        const sourceRevision = source.liveRevision;
+        const isCurrentPending = source.liveDirty === true || Boolean(local && (source.liveStatus !== "confirmado" || sourceRevision !== publishedRevision));
+        if (!isCurrentPending || source.liveStatus === "conflicto") continue;
+        const revision = Math.max(sourceRevision ?? 0, publishedRevision ?? 0);
+        if (!Number.isSafeInteger(revision) || revision < 1) { failed += 1; continue; }
+        const useLocal = Boolean(local && (sourceRevision === undefined || publishedRevision === undefined || sourceRevision <= publishedRevision));
+        const color = useLocal ? local!.color : source.marcaHoja;
+        const tagged = useLocal ? local!.tagged : source.etiquetadoHoja;
+        candidates.push({
+          stateId: liveStateIdForRow(identityKey),
+          rowKey: identityKey,
+          day: source.day,
+          cliente: source.cliente,
+          mueble: source.mueble,
+          trans: source.trans,
+          venta: source.venta,
+          revision,
+          color,
+          tagged,
+          baseColor: useLocal ? local!.baseColor : source.liveBaseColor ?? null,
+          baseTagged: useLocal ? local!.baseTagged : source.liveBaseTagged === true,
+          baseSheetRevision: useLocal ? local!.baseSheetRevision : source.liveBaseSheetRevision ?? source.sheetRevision ?? 0,
+        });
+      }
+      if (!candidates.length) {
+        setSyncFeedback(failed ? `No se sincronizó: ${failed} estado(s) aún no llegaron a Firebase.` : "No hay estados pendientes para este día.");
+        return;
+      }
+
+      const authToken = await getAuthorizedGoogleIdToken();
+      const snapshot = await loadEnvioSnapshot({ data: { fresh: true, authToken } });
+      const sheetRows: SheetPaintSnapshot[] = snapshot.rows.map((row) => ({
+        day: row.day, cliente: row.cliente, mueble: row.mueble, trans: row.trans, venta: row.venta,
+        sheetRow: row.sheetRow, color: row.marcaHoja ?? null, tagged: row.etiquetadoHoja,
+        sheetRevision: row.sheetRevision,
+      }));
+      const plan = planPendingPaints(candidates, sheetRows);
+      const firebase = await import("@/lib/firebase-sync");
+      const actor = actorEmail.trim().slice(0, 254) || "usuario";
+      const appliedItems = plan.filter((item) => item.kind === "apply");
+      const appliedById = new Map(appliedItems.map((item) => [`${item.state.stateId}|REV:${item.state.revision}`, item.state]));
+
+      for (const item of plan) {
+        if (item.kind === "alreadyApplied") {
+          const settled = await firebase.settleLiveState(item.state.stateId, item.state.revision, item.row.sheetRevision ?? item.state.baseSheetRevision ?? 0, item.state.color, item.state.tagged, actor);
+          if (settled) applied += 1; else failed += 1;
+        } else if (item.kind === "conflict") {
+          const marked = await firebase.markLiveStateConflict(item.state.stateId, item.state.revision, {
+            color: item.row.color, tagged: item.row.tagged, sheetRevision: item.row.sheetRevision,
+            message: item.message,
+          }, actor);
+          if (marked) conflicts += 1; else failed += 1;
+        } else if (item.kind === "missing" || item.kind === "ambiguous") {
+          const marked = await firebase.markLiveStateConflict(item.state.stateId, item.state.revision, { message: item.message }, actor);
+          if (marked) conflicts += 1; else failed += 1;
+        }
+      }
+
+      for (let start = 0; start < appliedItems.length; start += 50) {
+        const chunk = appliedItems.slice(start, start + 50);
+        const response = await paintBatch({ data: {
+          authToken,
+          operations: chunk.map((item) => ({
+            operationId: `${item.state.stateId}|REV:${item.state.revision}`,
+            row: item.row.sheetRow,
+            day: item.state.day,
+            cliente: item.state.cliente,
+            mueble: item.state.mueble,
+            trans: item.state.trans,
+            venta: item.state.venta,
+            color: item.state.color,
+            tagged: item.state.tagged,
+            expectedColor: item.state.baseColor,
+            expectedTagged: item.state.baseTagged,
+            beforeColor: item.state.baseColor,
+            beforeTagged: item.state.baseTagged,
+          })),
+        } });
+        if (!response.ok) { failed += chunk.length; continue; }
+        const batchCounts = batchResultSummary(response.results);
+        for (const result of response.results) {
+          const state = appliedById.get(result.operationId);
+          if (!state) { failed += 1; continue; }
+          if (result.status === "applied" && typeof result.revision === "number") {
+            const completed = await firebase.completeLiveStateBatch(state.stateId, state.revision, result.revision, state.color, state.tagged, actor);
+            if (completed) {
+              applied += 1;
+              if (completed === "rebased") rebased += 1;
+            } else failed += 1;
+          } else if (result.status === "conflict" || result.status === "superseded") {
+            const marked = await firebase.markLiveStateConflict(state.stateId, state.revision, {
+              color: result.color, tagged: result.tagged, sheetRevision: result.revision,
+              message: result.error || "Sheets cambió durante el pintado batch.",
+            }, actor);
+            if (marked) conflicts += 1; else failed += 1;
+          } else if (result.status === "notFound") {
+            const marked = await firebase.markLiveStateConflict(state.stateId, state.revision, { message: result.error || "El pedido desapareció antes de pintar." }, actor);
+            if (marked) conflicts += 1; else failed += 1;
+          } else failed += 1;
+        }
+        if (batchCounts.failed > 0) failed = Math.max(failed, batchCounts.failed);
+      }
+      setSyncFeedback(`${applied} pintado(s) en Sheets · ${rebased} edición(es) nueva(s) siguen pendientes · ${conflicts} conflicto(s) para resolver · ${failed} pendiente(s) por reintentar.`);
+      if (conflicts) setNotice("Se detectaron cambios manuales en Sheets. Ningún estado conflictivo fue sobrescrito; elegí una resolución explícita.");
+      onActivity("inactivo");
+      onRefresh(true);
+    } catch (error) {
+      console.error("Falló la sincronización batch de Envíos", error);
+      setSyncFeedback("No se confirmó el lote. Los estados siguen pendientes; podés reintentar con el mismo snapshot de estado.");
+    } finally {
+      setSyncingBatch(false);
+      onScriptTaskChange(-1);
+    }
+  }
+
+  syncPendingPaintActionRef.current = () => {
+    void syncPendingPaints();
+  };
+
+  useEffect(() => {
+    registerSyncAction(() => syncPendingPaintActionRef.current());
+    return () => registerSyncAction(null);
+  }, [registerSyncAction]);
+
+  useEffect(() => {
+    onSyncStatusChange({
+      pendingCount: ready ? syncPendingCount : 0,
+      conflictCount: ready ? conflictRows.length : 0,
+      syncing: syncingBatch,
+      ready,
+    });
+  }, [onSyncStatusChange, syncPendingCount, conflictRows.length, syncingBatch, ready]);
+
+  useEffect(() => () => onSyncStatusChange(null), [onSyncStatusChange]);
+
+  async function resolvePaintConflict(row: ViewRow, choice: "app" | "sheet") {
+    const stateId = row.source.liveStateId;
+    const revision = row.source.liveRevision;
+    if (!stateId || !Number.isSafeInteger(revision)) return;
+    setResolvingConflicts((current) => new Set(current).add(stateId));
+    try {
+      const firebase = await import("@/lib/firebase-sync");
+      const nextRevision = await firebase.resolveLiveStateConflict(stateId, revision!, choice, actorEmail.trim().slice(0, 254) || "usuario");
+      if (nextRevision === null) {
+        setNotice("El estado cambió en otro dispositivo; actualizá la vista antes de resolver de nuevo.");
+        return;
+      }
+      publishedRevisionRef.current.set(row.identityKey, nextRevision);
+      setNotice(choice === "app" ? "Se conserva el estado compartido de la app y vuelve a quedar pendiente para Sheets." : "Se acepta en Firebase el estado manual de Sheets.");
+      onActivity("inactivo");
+    } catch (error) {
+      console.error("No se pudo resolver el conflicto", error);
+      setNotice("No se pudo guardar la resolución. Revisá la conexión e intentá otra vez.");
+    } finally {
+      setResolvingConflicts((current) => {
+        const next = new Set(current);
+        if (stateId) next.delete(stateId);
+        return next;
+      });
+    }
   }
 
   function open(row: ViewRow) {
@@ -1101,6 +1068,29 @@ export function EnviosBoard({
         );
       })() : null}
       {notice ? <p className="rounded-xl bg-alert-soft px-3 py-2 text-sm text-alert">{notice}</p> : null}
+      {syncFeedback ? <p role="status" className={`rounded-xl px-3 py-2 text-sm font-semibold ${syncFeedback.startsWith("No se confirmó") || syncFeedback.startsWith("No se sincronizó") ? "bg-alert-soft text-alert" : "bg-deposito-soft text-deposito"}`}>{syncFeedback}</p> : null}
+      {conflictRows.length > 0 ? (
+        <section role="alert" className="flex flex-col gap-3 rounded-xl border border-alert/50 bg-alert-soft p-3">
+          <div><h2 className="font-bold text-alert">Conflicto con una edición manual de Sheets</h2><p className="text-sm">No se sobrescribió ninguno de los estados. Elegí qué versión conservar.</p></div>
+          {conflictRows.map((row) => {
+            const stateId = row.source.liveStateId ?? row.identityKey;
+            const sheetMark = markById(row.source.liveConflictColor);
+            const appMark = markById(row.color);
+            const busy = resolvingConflicts.has(stateId);
+            return <article key={stateId} className="rounded-lg border border-line bg-card p-3">
+              <p className="font-bold">{row.cliente} · {row.mueble}</p>
+              <p className="text-sm">App: <strong>{appMark?.label ?? "Sin estado"}{row.tagged ? " · etiquetado" : ""}</strong> · Sheets: <strong>{row.source.liveConflictHasState ? `${sheetMark?.label ?? "Sin estado"}${row.source.liveConflictTagged ? " · etiquetado" : ""}` : "pedido no encontrado o identidad ambigua"}</strong></p>
+              {row.source.liveConflictMessage ? <p className="mt-1 text-sm text-muted">{row.source.liveConflictMessage}</p> : null}
+              <div className="mt-2 flex flex-wrap gap-2">
+                {row.source.liveConflictHasState ? <>
+                  <button type="button" disabled={busy} onClick={() => void resolvePaintConflict(row, "app")} className="min-h-10 rounded-lg bg-deposito px-3 font-bold text-paper disabled:opacity-50">Conservar estado de la app</button>
+                  <button type="button" disabled={busy} onClick={() => void resolvePaintConflict(row, "sheet")} className="min-h-10 rounded-lg border border-line px-3 font-bold disabled:opacity-50">Aceptar estado de Sheets</button>
+                </> : <button type="button" onClick={() => onRefresh(true)} className="min-h-10 rounded-lg border border-line px-3 font-bold">Actualizar pedidos para volver a identificarlo</button>}
+              </div>
+            </article>;
+          })}
+        </section>
+      ) : null}
 
       {selectedSku && selectedOption ? (
         <>

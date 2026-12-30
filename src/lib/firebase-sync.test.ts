@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createLiveState, createOperation, isStaleSheetRevision, latestLiveStates, liveStateIdForRow, operationIdForEnvio, reconcileLocalOperation } from "./firebase-sync.ts";
+import { classifyLiveBatchCompletion, createLiveState, createOperation, isStaleSheetRevision, latestLiveStates, liveStateIdForRow, operationIdForEnvio, reconcileLocalOperation } from "./firebase-sync.ts";
 import { envioKey } from "./marks.ts";
 
 test("createLiveState normaliza el estado vigente sin alterar su estado lógico", () => {
@@ -216,4 +216,69 @@ test("liveStateIdForRow es estable y corto para sobrescribir un único estado vi
   assert.equal(liveStateIdForRow(rowKey), liveStateIdForRow(rowKey));
   assert.match(liveStateIdForRow(rowKey), /^live-[0-9a-f]{16}$/);
   assert.notEqual(liveStateIdForRow(rowKey), liveStateIdForRow(`${rowKey}|ROW:43`));
+});
+
+test("el batch confirma únicamente la revisión capturada que sigue vigente", () => {
+  assert.equal(classifyLiveBatchCompletion({
+    capturedRevision: 4,
+    currentRevision: 4,
+    currentStatus: "pendiente",
+    currentDirty: true,
+    currentColor: "separado",
+    currentTagged: true,
+    paintedColor: "separado",
+    paintedTagged: true,
+  }), "settle");
+});
+
+test("si una edición nueva coincide con lo pintado, el batch confirma también la versión vigente", () => {
+  assert.equal(classifyLiveBatchCompletion({
+    capturedRevision: 4,
+    currentRevision: 5,
+    currentStatus: "pendiente",
+    currentDirty: true,
+    currentColor: "separado",
+    currentTagged: true,
+    paintedColor: "separado",
+    paintedTagged: true,
+  }), "settleLatest");
+});
+
+test("si llega otra edición durante la carga, el batch anterior solo rebasa su base", () => {
+  assert.equal(classifyLiveBatchCompletion({
+    capturedRevision: 4,
+    currentRevision: 5,
+    currentStatus: "pendiente",
+    currentDirty: true,
+    currentColor: "cancelado",
+    currentTagged: false,
+    paintedColor: "separado",
+    paintedTagged: true,
+  }), "rebase");
+});
+
+test("la respuesta vieja no confirma una edición compactada ni un conflicto", () => {
+  assert.equal(classifyLiveBatchCompletion({
+    capturedRevision: 4,
+    currentRevision: 4,
+    currentStatus: "conflicto",
+    currentDirty: true,
+    currentColor: "separado",
+    currentTagged: true,
+    paintedColor: "separado",
+    paintedTagged: true,
+  }), "stale");
+  const base = {
+    capturedRevision: 4,
+    currentRevision: 5,
+    currentStatus: "pendiente" as const,
+    currentDirty: true,
+    currentColor: "cancelado",
+    currentTagged: false,
+    paintedColor: "separado",
+    paintedTagged: true,
+  };
+  assert.equal(classifyLiveBatchCompletion({ ...base, currentStatus: "conflicto" }), "stale");
+  assert.equal(classifyLiveBatchCompletion({ ...base, currentDirty: false }), "stale");
+  assert.equal(classifyLiveBatchCompletion({ ...base, currentRevision: 3 }), "stale");
 });

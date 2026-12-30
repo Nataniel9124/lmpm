@@ -133,6 +133,39 @@ export const processSyncOperation = createServerFn({ method: "POST" })
     return { ...result, operationId: data.operationId };
   });
 
+export const paintEnvioBatch = createServerFn({ method: "POST" })
+  .validator((input: AuthData<{ operations: Array<{
+    operationId: string;
+    row?: number;
+    day: string;
+    cliente: string;
+    mueble: string;
+    trans: string;
+    venta: string;
+    color: string | null;
+    tagged: boolean;
+    expectedColor: string | null;
+    expectedTagged: boolean;
+    beforeColor?: string | null;
+    beforeTagged?: boolean;
+  }> }>) => {
+    if (!Array.isArray(input.operations) || input.operations.length < 1 || input.operations.length > 50) throw new Error("El lote debe incluir entre 1 y 50 pedidos.");
+    const ids = new Set<string>();
+    for (const item of input.operations) {
+      if (!item.operationId.trim() || item.operationId.length > 240 || ids.has(item.operationId)) throw new Error("Cada operación del lote requiere un operationId único.");
+      if (!item.day.trim() || !item.cliente.trim() || !item.mueble.trim() || !item.venta.trim() || typeof item.tagged !== "boolean" || typeof item.expectedTagged !== "boolean") throw new Error("El lote contiene una identidad o un estado inválido.");
+      if (!(item.color === null || typeof item.color === "string") || !(item.expectedColor === null || typeof item.expectedColor === "string")) throw new Error("El lote contiene un color inválido.");
+      ids.add(item.operationId);
+    }
+    return input;
+  })
+  .handler(async ({ data }) => {
+    const identity = await requireAuthorizedGoogleToken(data.authToken);
+    const { authToken: _authToken, ...request } = data;
+    const { paintSheetBatch } = await import("./script-sync.server.ts");
+    return paintSheetBatch(request.operations.map((operation) => ({ ...operation, actor: identity.email })));
+  });
+
 export const updateArmado = createServerFn({ method: "POST" })
   .validator((input: AuthData<{ row: number; venta: string; sku: string; mueble: string; separado: string; estado: string }>) => input)
   .handler(async ({ data }) => {

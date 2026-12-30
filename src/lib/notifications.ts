@@ -23,6 +23,7 @@ export type NotificationSync = {
 
 const STORAGE_KEY = "pys-notifications-v1";
 const DISMISSED_STORAGE_KEY = "pys-notifications-dismissed-v1";
+const SNOOZED_STORAGE_KEY = "pys-notifications-snoozed-v1";
 const CANCELLED_WORD = /\bCANCELAD[OA]\b/i;
 
 function clean(value: string | undefined | null) {
@@ -254,24 +255,52 @@ export function writeNotifications(items: AppNotification[]) {
 }
 
 export function readDismissedNotificationIds(): Set<string> {
+  return readDayScopedIds(DISMISSED_STORAGE_KEY);
+}
+
+export function readSnoozedNotificationIds(): Set<string> {
+  return readDayScopedIds(SNOOZED_STORAGE_KEY);
+}
+
+function readDayScopedIds(key: string): Set<string> {
   if (typeof window === "undefined") return new Set();
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(DISMISSED_STORAGE_KEY) || "null") as { day?: string; ids?: string[] } | null;
+    const parsed = JSON.parse(window.localStorage.getItem(key) || "null") as { day?: string; ids?: string[] } | null;
     return parsed?.day === storageDay() && Array.isArray(parsed.ids) ? new Set(parsed.ids) : new Set();
   } catch {
     return new Set();
   }
 }
 
-export function dismissNotification(id: string) {
+function writeDayScopedIds(key: string, ids: Set<string>) {
   if (typeof window === "undefined") return;
   try {
-    const ids = readDismissedNotificationIds();
-    ids.add(id);
-    window.localStorage.setItem(DISMISSED_STORAGE_KEY, JSON.stringify({ day: storageDay(), ids: [...ids].slice(-200) }));
+    window.localStorage.setItem(key, JSON.stringify({ day: storageDay(), ids: [...ids].slice(-200) }));
   } catch {
-    // La eliminación visual sigue funcionando aunque localStorage esté bloqueado.
+    // La acción visual sigue funcionando aunque el navegador bloquee localStorage.
   }
+}
+
+export function snoozeNotification(id: string): Set<string> {
+  const ids = readSnoozedNotificationIds();
+  ids.add(id);
+  writeDayScopedIds(SNOOZED_STORAGE_KEY, ids);
+  return ids;
+}
+
+export function restoreSnoozedNotification(id: string): Set<string> {
+  const ids = readSnoozedNotificationIds();
+  ids.delete(id);
+  writeDayScopedIds(SNOOZED_STORAGE_KEY, ids);
+  return ids;
+}
+
+export function dismissNotification(id: string) {
+  if (typeof window === "undefined") return;
+  const dismissed = readDismissedNotificationIds();
+  dismissed.add(id);
+  writeDayScopedIds(DISMISSED_STORAGE_KEY, dismissed);
+  restoreSnoozedNotification(id);
 }
 
 export function syncNotifications(previous: Envio[] | null, next: Envio[]) : NotificationSync {

@@ -46,6 +46,10 @@ export function envioKey(row: { day: string; cliente: string; mueble: string; tr
   return key.join("|");
 }
 
+export function envioIdentityKey(row: { day: string; cliente: string; mueble: string; trans: string; venta: string }): string {
+  return envioKey({ ...row, sheetRow: undefined });
+}
+
 export type SheetOverride = {
   rowKey: string;
   sheet: string;

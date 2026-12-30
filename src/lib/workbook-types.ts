@@ -54,6 +54,18 @@ export type Envio = {
   taggedChangedBy?: string | null;
   taggedChangedAt?: number | null;
   sheetRevision?: number;
+  liveStateId?: string;
+  liveRevision?: number;
+  liveStatus?: "pendiente" | "procesando" | "confirmado" | "fallido" | "conflicto";
+  liveDirty?: boolean;
+  liveBaseColor?: string | null;
+  liveBaseTagged?: boolean;
+  liveBaseSheetRevision?: number;
+  liveConflictColor?: string | null;
+  liveConflictTagged?: boolean;
+  liveConflictHasState?: boolean;
+  liveConflictSheetRevision?: number;
+  liveConflictMessage?: string | null;
   sheetRow: number;
 };
 

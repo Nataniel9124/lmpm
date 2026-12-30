@@ -22,6 +22,7 @@ let lastPollAt = 0;
 let supportsMove = false;
 let supportsSheetExport: boolean | null = null;
 let supportsLastWriteWins = false;
+let supportsPaintBatch = false;
 let lastError = "";
 let lastErrorAt = 0;
 let hydrating: Promise<void> | null = null;
@@ -40,6 +41,7 @@ export function resetScriptCache(): void {
   supportsMove = false;
   supportsSheetExport = null;
   supportsLastWriteWins = false;
+  supportsPaintBatch = false;
   lastError = "";
   lastErrorAt = 0;
   targetedCache.clear();
@@ -571,6 +573,7 @@ export type ArmadoUpdate = {
 
 export type SheetPaint = {
   row?: number;
+  day?: string;
   cliente: string;
   mueble: string;
   trans: string;
@@ -586,6 +589,20 @@ export type SheetPaint = {
 };
 
 type ScriptResult = { ok: true; row?: number; operationId?: string; overwritten?: boolean; color?: string | null; tagged?: boolean; revision?: number } | { ok: false; error: string; conflict?: boolean; operationId?: string; color?: string | null; tagged?: boolean; revision?: number };
+
+export type ScriptBatchItemResult = {
+  operationId: string;
+  status: "applied" | "conflict" | "notFound" | "superseded" | "failed";
+  ok: boolean;
+  row?: number;
+  color?: string | null;
+  tagged?: boolean;
+  revision?: number;
+  idempotent?: boolean;
+  error?: string;
+};
+
+export type ScriptBatchResult = { ok: true; results: ScriptBatchItemResult[] } | { ok: false; error: string };
 
 export async function moveSheetRow(from: number, to: number): Promise<{ ok: true } | { ok: false; error: string }> {
   const url = await getScriptUrl();
@@ -634,6 +651,8 @@ export async function paintSheetRow(input: SheetPaint): Promise<ScriptResult> {
     expectedColor: input.expectedColor,
     expectedTagged: input.expectedTagged,
     operationId: input.operationId,
+    color: input.color,
+    tagged: input.tagged,
     actor: input.actor?.trim().replace(/\s+/g, " ").slice(0, 254) || "usuario",
     beforeColor: input.beforeColor ?? input.expectedColor ?? null,
     beforeTagged: input.beforeTagged ?? input.expectedTagged ?? false,
@@ -645,6 +664,105 @@ export async function paintSheetRow(input: SheetPaint): Promise<ScriptResult> {
   const posted = await postScript(url, body);
   if (posted.ok || ("conflict" in posted && posted.conflict)) resetScriptCache();
   return posted;
+}
+
+export async function paintSheetBatch(inputs: SheetPaint[]): Promise<ScriptBatchResult> {
+  if (!inputs.length || inputs.length > 50) return { ok: false, error: "El lote debe incluir entre 1 y 50 pedidos." };
+  const url = await getScriptUrl();
+  if (!url) return { ok: false, error: "Conectá Apps Script para sincronizar los estados pendientes." };
+  const lastWriteReady = await ensureLastWriteWins(url);
+  if (!lastWriteReady.ok) return lastWriteReady;
+  if (!supportsPaintBatch) {
+    const ping = await pull(`${url}?ping=1`);
+    if (!ping.ok) return { ok: false, error: "No se pudo comprobar la versión batch de Apps Script." };
+    try { supportsPaintBatch = (JSON.parse(ping.text) as { batchPaint?: number }).batchPaint === 1; } catch { supportsPaintBatch = false; }
+  }
+  if (!supportsPaintBatch) return { ok: false, error: "El pintado por lote requiere publicar la nueva versión de Apps Script." };
+  const seen = new Set<string>();
+  for (const item of inputs) {
+    if (!item.operationId?.trim() || seen.has(item.operationId)) return { ok: false, error: "Cada operación del lote requiere un operationId único." };
+    if (!item.day?.trim()) return { ok: false, error: "Cada operación del lote requiere un día de envío válido." };
+    seen.add(item.operationId);
+  }
+  const operations = inputs.map((input) => {
+    const hex = input.color ? (markById(input.color)?.sheet ?? "") : "";
+    return {
+      row: input.row,
+      day: input.day,
+      cliente: input.cliente,
+      mueble: input.mueble,
+      trans: input.trans,
+      venta: input.venta,
+      color: input.color,
+      tagged: input.tagged,
+      expectedColor: input.expectedColor,
+      expectedTagged: input.expectedTagged,
+      strictExpected: true,
+      operationId: input.operationId,
+      actor: input.actor?.trim().replace(/\s+/g, " ").slice(0, 254) || "usuario",
+      beforeColor: input.beforeColor ?? input.expectedColor ?? null,
+      beforeTagged: input.beforeTagged ?? input.expectedTagged ?? false,
+      muebleColor: hex,
+      nombreColor: input.color === "cancelado" ? hex : input.tagged && hex ? hex : "",
+    };
+  });
+  try {
+    const first = await fetch(url, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ action: "paintBatch", operations }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    const location = first.headers.get("location");
+    const response = location ? await fetch(location, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(60_000) }) : first;
+    const parsed = readPaintBatchResult(await response.text());
+    if (parsed.ok) {
+      const expectedIds = new Set(inputs.map((input) => input.operationId));
+      const resultIds = new Set(parsed.results.map((result) => result.operationId));
+      if (parsed.results.length !== inputs.length || resultIds.size !== inputs.length || [...resultIds].some((id) => !expectedIds.has(id))) {
+        return { ok: false, error: "Apps Script no devolvió exactamente un resultado por operación; reintentá el lote con los mismos IDs idempotentes." };
+      }
+      resetScriptCache();
+    }
+    return parsed;
+  } catch {
+    return { ok: false, error: "No se pudo confirmar el lote. Reintentá; los operationId hacen idempotente el reenvío." };
+  }
+}
+
+function readPaintBatchResult(text: string): ScriptBatchResult {
+  const trimmed = text.trim();
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start < 0 || end <= start) return { ok: false, error: "Apps Script no devolvió una respuesta batch válida." };
+  try {
+    const parsed = JSON.parse(trimmed.slice(start, end + 1)) as { ok?: boolean; error?: string; results?: unknown };
+    if (parsed.ok !== true || !Array.isArray(parsed.results)) return { ok: false, error: parsed.error || "Apps Script no confirmó el lote." };
+    const results: ScriptBatchItemResult[] = [];
+    for (const raw of parsed.results) {
+      if (!raw || typeof raw !== "object") return { ok: false, error: "Apps Script devolvió un resultado batch incompleto." };
+      const item = raw as Record<string, unknown>;
+      const statuses = ["applied", "conflict", "notFound", "superseded", "failed"];
+      if (typeof item.operationId !== "string" || !statuses.includes(String(item.status)) || typeof item.ok !== "boolean") {
+        return { ok: false, error: "Apps Script devolvió un resultado batch inválido." };
+      }
+      results.push({
+        operationId: item.operationId,
+        status: item.status as ScriptBatchItemResult["status"],
+        ok: item.ok,
+        row: typeof item.row === "number" ? item.row : undefined,
+        color: typeof item.color === "string" ? item.color : item.color === null ? null : undefined,
+        tagged: typeof item.tagged === "boolean" ? item.tagged : undefined,
+        revision: typeof item.revision === "number" && Number.isSafeInteger(item.revision) ? item.revision : undefined,
+        idempotent: item.idempotent === true,
+        error: typeof item.error === "string" ? item.error : undefined,
+      });
+    }
+    return { ok: true, results };
+  } catch {
+    return { ok: false, error: "Apps Script devolvió una respuesta batch ilegible." };
+  }
 }
 
 async function ensureLastWriteWins(url: string): Promise<{ ok: true } | { ok: false; error: string }> {
