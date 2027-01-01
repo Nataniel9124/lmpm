@@ -80,7 +80,7 @@ export function scriptToken(): string | null {
 }
 
 export function missingScriptTokenError(): string {
-  return "Falta APPS_SCRIPT_TOKEN en el servidor (mínimo 32 caracteres). Cargalo en Netlify con el mismo valor que la propiedad LMPM_SCRIPT_TOKEN del Apps Script y volvé a publicar.";
+  return "Falta APPS_SCRIPT_TOKEN en el servidor (mínimo 32 caracteres). Cargalo en Netlify con el mismo token que guardaste en el Apps Script con instalarToken() y volvé a publicar.";
 }
 
 /** Agrega el token como parámetro a una URL de GET del script. */

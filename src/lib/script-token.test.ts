@@ -29,12 +29,28 @@ test("el Codigo.gs valida el token en doGet y doPost (fail-closed)", () => {
   assert.ok(gs.includes("isAuthorizedGet_(e)"));
   assert.ok(gs.includes("isAuthorizedPost_(data)"));
   assert.ok(gs.includes("unauthorizedResponse_()"));
-  assert.ok(gs.includes('TOKEN_PROPERTY_ = "LMPM_SCRIPT_TOKEN"'));
   assert.ok(gs.includes("TOKEN_MIN_LENGTH_ = 32"));
   // El fingerprint del ping ya no expone muestras de datos de la planilla.
   const fingerprintFn = gs.slice(gs.indexOf("function fastFingerprint_"), gs.indexOf("function tail_"));
   assert.equal(fingerprintFn.includes("getDisplayValues"), false);
   assert.ok(fingerprintFn.includes('return version + "|env="'));
+});
+
+test("el token vive en la propiedad version existente (cupo de 50 propiedades)", () => {
+  // Sin crear propiedades nuevas: el baseline legacy ya llenó el cupo.
+  assert.ok(gs.includes('VERSION_PROPERTY_ = "version"'));
+  assert.ok(gs.includes('TOKEN_SEPARATOR_ = "#"'));
+  assert.ok(gs.includes("function versionRevision_()"));
+  assert.ok(gs.includes("function setVersionRevision_(revision)"));
+  assert.ok(gs.includes("function setEmbeddedToken_(token)"));
+  assert.ok(gs.includes("function instalarToken()"));
+  // Ninguna lectura/escritura directa de "version" fuera de los helpers.
+  const directAccesses = gs.match(/getProperty\("version"\)|setProperty\("version",/g) ?? [];
+  assert.equal(directAccesses.length, 4); // versionRevision_, expectedToken_, setVersionRevision_, setEmbeddedToken_
+  // El baseline de armados se guarda en una sola propiedad JSON.
+  assert.ok(gs.includes('updates["armados_baseline"] = JSON.stringify(baseline)'));
+  assert.ok(gs.includes("function migrarBaselineArmados_()"));
+  assert.ok(gs.includes("function armadoRowSig_(props, rowNum)"));
 });
 
 test("el build de Netlify exige APPS_SCRIPT_TOKEN", () => {

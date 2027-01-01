@@ -6,17 +6,25 @@
  * Después, en el editor, elegir la función instalar y pulsar Ejecutar una vez.
  *
  * SEGURIDAD (token estricto): este script rechaza todo GET/POST sin token válido.
- * Antes de publicar la nueva versión:
- *   1. Configuración del proyecto → Propiedades del script → agregar
- *      LMPM_SCRIPT_TOKEN con un secreto de al menos 32 caracteres (el mismo
- *      valor va en Netlify como APPS_SCRIPT_TOKEN, scope functions/runtime).
+ * DÓNDE VIVE EL TOKEN: las propiedades del script tienen cupo de 50 y el
+ * baseline de MUEBLES ARMADOS ya lo llenó (una propiedad por fila). Por eso
+ * el token NO se crea como propiedad nueva: se guarda dentro del valor de
+ * la propiedad "version" que ya existe, como "version#token". La revisión
+ * numérica que usa el resto del código se sigue leyendo igual (parte antes
+ * del '#'). Antes de publicar la nueva versión:
+ *   1. Ejecutar instalarToken() una vez, desde el editor, y pegar el token
+ *      que indica la guía (mismo valor que Netlify: APPS_SCRIPT_TOKEN).
+ *      instalarToken() también migra el baseline de armados a una sola
+ *      propiedad ("armados_baseline"), liberando el cupo de propiedades.
  *   2. Ejecutar instalar() una vez (crea triggers y el estado inicial).
  *   3. Implementar → Nueva versión de la implementación existente.
- * Sin la propiedad el script responde 401 a todo: es intencional (fail-closed).
+ * Sin token válido el script responde no autorizado a todo: fail-closed.
  */
 var ENVIO_SHEET_NAME_ = "ENVÍOS INTERIOR DIC";
 var AUDIT_SHEET_NAME_ = "_LMPM_AUDITORIA";
-var TOKEN_PROPERTY_ = "LMPM_SCRIPT_TOKEN";
+var TOKEN_PROPERTY_ = "LMPM_SCRIPT_TOKEN"; // compat: solo si alguien lo creó a mano
+var VERSION_PROPERTY_ = "version";
+var TOKEN_SEPARATOR_ = "#";
 var TOKEN_MIN_LENGTH_ = 32;
 
 function jsonResponse_(value) {
@@ -31,9 +39,103 @@ function parameter_(event, name) {
   return event && event.parameter ? event.parameter[name] : undefined;
 }
 
+// Lee la revisión numérica de la propiedad "version" ("<rev>#<token>").
+function versionRevision_() {
+  try {
+    var raw = String(PropertiesService.getScriptProperties().getProperty(VERSION_PROPERTY_) || "");
+    var cut = raw.indexOf(TOKEN_SEPARATOR_);
+    return cut >= 0 ? raw.slice(0, cut) : raw;
+  } catch (error) {
+    return "";
+  }
+}
+
+// Lee el token: primero el sufijo de "version" (no consume cupo de
+// propiedades); como compatibilidad, una propiedad LMPM_SCRIPT_TOKEN creada
+// a mano. Sin token configurado devuelve "" y todo se rechaza (fail-closed).
 function expectedToken_() {
   try {
-    return String(PropertiesService.getScriptProperties().getProperty(TOKEN_PROPERTY_) || "");
+    var props = PropertiesService.getScriptProperties();
+    var raw = String(props.getProperty(VERSION_PROPERTY_) || "");
+    var cut = raw.indexOf(TOKEN_SEPARATOR_);
+    if (cut >= 0) {
+      var embedded = raw.slice(cut + TOKEN_SEPARATOR_.length).trim();
+      if (embedded.length >= TOKEN_MIN_LENGTH_) return embedded;
+    }
+    var standalone = String(props.getProperty(TOKEN_PROPERTY_) || "").trim();
+    return standalone.length >= TOKEN_MIN_LENGTH_ ? standalone : "";
+  } catch (error) {
+    return "";
+  }
+}
+
+// Escribe la revisión preservando el token embebido en "version".
+function setVersionRevision_(revision) {
+  var props = PropertiesService.getScriptProperties();
+  var token = expectedToken_();
+  var value = String(revision) + (token ? TOKEN_SEPARATOR_ + token : "");
+  props.setProperty(VERSION_PROPERTY_, value);
+}
+
+// Guarda el token sin tocar la revisión vigente. No crea propiedades nuevas.
+function setEmbeddedToken_(token) {
+  var cleanToken = String(token || "").trim();
+  if (cleanToken.length < TOKEN_MIN_LENGTH_) {
+    throw new Error("El token debe tener al menos " + TOKEN_MIN_LENGTH_ + " caracteres.");
+  }
+  var props = PropertiesService.getScriptProperties();
+  var revision = versionRevision_() || String(new Date().getTime());
+  props.setProperty(VERSION_PROPERTY_, revision + TOKEN_SEPARATOR_ + cleanToken);
+}
+
+/**
+ * Ejecutar UNA vez desde el editor (antes de publicar la nueva versión):
+ * pega acá el token de la guía y ejecutá instalarToken(). Guarda el token en
+ * la propiedad "version" existente (no necesita cupo libre) y migra el
+ * baseline de MUEBLES ARMADOS a una sola propiedad, liberando las ~50 que
+ * hoy bloquean la configuración manual.
+ */
+function instalarToken() {
+  var TOKEN_A_PEGAR = "61f2616275142e415ff35ad51126056fefbe6b73079393979b0fdc4e6f4042cb";
+  setEmbeddedToken_(TOKEN_A_PEGAR);
+  migrarBaselineArmados_();
+  var props = PropertiesService.getScriptProperties();
+  var total = Object.keys(props.getProperties()).length;
+  Logger.log("Token guardado dentro de la propiedad 'version'. Propiedades en uso: " + total + " (cupo 50).");
+  return "Token instalado. Propiedades en uso: " + total + "/50. Ahora ejecutá instalar() y publicá la nueva versión.";
+}
+
+// Migra las propiedades armados_row_sig_<fila> a una sola propiedad JSON
+// "armados_baseline" y borra las individuales. Idempotente.
+function migrarBaselineArmados_() {
+  var props = PropertiesService.getScriptProperties();
+  var all = props.getProperties();
+  var baseline = {};
+  try { baseline = JSON.parse(all["armados_baseline"] || "{}") || {}; } catch (error) { baseline = {}; }
+  var migrated = 0;
+  Object.keys(all).forEach(function (key) {
+    if (key.indexOf("armados_row_sig_") === 0) {
+      baseline[key] = all[key];
+      migrated++;
+    }
+  });
+  if (!migrated) return 0;
+  props.setProperty("armados_baseline", JSON.stringify(baseline));
+  Object.keys(all).forEach(function (key) {
+    if (key.indexOf("armados_row_sig_") === 0) props.deleteProperty(key);
+  });
+  Logger.log("Baseline de armados migrado: " + migrated + " propiedades → 1 (armados_baseline).");
+  return migrated;
+}
+
+// Lee la firma de una fila de armados desde el formato nuevo o el legacy.
+function armadoRowSig_(props, rowNum) {
+  var key = "armados_row_sig_" + rowNum;
+  var legacy = props.getProperty(key);
+  if (legacy !== null && legacy !== undefined) return legacy;
+  try {
+    var baseline = JSON.parse(props.getProperty("armados_baseline") || "{}") || {};
+    return baseline[key] || "";
   } catch (error) {
     return "";
   }
@@ -216,7 +318,7 @@ function instalar() {
   }
 
   try {
-    PropertiesService.getScriptProperties().setProperty("version", String(new Date().getTime()));
+    setVersionRevision_(String(new Date().getTime()));
     invalidarCache_();
     var armadosSheet = spreadsheet.getSheetByName("MUEBLES ARMADOS");
     if (armadosSheet) inicializarArmadosBaseline_(armadosSheet);
@@ -232,9 +334,9 @@ function instalar() {
 
 function marcarCambio(e) {
   var props = PropertiesService.getScriptProperties();
-  var previousRevision = Number(props.getProperty("version") || 0);
+  var previousRevision = Number(versionRevision_() || 0);
   var revision = String(Math.max(new Date().getTime(), previousRevision + 1));
-  props.setProperty("version", revision);
+  setVersionRevision_(revision);
   invalidarCache_();
   // onChange puede no incluir range: revisar igualmente el crecimiento del final.
   var armadosSheet = SpreadsheetApp.getActive().getSheetByName("MUEBLES ARMADOS");
@@ -282,7 +384,7 @@ function dayLabelsUntil_(sheet, endRow) {
 }
 
 function changeFeed_(since) {
-  var current = String(PropertiesService.getScriptProperties().getProperty("version") || "");
+  var current = versionRevision_();
   var sinceRevision = String(since || "").split("|")[0];
   var events = readEvents_().filter(function (event) {
     return !sinceRevision || String(event.revision || "") > sinceRevision;
@@ -313,7 +415,7 @@ function invalidarCache_() {
 function fastFingerprint_() {
   var version = "";
   try {
-    version = PropertiesService.getScriptProperties().getProperty("version") || "";
+    version = versionRevision_();
   } catch (error) {
     version = "";
   }
@@ -353,7 +455,7 @@ function tail_() {
 function fingerprint_() {
   var version = "";
   try {
-    version = PropertiesService.getScriptProperties().getProperty("version") || "";
+    version = versionRevision_();
   } catch (error) {
     version = "";
   }
@@ -688,14 +790,17 @@ function inicializarArmadosBaseline_(sheet) {
   Object.keys(existing).forEach(function (key) {
     if (key.indexOf("armados_row_sig_") === 0) props.deleteProperty(key);
   });
+  // Formato nuevo: todas las firmas en UNA propiedad JSON (el cupo es de 50).
+  var baseline = {};
   if (last > 0) {
     var rows = sheet.getRange(1, 1, last, 3).getDisplayValues(), currentDay = "";
     rows.forEach(function (row, index) {
       var candidate = armadoDayKey_(row[2]); if (candidate) currentDay = candidate;
       var identity = armadoIdentity_(row);
-      if (identity) updates["armados_row_sig_" + (index + 1)] = JSON.stringify([identity, currentDay]);
+      if (identity) baseline["armados_row_sig_" + (index + 1)] = JSON.stringify([identity, currentDay]);
     });
   }
+  updates["armados_baseline"] = JSON.stringify(baseline);
   props.setProperties(updates);
 }
 
@@ -738,7 +843,9 @@ function registrarNuevosArmados_(sheet, revision, event) {
       }
     }
   }
-  var stored = props.getProperties(), updates = { armados_known_last_row: String(last) }, events = readEvents_();
+  var updates = { armados_known_last_row: String(last) }, events = readEvents_();
+  var baseline = {};
+  try { baseline = JSON.parse(props.getProperty("armados_baseline") || "{}") || {}; } catch (error) { baseline = {}; }
   var currentDay = "", created = false;
   for (var index = 0; index < rows.length; index++) {
     var row = rows[index], dayCandidate = armadoDayKey_(row[2]);
@@ -746,12 +853,12 @@ function registrarNuevosArmados_(sheet, revision, event) {
     var rowNum = index + 1;
     if (!selectedRows[rowNum]) continue;
     var key = "armados_row_sig_" + rowNum, identity = armadoIdentity_(row);
-    if (!identity) { updates[key] = ""; continue; }
-    var signature = JSON.stringify([identity, currentDay]), old = stored[key] || "", oldParts = [];
+    if (!identity) { baseline[key] = ""; continue; }
+    var signature = JSON.stringify([identity, currentDay]), old = armadoRowSig_(props, rowNum) || baseline[key] || "", oldParts = [];
     try { oldParts = JSON.parse(old) || []; } catch (error) {}
     var oldIdentity = String(oldParts[0] || ""), oldDay = String(oldParts[1] || "");
     var identityChanged = identity !== oldIdentity, dayAdded = !oldDay && Boolean(currentDay);
-    updates[key] = signature;
+    baseline[key] = signature;
     var values = sheet.getRange(rowNum, 1, 1, 7).getDisplayValues()[0];
     if (String(values[1] || "").trim() && currentDay && (identityChanged || dayAdded)) {
       events.push({ id: revision + "-armado-" + rowNum, revision: revision, kind: "armado", row: rowNum, day: currentDay, values: values });
@@ -762,6 +869,7 @@ function registrarNuevosArmados_(sheet, revision, event) {
     while (events.length > 100) events.shift();
     updates.events = JSON.stringify(events);
   }
+  updates["armados_baseline"] = JSON.stringify(baseline);
   props.setProperties(updates);
 }
 
@@ -967,30 +1075,30 @@ function pintarEnvio_(data, batchLockHeld) {
       && (data.strictExpected !== true || norm_(prior[5]) === norm_(expectedDay))
       && (prior[12] || null) === (data.color || null) && (prior[13] === true) === (data.tagged === true);
     if (!sameAuditPayload) {
-      return { ok: false, conflict: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0), error: "El operationId ya existe con un contenido distinto." };
+      return { ok: false, conflict: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(versionRevision_() || 0), error: "El operationId ya existe con un contenido distinto." };
     }
     var auditStatus = String(prior[3]);
     var desiredAlreadyApplied = previousPaint.color === (prior[12] || null) && previousPaint.tagged === (prior[13] === true);
     if (desiredAlreadyApplied) {
       if (auditStatus !== "CONFIRMADA") finishAudit_(auditSheet, previousAuditRow, "CONFIRMADA", found);
-      return { ok: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0), idempotent: true };
+      return { ok: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(versionRevision_() || 0), idempotent: true };
     }
     // Repetir una operación ya confirmada nunca debe reponer un estado viejo.
     // Una acción nueva tiene otro operationId y siempre puede sobrescribir.
     if (auditStatus === "CONFIRMADA") {
-      return { ok: false, conflict: true, superseded: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0), error: "Esta operación ya fue confirmada pero quedó superada por una acción posterior." };
+      return { ok: false, conflict: true, superseded: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(versionRevision_() || 0), error: "Esta operación ya fue confirmada pero quedó superada por una acción posterior." };
     }
     var auditBeforeStillCurrent = previousPaint.color === (prior[10] || null) && previousPaint.tagged === (prior[11] === true);
     if (!auditBeforeStillCurrent || auditStatus === "CONFLICTO") {
       finishAudit_(auditSheet, previousAuditRow, "CONFLICTO", found);
-      return { ok: false, conflict: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0), error: "Esta repetición quedó superada por una acción posterior. Realizá una nueva acción para volver a aplicar el estado." };
+      return { ok: false, conflict: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(versionRevision_() || 0), error: "Esta repetición quedó superada por una acción posterior. Realizá una nueva acción para volver a aplicar el estado." };
     }
   }
   var overwritten =
     (data.expectedColor !== undefined && previousPaint.color !== (data.expectedColor || null)) ||
     (data.expectedTagged !== undefined && previousPaint.tagged !== Boolean(data.expectedTagged));
   if (data.strictExpected === true && overwritten) {
-    return { ok: false, conflict: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0), error: "Sheets cambió desde la lectura base; el pedido requiere resolver el conflicto." };
+    return { ok: false, conflict: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(versionRevision_() || 0), error: "Sheets cambió desde la lectura base; el pedido requiere resolver el conflicto." };
   }
   var dayLabels = dayLabelsUntil_(sheet, found);
   var auditRow = previousAuditRow || appendAuditStarted_(auditSheet, {
@@ -1014,7 +1122,7 @@ function pintarEnvio_(data, batchLockHeld) {
   var nextPaint = envioPaintState_(sheet, found);
   finishAudit_(auditSheet, auditRow, "CONFIRMADA", found);
   marcarCambio();
-  var sheetRevision = Number(PropertiesService.getScriptProperties().getProperty("version") || 0);
+  var sheetRevision = Number(versionRevision_() || 0);
   registrarEventoFila_(sheet, found, previousPaint, nextPaint);
   invalidarCache_();
   return {
@@ -1087,17 +1195,17 @@ function operationStatus_(operationId) {
     var actual = envioPaintState_(envioSheet, row);
     var desired = actual.color === (record[12] || null) && actual.tagged === (record[13] === true);
     if (status === "CONFIRMADA") {
-      if (desired) return { ok: true, status: "confirmada", row: row, color: actual.color, tagged: actual.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0) };
-      return { ok: true, status: "conflicto", row: row, color: actual.color, tagged: actual.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0) };
+      if (desired) return { ok: true, status: "confirmada", row: row, color: actual.color, tagged: actual.tagged, revision: Number(versionRevision_() || 0) };
+      return { ok: true, status: "conflicto", row: row, color: actual.color, tagged: actual.tagged, revision: Number(versionRevision_() || 0) };
     }
     if (desired) {
       finishAudit_(audit, auditRow, "CONFIRMADA", row);
-      return { ok: true, status: "confirmada", row: row, color: actual.color, tagged: actual.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0) };
+      return { ok: true, status: "confirmada", row: row, color: actual.color, tagged: actual.tagged, revision: Number(versionRevision_() || 0) };
     }
     var before = actual.color === (record[10] || null) && actual.tagged === (record[11] === true);
     if (before && status === "INICIADA") return { ok: true, status: "iniciada" };
     finishAudit_(audit, auditRow, "CONFLICTO", row);
-    return { ok: true, status: "conflicto", row: row, color: actual.color, tagged: actual.tagged, revision: Number(PropertiesService.getScriptProperties().getProperty("version") || 0) };
+    return { ok: true, status: "conflicto", row: row, color: actual.color, tagged: actual.tagged, revision: Number(versionRevision_() || 0) };
   } catch (error) {
     return { ok: false, error: String(error) };
   } finally {
@@ -1115,7 +1223,7 @@ function envioIdentityMatches_(row, data, cliente, mueble, trans, venta) {
 
 function registrarEventoFila_(sheet, row, previousPaint, nextPaint) {
   var props = PropertiesService.getScriptProperties();
-  var revision = String(props.getProperty("version") || new Date().getTime());
+  var revision = String(versionRevision_() || new Date().getTime());
   var values = sheet.getRange(row, 1, 1, 5).getDisplayValues()[0];
   var fonts = sheet.getRange(row, 1, 1, 2).getFontColors()[0];
   var backs = sheet.getRange(row, 1, 1, 2).getBackgrounds()[0];
