@@ -913,8 +913,11 @@ export function EnviosBoard({
         }
       }
 
-      for (let start = 0; start < appliedItems.length; start += 50) {
-        const chunk = appliedItems.slice(start, start + 50);
+      // Tramos cortos: el script lee la hoja completa por operación y
+      // Google corta la ejecución por inactividad si el lote es grande
+      // ("Inactivity Timeout"). De a 5 entra holgado en el límite.
+      for (let start = 0; start < appliedItems.length; start += 5) {
+        const chunk = appliedItems.slice(start, start + 5);
         stage = "lote";
         const response = await paintBatch({ data: {
           authToken,
