@@ -605,6 +605,7 @@ export function EnviosBoard({
     try {
       await Promise.all([...publishQueueRef.current.values()].map((task) => task.catch(() => null)));
       const candidates: PendingPaintState[] = [];
+      const unpublished: Array<{ source: Envio; local: Pending; identityKey: string }> = [];
       const sourceRows = page.rows as Envio[];
       for (const source of sourceRows) {
         const rowKey = envioKey(source);
@@ -615,7 +616,14 @@ export function EnviosBoard({
         const isCurrentPending = source.liveDirty === true || Boolean(local && (source.liveStatus !== "confirmado" || sourceRevision !== publishedRevision));
         if (!isCurrentPending || source.liveStatus === "conflicto") continue;
         const revision = Math.max(sourceRevision ?? 0, publishedRevision ?? 0);
-        if (!Number.isSafeInteger(revision) || revision < 1) { failed += 1; continue; }
+        if (!Number.isSafeInteger(revision) || revision < 1) {
+          // Pendiente local que nunca llegó a Firebase (p. ej. el canal de
+          // escritura estaba bloqueado): se reintenta publicar abajo en vez
+          // de descartarlo, para que el botón Sincronizar lo recupere.
+          if (local) unpublished.push({ source, local, identityKey });
+          else failed += 1;
+          continue;
+        }
         const useLocal = Boolean(local && (sourceRevision === undefined || publishedRevision === undefined || sourceRevision <= publishedRevision));
         const color = useLocal ? local!.color : source.marcaHoja;
         const safeColor = typeof color === "string" && color ? color : null;
@@ -636,6 +644,56 @@ export function EnviosBoard({
           baseTagged: (useLocal ? local!.baseTagged : source.liveBaseTagged) === true,
           baseSheetRevision: useLocal ? local!.baseSheetRevision : source.liveBaseSheetRevision ?? source.sheetRevision ?? 0,
         });
+      }
+      // Recuperación: republicar pendientes locales sin revisión en Firebase
+      // y sumarlos como candidatos con la revisión recién obtenida.
+      if (unpublished.length) {
+        stage = "publicar";
+        const firebaseRecovery = await import("@/lib/firebase-sync");
+        const recoveryActor = actorEmail.trim().slice(0, 254) || "usuario";
+        for (const item of unpublished) {
+          const local = item.local;
+          const source = item.source;
+          const published = await firebaseRecovery.publishLiveState({
+            stateId: liveStateIdForRow(item.identityKey),
+            rowKey: item.identityKey,
+            sheetRow: source.sheetRow,
+            day: source.day,
+            cliente: source.cliente,
+            mueble: source.mueble,
+            trans: source.trans?.trim() ? source.trans : "SIN TRANSPORTE",
+            venta: source.venta,
+            color: typeof local.color === "string" && local.color ? local.color : null,
+            tagged: local.tagged === true,
+            status: "pendiente",
+            dirty: true,
+            baseColor: typeof local.baseColor === "string" && local.baseColor ? local.baseColor : null,
+            baseTagged: local.baseTagged === true,
+            baseSheetRevision: local.baseSheetRevision ?? source.sheetRevision ?? 0,
+            updatedBy: recoveryActor,
+            sheetRevision: local.baseSheetRevision ?? source.sheetRevision ?? 0,
+          }).catch((error) => {
+            console.error("No se pudo republicar el estado pendiente en Firebase", error);
+            return null;
+          });
+          if (published === null || !Number.isSafeInteger(published) || published < 1) { failed += 1; continue; }
+          publishedRevisionRef.current.set(item.identityKey, published);
+          candidates.push({
+            stateId: liveStateIdForRow(item.identityKey),
+            rowKey: item.identityKey,
+            day: source.day,
+            cliente: source.cliente,
+            mueble: source.mueble,
+            trans: source.trans?.trim() ? source.trans : "SIN TRANSPORTE",
+            venta: source.venta,
+            revision: published,
+            color: typeof local.color === "string" && local.color ? local.color : null,
+            tagged: local.tagged === true,
+            baseColor: typeof local.baseColor === "string" && local.baseColor ? local.baseColor : null,
+            baseTagged: local.baseTagged === true,
+            baseSheetRevision: local.baseSheetRevision ?? source.sheetRevision ?? 0,
+          });
+        }
       }
       if (!candidates.length) {
         setSyncFeedback(failed ? `No se sincronizó: ${failed} estado(s) aún no llegaron a Firebase.` : "No hay estados pendientes para este día.");

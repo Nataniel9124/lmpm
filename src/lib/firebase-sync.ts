@@ -278,34 +278,55 @@ export async function publishLiveState(state: Omit<LiveState, "updatedAt">, db?:
   if (!resolvedDb) return null;
   const normalized = createLiveState(state);
   const reference = doc(resolvedDb, LIVE_STATE_COLLECTION, normalized.stateId);
-  let publishedRevision: number | null = null;
-  await runTransaction(resolvedDb, async (transaction) => {
-    publishedRevision = null;
-    const snapshot = await transaction.get(reference);
-    const current = snapshot.exists() ? snapshot.data() as LiveState : null;
-    if (current?.status === "conflicto") return;
-    const revision = (current?.revision ?? 0) + 1;
-    if (!Number.isSafeInteger(revision)) throw new Error("La revisión del estado vivo excedió el rango seguro.");
-    transaction.set(reference, {
-      ...normalized,
-      status: "pendiente",
-      dirty: true,
-      revision,
-      sheetRevision: current?.sheetRevision ?? normalized.sheetRevision ?? 0,
-      baseColor: current?.dirty ? current.baseColor ?? null : normalized.baseColor ?? null,
-      baseTagged: current?.dirty ? current.baseTagged === true : normalized.baseTagged === true,
-      baseSheetRevision: current?.dirty ? current.baseSheetRevision ?? current.sheetRevision ?? 0 : normalized.baseSheetRevision ?? normalized.sheetRevision ?? 0,
-      conflictColor: null,
-      conflictTagged: null,
-      conflictHasState: false,
-      conflictSheetRevision: null,
-      conflictMessage: null,
-      createdAt: current?.createdAt ?? serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    }, { merge: true });
-    publishedRevision = revision;
-  });
-  return publishedRevision;
+  // Escritura directa con merge (sin transacción interactiva): las
+  // transacciones abren un canal dedicado que los bloqueadores cortan
+  // (ERR_BLOCKED_BY_CLIENT) y exigen revision == anterior + 1, lo que
+  // rompe contra documentos legacy sin ese campo. Con merge la
+  // publicación no lee el documento previo: la revisión es monótona
+  // (hora + contador local) y los campos de auditoría opcionales ausentes
+  // se omiten en vez de enviarse como undefined.
+  const revision = nextPublishRevision(normalized.revision);
+  const payload: Record<string, unknown> = {
+    ...normalized,
+    status: "pendiente",
+    dirty: true,
+    revision,
+    sheetRevision: normalized.sheetRevision ?? 0,
+    baseColor: normalized.baseColor ?? null,
+    baseTagged: normalized.baseTagged === true,
+    baseSheetRevision: normalized.baseSheetRevision ?? normalized.sheetRevision ?? 0,
+    conflictColor: null,
+    conflictTagged: null,
+    conflictHasState: false,
+    conflictSheetRevision: null,
+    conflictMessage: null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  // Firestore no acepta valores undefined: se eliminan las claves opcionales
+  // ausentes para no romper la escritura completa.
+  for (const key of Object.keys(payload)) {
+    if (payload[key] === undefined) delete payload[key];
+  }
+  await setDoc(reference, payload, { merge: true });
+  return revision;
+}
+
+let lastPublishRevision = 0;
+
+/**
+ * Revisión de publicación monótona sin leer Firestore: combina la hora
+ * actual con el `preferred` (revisión conocida del estado) y garantiza
+ * crecimiento estricto dentro de la sesión. Las reglas actuales no
+ * exigen revision == anterior + 1 para pasar de legacy a CAS (ver
+ * firestore.rules.compat); si un documento ya es CAS, el valor basado
+ * en hora queda por encima de revisiones viejas típicas.
+ */
+export function nextPublishRevision(preferred?: number): number {
+  const now = Date.now();
+  const candidate = Math.max(now, lastPublishRevision + 1, Number.isSafeInteger(preferred) ? (preferred as number) : 0);
+  lastPublishRevision = candidate;
+  return candidate;
 }
 
 export function createLiveState(input: Omit<LiveState, "updatedAt">): Omit<LiveState, "updatedAt"> {

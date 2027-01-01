@@ -114,6 +114,15 @@ service cloud.firestore {
 
     function liveStateRevisionTransitionAllowed() {
       return (
+          // Migración legacy -> CAS: el documento previo no tiene campos CAS
+          // (sin revision/dirty). Se acepta cualquier revisión >= 1 cuando el
+          // nuevo estado queda pendiente y sucio; a partir de ahí rige el CAS
+          // estricto (revision == anterior + 1).
+          !resource.data.keys().hasAny(['revision', 'dirty'])
+          && request.resource.data.revision >= 1
+          && request.resource.data.status == 'pendiente'
+          && request.resource.data.dirty == true
+        ) || (
           request.resource.data.revision == resource.data.get('revision', 0) + 1
           && ((request.resource.data.status == 'pendiente' && request.resource.data.dirty == true)
             || (resource.data.status == 'conflicto' && request.resource.data.status == 'confirmado' && request.resource.data.dirty == false))
