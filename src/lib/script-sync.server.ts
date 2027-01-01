@@ -753,6 +753,11 @@ export async function paintSheetBatch(inputs: SheetPaint[]): Promise<ScriptBatch
 
 function readPaintBatchResult(text: string): ScriptBatchResult {
   const trimmed = text.trim();
+  // Si Google corta la ejecución (p. ej. "Inactivity Timeout") responde
+  // una página HTML en vez del JSON: no filtrarla como error crudo.
+  if (trimmed.startsWith("<")) {
+    return { ok: false, error: googleMessage("", trimmed) };
+  }
   const start = trimmed.indexOf("{");
   const end = trimmed.lastIndexOf("}");
   if (start < 0 || end <= start) return { ok: false, error: "Apps Script no devolvió una respuesta batch válida." };
