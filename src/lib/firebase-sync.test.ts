@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyLiveBatchCompletion, createLiveState, createOperation, isStaleSheetRevision, latestLiveStates, liveStateIdForRow, nextPublishRevision, normalizeLiveState, operationIdForEnvio, reconcileLocalOperation } from "./firebase-sync.ts";
+import { classifyLiveBatchCompletion, createLiveState, createOperation, isStaleSheetRevision, latestLiveStates, liveStateIdForRow, nextCasRevision, nextPublishRevision, normalizeLiveState, operationIdForEnvio, reconcileLocalOperation } from "./firebase-sync.ts";
 import { envioKey } from "./marks.ts";
 
 test("createLiveState normaliza el estado vigente sin alterar su estado lógico", () => {
@@ -162,6 +162,18 @@ test("nextPublishRevision es estrictamente creciente y >= 1 sin leer Firestore",
   assert.ok(Number.isSafeInteger(first) && first >= 1);
   assert.ok(second > first);
   assert.ok(third > second);
+});
+
+test("nextCasRevision exige anterior + 1 para documentos CAS y >= 1 para nuevos/legacy", () => {
+  // Documento ya CAS: las reglas exigen revision == anterior + 1. Una
+  // revisión por hora (Date.now()) sería rechazada con permission-denied.
+  assert.equal(nextCasRevision(1798800000000), 1798800000001);
+  assert.equal(nextCasRevision(1), 2);
+  assert.equal(nextCasRevision(0), 1);
+  // Documento nuevo o legacy (sin revisión): vale cualquier >= 1.
+  assert.equal(nextCasRevision(undefined), 1);
+  assert.equal(nextCasRevision(undefined, 7), 7);
+  assert.equal(nextCasRevision("3"), 1);
 });
 
 test("createOperation normaliza campos humanos sin cambiar el contrato", () => {

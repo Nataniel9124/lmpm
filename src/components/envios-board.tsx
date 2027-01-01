@@ -647,6 +647,7 @@ export function EnviosBoard({
       }
       // Recuperación: republicar pendientes locales sin revisión en Firebase
       // y sumarlos como candidatos con la revisión recién obtenida.
+      const publishErrors: string[] = [];
       if (unpublished.length) {
         stage = "publicar";
         const firebaseRecovery = await import("@/lib/firebase-sync");
@@ -673,7 +674,10 @@ export function EnviosBoard({
             updatedBy: recoveryActor,
             sheetRevision: local.baseSheetRevision ?? source.sheetRevision ?? 0,
           }).catch((error) => {
-            console.error("No se pudo republicar el estado pendiente en Firebase", error);
+            const code = (error as { code?: unknown })?.code;
+            const message = error instanceof Error ? error.message : String(error);
+            console.error("No se pudo republicar el estado pendiente en Firebase", code, message, error);
+            publishErrors.push(typeof code === "string" && code ? `${code}: ${message}` : message);
             return null;
           });
           if (published === null || !Number.isSafeInteger(published) || published < 1) { failed += 1; continue; }
@@ -696,7 +700,8 @@ export function EnviosBoard({
         }
       }
       if (!candidates.length) {
-        setSyncFeedback(failed ? `No se sincronizó: ${failed} estado(s) aún no llegaron a Firebase.` : "No hay estados pendientes para este día.");
+        const detail = publishErrors[0] ? ` Detalle: ${publishErrors[0].slice(0, 240)}` : "";
+        setSyncFeedback(failed ? `No se sincronizó: ${failed} estado(s) aún no llegaron a Firebase.${detail}` : "No hay estados pendientes para este día.");
         return;
       }
 

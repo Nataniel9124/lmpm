@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   query,
@@ -280,47 +281,89 @@ export async function publishLiveState(state: Omit<LiveState, "updatedAt">, db?:
   const reference = doc(resolvedDb, LIVE_STATE_COLLECTION, normalized.stateId);
   // Escritura directa con merge (sin transacción interactiva): las
   // transacciones abren un canal dedicado que los bloqueadores cortan
-  // (ERR_BLOCKED_BY_CLIENT) y exigen revision == anterior + 1, lo que
-  // rompe contra documentos legacy sin ese campo. Con merge la
-  // publicación no lee el documento previo: la revisión es monótona
-  // (hora + contador local) y los campos de auditoría opcionales ausentes
-  // se omiten en vez de enviarse como undefined.
-  const revision = nextPublishRevision(normalized.revision);
-  const payload: Record<string, unknown> = {
-    ...normalized,
-    status: "pendiente",
-    dirty: true,
-    revision,
-    sheetRevision: normalized.sheetRevision ?? 0,
-    baseColor: normalized.baseColor ?? null,
-    baseTagged: normalized.baseTagged === true,
-    baseSheetRevision: normalized.baseSheetRevision ?? normalized.sheetRevision ?? 0,
-    conflictColor: null,
-    conflictTagged: null,
-    conflictHasState: false,
-    conflictSheetRevision: null,
-    conflictMessage: null,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
-  // Firestore no acepta valores undefined: se eliminan las claves opcionales
-  // ausentes para no romper la escritura completa.
-  for (const key of Object.keys(payload)) {
-    if (payload[key] === undefined) delete payload[key];
+  // (ERR_BLOCKED_BY_CLIENT). Pero las reglas CAS vigentes exigen, para un
+  // documento que ya tiene revisión, revision == anterior + 1 (y la
+  // migración legacy->CAS solo vale si el documento previo NO tiene
+  // revision/dirty). Una revisión basada en hora (Date.now()) rompe esa
+  // igualdad en cuanto el documento ya es CAS y Firestore responde
+  // permission-denied. Por eso acá se lee la revisión previa y se escribe
+  // exactamente anterior + 1 (documento nuevo o legacy: cualquier >= 1).
+  // Si otro usuario publicó en el medio, la escritura es rechazada y se
+  // reintenta con la revisión fresca (máx. 3 intentos).
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    let previousRevision: unknown;
+    let previousSheetRevision = 0;
+    try {
+      const snapshot = await getDoc(reference);
+      if (snapshot.exists()) {
+        const previous = snapshot.data() as LiveState;
+        previousRevision = previous.revision;
+        if (Number.isSafeInteger(previous.sheetRevision) && (previous.sheetRevision ?? 0) > 0) {
+          previousSheetRevision = previous.sheetRevision as number;
+        }
+      }
+    } catch {
+      // Sin lectura previa (red/caché): se usa la revisión preferida como
+      // mejor esfuerzo; si las reglas la rechazan, el error se propaga.
+      previousRevision = undefined;
+    }
+    const revision = nextCasRevision(previousRevision, normalized.revision);
+    const payload: Record<string, unknown> = {
+      ...normalized,
+      status: "pendiente",
+      dirty: true,
+      revision,
+      // Las reglas exigen sheetRevision >= la guardada: nunca bajarla.
+      sheetRevision: Math.max(normalized.sheetRevision ?? 0, previousSheetRevision),
+      baseColor: normalized.baseColor ?? null,
+      baseTagged: normalized.baseTagged === true,
+      baseSheetRevision: normalized.baseSheetRevision ?? normalized.sheetRevision ?? 0,
+      conflictColor: null,
+      conflictTagged: null,
+      conflictHasState: false,
+      conflictSheetRevision: null,
+      conflictMessage: null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    // Firestore no acepta valores undefined: se eliminan las claves opcionales
+    // ausentes para no romper la escritura completa.
+    for (const key of Object.keys(payload)) {
+      if (payload[key] === undefined) delete payload[key];
+    }
+    try {
+      await setDoc(reference, payload, { merge: true });
+      return revision;
+    } catch (error) {
+      const code = (error as { code?: unknown })?.code;
+      if (code !== "permission-denied" || attempt === 2) throw error;
+      // Colisión CAS con otra sesión: releer y reintentar.
+    }
   }
-  await setDoc(reference, payload, { merge: true });
-  return revision;
+  return null;
 }
 
 let lastPublishRevision = 0;
 
 /**
- * Revisión de publicación monótona sin leer Firestore: combina la hora
- * actual con el `preferred` (revisión conocida del estado) y garantiza
- * crecimiento estricto dentro de la sesión. Las reglas actuales no
- * exigen revision == anterior + 1 para pasar de legacy a CAS (ver
- * firestore.rules.compat); si un documento ya es CAS, el valor basado
- * en hora queda por encima de revisiones viejas típicas.
+ * Siguiente revisión CAS: anterior + 1 si el documento previo ya tiene
+ * revisión entera; si es nuevo o legacy (sin revisión), cualquier entero
+ * >= 1 sirve (se respeta `preferred` válido si viene).
+ */
+export function nextCasRevision(previous: unknown, preferred?: number): number {
+  if (typeof previous === "number" && Number.isSafeInteger(previous) && previous >= 0) {
+    return previous + 1;
+  }
+  if (typeof preferred === "number" && Number.isSafeInteger(preferred) && preferred >= 1) {
+    return preferred;
+  }
+  return 1;
+}
+
+/**
+ * Revisión monótona local (hora + contador). Ya NO se usa para publicar en
+ * Firestore porque las reglas CAS exigen anterior + 1; queda como helper
+ * de compatibilidad/test.
  */
 export function nextPublishRevision(preferred?: number): number {
   const now = Date.now();
