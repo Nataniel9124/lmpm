@@ -13,6 +13,7 @@ import {
   type Firestore,
 } from "firebase/firestore";
 import { isAuthorizedGoogleEmail } from "./authorized-google.ts";
+import { FIREBASE_PUBLIC_CONFIG } from "./firebase-config.ts";
 
 export type FirebaseClientConfig = {
   apiKey: string;
@@ -24,13 +25,13 @@ export type FirebaseClientConfig = {
 };
 
 function readConfig(): FirebaseClientConfig | null {
+  // Config pública versionada (firebase-config.ts) + API key por env: es la
+  // única parte que no puede ir al repo. Sin API key no hay config.
+  const apiKey = import.meta.env.VITE_FIREBASE_API_KEY;
+  if (typeof apiKey !== "string" || !apiKey.trim()) return null;
   const values = {
-    apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-    authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-    projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-    storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-    messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-    appId: import.meta.env.VITE_FIREBASE_APP_ID,
+    apiKey,
+    ...FIREBASE_PUBLIC_CONFIG,
   };
 
   return Object.values(values).every((value) => typeof value === "string" && value.trim())

@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { isAuthorizedGoogleEmail } from "./authorized-google.ts";
+import { FIREBASE_PROJECT_ID } from "./firebase-config.ts";
 
-const FIREBASE_PROJECT_ID = "lmpm-sync";
 const FIREBASE_ISSUER = `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`;
 const FIREBASE_JWKS = createRemoteJWKSet(
   new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"),

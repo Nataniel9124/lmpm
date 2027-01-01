@@ -72,22 +72,23 @@ test("parses only quoted VITE strings from Netlify's build environment section",
   });
 });
 
-test("reads the five public Firebase settings from this Netlify site config", () => {
+test("the Netlify site config no longer carries Firebase settings (single source in code)", () => {
   const env = readNetlifyBuildEnv(projectRoot());
-  assert.equal(env.VITE_FIREBASE_AUTH_DOMAIN, "lmpm-sync.firebaseapp.com");
-  assert.equal(env.VITE_FIREBASE_PROJECT_ID, "lmpm-sync");
-  assert.equal(env.VITE_FIREBASE_STORAGE_BUCKET, "lmpm-sync.firebasestorage.app");
-  assert.equal(env.VITE_FIREBASE_MESSAGING_SENDER_ID, "620057612765");
-  assert.equal(env.VITE_FIREBASE_APP_ID, "1:620057612765:web:35a8e3323d62b09cef2634");
+  assert.equal(Object.hasOwn(env, "VITE_FIREBASE_AUTH_DOMAIN"), false);
+  assert.equal(Object.hasOwn(env, "VITE_FIREBASE_PROJECT_ID"), false);
+  assert.equal(Object.hasOwn(env, "VITE_FIREBASE_STORAGE_BUCKET"), false);
+  assert.equal(Object.hasOwn(env, "VITE_FIREBASE_MESSAGING_SENDER_ID"), false);
+  assert.equal(Object.hasOwn(env, "VITE_FIREBASE_APP_ID"), false);
   assert.equal(Object.hasOwn(env, "VITE_FIREBASE_API_KEY"), false);
+  assert.equal(env.VITE_AUTH_ENABLED, "false");
 });
 
-test("validates all six Firebase values and reports missing names only", () => {
+test("validates the Firebase API key build env and reports missing names only", () => {
   const complete = Object.fromEntries(REQUIRED_FIREBASE_BUILD_ENV.map((key) => [key, "present"]));
   complete.VITE_FIREBASE_API_KEY = `AIza${"x".repeat(35)}`;
   assert.deepEqual(missingFirebaseBuildEnv(complete), []);
-  assert.deepEqual(missingFirebaseBuildEnv({ ...complete, VITE_FIREBASE_APP_ID: "  " }), [
-    "VITE_FIREBASE_APP_ID",
+  assert.deepEqual(missingFirebaseBuildEnv({ ...complete, VITE_FIREBASE_API_KEY: "  " }), [
+    "VITE_FIREBASE_API_KEY",
   ]);
   assert.deepEqual(missingFirebaseBuildEnv({ ...complete, VITE_FIREBASE_API_KEY: "********************" }), [
     "VITE_FIREBASE_API_KEY (invalid format)",

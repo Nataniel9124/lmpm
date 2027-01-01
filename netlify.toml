@@ -6,8 +6,5 @@
   NODE_VERSION = "22"
   NITRO_PRESET = "netlify"
   VITE_AUTH_ENABLED = "false"
-  VITE_FIREBASE_AUTH_DOMAIN = "lmpm-sync.firebaseapp.com"
-  VITE_FIREBASE_PROJECT_ID = "lmpm-sync"
-  VITE_FIREBASE_STORAGE_BUCKET = "lmpm-sync.firebasestorage.app"
-  VITE_FIREBASE_MESSAGING_SENDER_ID = "620057612765"
-  VITE_FIREBASE_APP_ID = "1:620057612765:web:35a8e3323d62b09cef2634"
+# La config pública de Firebase vive en src/lib/firebase-config.ts (única
+# fuente). Solo VITE_FIREBASE_API_KEY se inyecta desde el entorno de Netlify.
