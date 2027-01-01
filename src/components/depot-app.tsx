@@ -426,11 +426,12 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
   const sheetSyncActionRef = useRef<(() => void) | null>(null);
   const pendingHeaderSyncRef = useRef(false);
   // Modo revisión de pendientes: oculto por defecto; se abre manteniendo
-  // pulsado el botón Sincronizar ~3 s (ver handlers en el botón del header).
+  // pulsado el botón Sincronizar ~1,5 s (ver handlers en el botón del header).
   const [reviewMode, setReviewMode] = useState(false);
   const syncHoldTimerRef = useRef<number | null>(null);
   const syncHoldTriggeredRef = useRef(false);
   const [syncHoldArmed, setSyncHoldArmed] = useState(false);
+  const syncHoldPointerIdRef = useRef<number | null>(null);
   const registerSheetSyncAction = useCallback((action: (() => void) | null) => {
     sheetSyncActionRef.current = action;
   }, []);
@@ -448,8 +449,7 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
     if (next && nav !== "envios") openNav("envios");
     if (next) window.scrollTo({ top: 0, behavior: "smooth" });
   }
-  function startSyncHold(event: React.PointerEvent<HTMLButtonElement>) {
-    if (event.pointerType === "mouse" && event.button !== 0) return;
+  function armSyncHold() {
     if (syncHoldTimerRef.current !== null) window.clearTimeout(syncHoldTimerRef.current);
     syncHoldTriggeredRef.current = false;
     setSyncHoldArmed(true);
@@ -458,16 +458,44 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
       syncHoldTriggeredRef.current = true;
       setSyncHoldArmed(false);
       toggleReviewMode();
-    }, 3000);
+    }, 1500);
   }
-  function endSyncHold() {
+  function cancelSyncHold() {
     if (syncHoldTimerRef.current !== null) {
       window.clearTimeout(syncHoldTimerRef.current);
       syncHoldTimerRef.current = null;
     }
     setSyncHoldArmed(false);
-    // El click llega inmediatamente tras soltar: si no lo consume, se limpia solo.
-    window.setTimeout(() => { syncHoldTriggeredRef.current = false; }, 350);
+    syncHoldPointerIdRef.current = null;
+  }
+  function endSyncHold() {
+    const wasArmed = syncHoldTimerRef.current !== null;
+    cancelSyncHold();
+    // Si la pulsación larga ya disparó, el click que sigue al soltar debe
+    // consumirse; si fue un toque corto, no se marca nada y el click
+    // sincroniza normal. La marca se limpia sola por seguridad.
+    if (!wasArmed) {
+      window.setTimeout(() => { syncHoldTriggeredRef.current = false; }, 600);
+    }
+  }
+  function startSyncHoldPointer(event: React.PointerEvent<HTMLButtonElement>) {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    syncHoldPointerIdRef.current = event.pointerId;
+    armSyncHold();
+  }
+  function endSyncHoldPointer(event: React.PointerEvent<HTMLButtonElement>) {
+    if (syncHoldPointerIdRef.current !== null && event.pointerId !== syncHoldPointerIdRef.current) return;
+    endSyncHold();
+  }
+  function startSyncHoldTouch(event: React.TouchEvent<HTMLButtonElement>) {
+    // Algunos navegadores móviles no emiten Pointer Events de forma fiable
+    // en botones; Touch Events cubre ese caso. Si ambos llegan, armSyncHold
+    // reinicia el timer (mismo efecto) y el click se consume una sola vez.
+    if (event.touches.length !== 1) return;
+    armSyncHold();
+  }
+  function endSyncHoldTouch() {
+    endSyncHold();
   }
   const sheetSyncLabel = nav !== "envios"
     ? "Ir a Envíos y sincronizar los cambios pendientes con Google Sheets"
@@ -1228,17 +1256,21 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
                       event.preventDefault();
                       return;
                     }
+                    if (sheetSyncStatus?.syncing) return;
                     requestHeaderSync();
                   }}
-                  onPointerDown={startSyncHold}
-                  onPointerUp={endSyncHold}
-                  onPointerLeave={endSyncHold}
-                  onPointerCancel={endSyncHold}
+                  onPointerDown={startSyncHoldPointer}
+                  onPointerUp={endSyncHoldPointer}
+                  onPointerLeave={endSyncHoldPointer}
+                  onPointerCancel={endSyncHoldPointer}
+                  onTouchStart={startSyncHoldTouch}
+                  onTouchEnd={endSyncHoldTouch}
+                  onTouchCancel={endSyncHoldTouch}
                   onContextMenu={(event) => event.preventDefault()}
-                  disabled={Boolean(sheetSyncStatus?.syncing)}
-                  className={`relative inline-flex min-h-10 min-w-10 touch-none select-none items-center justify-center gap-2 rounded-xl border px-2 text-sm font-bold shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink sm:min-h-11 sm:px-3 ${reviewMode ? "ring-2 ring-ink ring-offset-2 " : ""}${syncHoldArmed ? "scale-95 " : ""}${sheetSyncTone} disabled:cursor-wait`}
+                  aria-disabled={Boolean(sheetSyncStatus?.syncing)}
+                  className={`relative inline-flex min-h-10 min-w-10 touch-none select-none items-center justify-center gap-2 rounded-xl border px-2 text-sm font-bold shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink sm:min-h-11 sm:px-3 ${reviewMode ? "ring-2 ring-ink ring-offset-2 " : ""}${syncHoldArmed ? "scale-95 bg-ink text-paper " : ""}${sheetSyncTone} ${sheetSyncStatus?.syncing ? "cursor-wait" : ""}`}
                   aria-label={sheetSyncLabel}
-                  title={`${sheetSyncLabel}. Mantener pulsado 3 segundos para revisar y descartar cambios pendientes.`}
+                  title={`${sheetSyncLabel}. Mantener pulsado 1,5 segundos para revisar y descartar cambios pendientes.`}
                   aria-busy={Boolean(sheetSyncStatus?.syncing)}
                 >
                   <span className="relative inline-flex">
