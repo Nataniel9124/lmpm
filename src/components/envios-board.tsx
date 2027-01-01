@@ -1409,35 +1409,16 @@ export function EnviosBoard({
       })() : null}
       {notice ? <p className="rounded-xl bg-alert-soft px-3 py-2 text-sm text-alert">{notice}</p> : null}
       {syncFeedback ? <p role="status" className={`rounded-xl px-3 py-2 text-sm font-semibold ${syncFeedback.startsWith("No se confirmó") || syncFeedback.startsWith("No se sincronizó") ? "bg-alert-soft text-alert" : "bg-deposito-soft text-deposito"}`}>{syncFeedback}</p> : null}
-      {reviewMode && pendingRows.length > 0 ? (
-        <section className="flex flex-col gap-3 rounded-xl border border-line bg-card p-3">
-          <div>
-            <h2 className="font-bold">Cambios pendientes de sincronizar ({pendingRows.length})</h2>
-            <p className="text-sm text-muted">Modo revisión activado (pulsación larga en Sincronizar). Todavía no están pintados en Sheets. Revisá cada uno: si un cambio no es correcto, descartalo y se conserva el estado actual de la hoja sin pintar nada.</p>
-            <button type="button" onClick={() => onReviewModeChange(false)} className="mt-2 min-h-9 rounded-lg border border-line px-3 text-sm font-bold">Cerrar revisión</button>
-          </div>
-          {pendingRows.map((row) => {
-            const appMark = markById(row.color);
-            const baseMark = markById(row.source.liveBaseColor ?? pending[row.key]?.baseColor ?? null);
-            const busy = discardingKeys.has(row.identityKey);
-            const confirming = confirmDiscardKey === row.identityKey;
-            const author = row.source.statusChangedBy || row.source.taggedChangedBy || null;
-            const when = row.source.statusChangedAt || row.source.taggedChangedAt || null;
-            return <article key={row.identityKey} className="rounded-lg border border-line bg-paper p-3">
-              <p className="font-bold">{row.cliente} · {row.mueble}</p>
-              <p className="text-sm">{row.source.day} · {row.source.trans} · Venta {row.source.venta}</p>
-              <p className="mt-1 text-sm">App: <strong>{appMark?.label ?? "Sin estado"}{row.tagged ? " · etiquetado" : ""}</strong> · Hoja al cambiar: <strong>{baseMark?.label ?? "Sin estado"}{(row.source.liveBaseTagged ?? pending[row.key]?.baseTagged) ? " · etiquetado" : ""}</strong></p>
-              {author || when ? <p className="mt-1 text-xs text-muted">{author ? `Cambió: ${author}` : ""}{author && when ? " · " : ""}{when ? new Date(when).toLocaleString("es-AR") : ""}</p> : null}
-              <div className="mt-2 flex flex-wrap gap-2">
-                {confirming ? <>
-                  <span className="text-sm font-semibold">¿Descartar este cambio pendiente?</span>
-                  <button type="button" disabled={busy} onClick={() => void discardPendingChange(row)} className="min-h-10 rounded-lg bg-alert px-3 font-bold text-paper disabled:opacity-50">Sí, descartar</button>
-                  <button type="button" disabled={busy} onClick={() => setConfirmDiscardKey(null)} className="min-h-10 rounded-lg border border-line px-3 font-bold disabled:opacity-50">Cancelar</button>
-                </> : <button type="button" disabled={busy} onClick={() => setConfirmDiscardKey(row.identityKey)} className="min-h-10 rounded-lg border border-line px-3 font-bold disabled:opacity-50">Descartar cambio pendiente</button>}
-              </div>
-            </article>;
-          })}
-        </section>
+      {reviewMode ? (
+        <PendingReviewModal
+          rows={pendingRows}
+          pending={pending}
+          discardingKeys={discardingKeys}
+          confirmDiscardKey={confirmDiscardKey}
+          onConfirmDiscardChange={setConfirmDiscardKey}
+          onDiscard={(row) => void discardPendingChange(row)}
+          onClose={() => onReviewModeChange(false)}
+        />
       ) : null}
       {conflictRows.length > 0 ? (
         <section role="alert" className="flex flex-col gap-3 rounded-xl border border-alert/50 bg-alert-soft p-3">
@@ -1673,6 +1654,72 @@ export function EnviosBoard({
 function AuditLine({ label, name, current }: { label: string; name?: string | null; current: string | null }) {
   const normalized = (value: string | null | undefined) => value?.trim().replace(/\s+/g, " ").toLocaleLowerCase("es") ?? "";
   return <div className="mt-4 rounded-xl bg-paper p-3"><p className="text-xs font-bold uppercase text-muted">{label}</p><p className="mt-1 font-semibold">{name ? `Último cambio: ${name}` : "Sin registro previo"}</p>{name && current ? <p className="mt-1 text-sm text-muted">{normalized(name) === normalized(current) ? "Coincide el nombre ingresado" : "Nombres distintos"}</p> : null}</div>;
+}
+
+function PendingReviewModal({
+  rows,
+  pending,
+  discardingKeys,
+  confirmDiscardKey,
+  onConfirmDiscardChange,
+  onDiscard,
+  onClose,
+}: {
+  rows: ViewRow[];
+  pending: Record<string, Pending>;
+  discardingKeys: Set<string>;
+  confirmDiscardKey: string | null;
+  onConfirmDiscardChange: (key: string | null) => void;
+  onDiscard: (row: ViewRow) => void;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, []);
+  return (
+    <div className="fixed inset-0 z-50 overscroll-contain bg-paper" role="dialog" aria-modal="true" aria-labelledby="pending-review-title">
+      <div className="flex h-full flex-col">
+        <header className="flex items-start justify-between gap-3 border-b border-line bg-card px-4 py-3">
+          <div>
+            <h2 id="pending-review-title" className="text-lg font-bold">Cambios pendientes de sincronizar ({rows.length})</h2>
+            <p className="text-sm text-muted">Todavía no están pintados en Sheets. Revisá cada uno: si un cambio no es correcto, descartalo y se conserva el estado actual de la hoja sin pintar nada.</p>
+          </div>
+          <button type="button" autoFocus onClick={onClose} className="min-h-11 shrink-0 rounded-xl border border-line px-4 font-bold">Cerrar</button>
+        </header>
+        <div className="flex flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-4">
+          {rows.length === 0 ? <p className="rounded-xl border border-dashed border-line bg-card px-4 py-8 text-center text-muted">No hay cambios pendientes de sincronizar.</p> : null}
+          {rows.map((row) => {
+            const appMark = markById(row.color);
+            const baseMark = markById(row.source.liveBaseColor ?? pending[row.key]?.baseColor ?? null);
+            const busy = discardingKeys.has(row.identityKey);
+            const confirming = confirmDiscardKey === row.identityKey;
+            const author = row.source.statusChangedBy || row.source.taggedChangedBy || null;
+            const when = row.source.statusChangedAt || row.source.taggedChangedAt || null;
+            return <article key={row.identityKey} className="rounded-xl border border-line bg-card p-4">
+              <p className="font-bold">{row.cliente} · {row.mueble}</p>
+              <p className="text-sm">{row.source.day} · {row.source.trans} · Venta {row.source.venta}</p>
+              <p className="mt-1 text-sm">App: <strong>{appMark?.label ?? "Sin estado"}{row.tagged ? " · etiquetado" : ""}</strong> · Hoja al cambiar: <strong>{baseMark?.label ?? "Sin estado"}{(row.source.liveBaseTagged ?? pending[row.key]?.baseTagged) ? " · etiquetado" : ""}</strong></p>
+              {author || when ? <p className="mt-1 text-xs text-muted">{author ? `Cambió: ${author}` : ""}{author && when ? " · " : ""}{when ? new Date(when).toLocaleString("es-AR") : ""}</p> : null}
+              <div className="mt-3 flex flex-wrap gap-2">
+                {confirming ? <>
+                  <span className="text-sm font-semibold">¿Descartar este cambio pendiente?</span>
+                  <button type="button" disabled={busy} onClick={() => onDiscard(row)} className="min-h-11 rounded-xl bg-alert px-4 font-bold text-paper disabled:opacity-50">Sí, descartar</button>
+                  <button type="button" disabled={busy} onClick={() => onConfirmDiscardChange(null)} className="min-h-11 rounded-xl border border-line px-4 font-bold disabled:opacity-50">Cancelar</button>
+                </> : <button type="button" disabled={busy} onClick={() => onConfirmDiscardChange(row.identityKey)} className="min-h-11 rounded-xl border border-line px-4 font-bold disabled:opacity-50">Descartar cambio pendiente</button>}
+              </div>
+            </article>;
+          })}
+        </div>
+        <footer className="border-t border-line bg-card px-4 py-3">
+          <button type="button" onClick={onClose} className="min-h-11 w-full rounded-xl bg-deposito font-bold text-paper">Cerrar revisión</button>
+        </footer>
+      </div>
+    </div>
+  );
 }
 
 function isRetiro(row: Pick<ViewRow, "cliente" | "mueble" | "venta" | "trans" | "estado">): boolean {
