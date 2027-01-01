@@ -6,7 +6,8 @@ import type { PresenceUser, SheetId } from "./workbook-types.ts";
 
 const KEY = "apps_script_url";
 const CACHE_KEY = "apps_script_export";
-const DEFAULT_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxfgPLCYoKf6fuPZ6PjTXSrJH-WcIDW2FsRzj3Bm3Y9HgfnOaryv1yLZstfzk2FKRWjUg/exec";
+// Sin URL por defecto en el código: la URL de la implementación vive solo en
+// la env APPS_SCRIPT_URL de Netlify (y en el fallback local de preview).
 const FILE = "/tmp/precios-apps-script-url.txt";
 const CACHE_FILE = "/tmp/precios-live-export.txt";
 
@@ -53,7 +54,6 @@ export function resetScriptCache(): void {
 export async function getScriptUrl(): Promise<string | null> {
   const fromEnv = scriptUrl(process.env.APPS_SCRIPT_URL ?? "");
   if (fromEnv) return fromEnv;
-  if (scriptUrl(DEFAULT_APPS_SCRIPT_URL)) return DEFAULT_APPS_SCRIPT_URL;
   if (onNetlify()) return null;
   try {
     const sql = await getSql();
@@ -67,6 +67,28 @@ export async function getScriptUrl(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Token compartido con el Apps Script (propiedad LMPM_SCRIPT_TOKEN en el
+ * editor, env APPS_SCRIPT_TOKEN en Netlify). El script es fail-closed: sin
+ * token válido rechaza todo. Acá nunca se escribe sin token.
+ */
+export function scriptToken(): string | null {
+  const token = (process.env.APPS_SCRIPT_TOKEN ?? "").trim();
+  return token.length >= 32 ? token : null;
+}
+
+export function missingScriptTokenError(): string {
+  return "Falta APPS_SCRIPT_TOKEN en el servidor (mínimo 32 caracteres). Cargalo en Netlify con el mismo valor que la propiedad LMPM_SCRIPT_TOKEN del Apps Script y volvé a publicar.";
+}
+
+/** Agrega el token como parámetro a una URL de GET del script. */
+export function withScriptToken(url: string): string | null {
+  const token = scriptToken();
+  if (!token) return null;
+  const separator = url.includes("?") ? "&" : "?";
+  return `${url}${separator}token=${encodeURIComponent(token)}`;
 }
 
 
@@ -149,13 +171,14 @@ export async function readOperationAudit(operationId: string): Promise<{
 
 export async function updatePresence(input: { sessionId: string; name: string; action: string }): Promise<boolean> {
   const url = await getScriptUrl();
-  if (!url) return false;
+  const token = scriptToken();
+  if (!url || !token) return false;
   try {
     const posted = await fetch(url, {
       method: "POST",
       redirect: "manual",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ action: "presence", sessionId: input.sessionId, name: input.name, activity: input.action }),
+      body: JSON.stringify({ token, action: "presence", sessionId: input.sessionId, name: input.name, activity: input.action }),
       signal: AbortSignal.timeout(8_000),
     });
     const location = posted.headers.get("location");
@@ -518,8 +541,10 @@ async function persistCache(text: string): Promise<void> {
 }
 
 async function pull(url: string): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  const authorizedUrl = withScriptToken(url);
+  if (!authorizedUrl) return { ok: false, error: missingScriptTokenError() };
   try {
-    const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(onNetlify() ? 30_000 : 75_000) });
+    const response = await fetch(authorizedUrl, { redirect: "follow", signal: AbortSignal.timeout(onNetlify() ? 30_000 : 75_000) });
     const text = await response.text();
     if (!response.ok) return { ok: false, error: "Apps Script no respondió. Probá de nuevo en un momento." };
     return { ok: true, text };
@@ -670,6 +695,8 @@ export async function paintSheetBatch(inputs: SheetPaint[]): Promise<ScriptBatch
   if (!inputs.length || inputs.length > 50) return { ok: false, error: "El lote debe incluir entre 1 y 50 pedidos." };
   const url = await getScriptUrl();
   if (!url) return { ok: false, error: "Conectá Apps Script para sincronizar los estados pendientes." };
+  const token = scriptToken();
+  if (!token) return { ok: false, error: missingScriptTokenError() };
   const lastWriteReady = await ensureLastWriteWins(url);
   if (!lastWriteReady.ok) return lastWriteReady;
   if (!supportsPaintBatch) {
@@ -711,7 +738,7 @@ export async function paintSheetBatch(inputs: SheetPaint[]): Promise<ScriptBatch
       method: "POST",
       redirect: "manual",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ action: "paintBatch", operations }),
+      body: JSON.stringify({ token, action: "paintBatch", operations }),
       signal: AbortSignal.timeout(60_000),
     });
     const location = first.headers.get("location");
@@ -785,12 +812,21 @@ async function postScript(
   body: string,
   strict = false,
 ): Promise<ScriptResult> {
+  const token = scriptToken();
+  if (!token) return { ok: false, error: missingScriptTokenError() };
+  let authorizedBody = body;
+  try {
+    const parsedBody = JSON.parse(body) as Record<string, unknown>;
+    authorizedBody = JSON.stringify({ ...parsedBody, token });
+  } catch {
+    return { ok: false, error: "No se pudo preparar la sincronización con la hoja." };
+  }
   try {
     const first = await fetch(url, {
       method: "POST",
       redirect: "manual",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body,
+      body: authorizedBody,
       signal: AbortSignal.timeout(20_000),
     });
     const location = first.headers.get("location");

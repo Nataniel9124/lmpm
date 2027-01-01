@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+// Sin importar script-sync.server.ts: ese módulo arrastra db.ts (PGLite) y
+// su bootstrap asíncrono ensucia el runner. Acá se verifica el contrato por
+// fuente, igual que los tests de scripts/*.test.mjs del repo.
+const source = readFileSync(new URL("./script-sync.server.ts", import.meta.url), "utf8");
+const gs = readFileSync(new URL("../../apps-script/Codigo.gs", import.meta.url), "utf8");
+
+test("scriptToken exige al menos 32 caracteres y withScriptToken agrega el parámetro", () => {
+  assert.ok(source.includes("token.length >= 32 ? token : null"));
+  assert.ok(source.includes("missingScriptTokenError()"));
+  assert.ok(source.includes('const separator = url.includes("?") ? "&" : "?"'));
+  assert.ok(source.includes("token=${encodeURIComponent(token)}"));
+  assert.ok(source.includes("withScriptToken(url)"));
+});
+
+test("el código fuente no contiene la URL hardcodeada ni POST sin token", () => {
+  assert.equal(source.includes("AKfycbxfgPLCYoKf6fuPZ6PjTXSrJH"), false);
+  assert.equal(source.includes("DEFAULT_APPS_SCRIPT_URL"), false);
+  // Todo POST al script incluye el campo token en el cuerpo JSON.
+  assert.ok(source.includes('JSON.stringify({ token, action: "presence"'));
+  assert.ok(source.includes('JSON.stringify({ token, action: "paintBatch"'));
+  assert.ok(source.includes("parsedBody, token"));
+});
+
+test("el Codigo.gs valida el token en doGet y doPost (fail-closed)", () => {
+  assert.ok(gs.includes("isAuthorizedGet_(e)"));
+  assert.ok(gs.includes("isAuthorizedPost_(data)"));
+  assert.ok(gs.includes("unauthorizedResponse_()"));
+  assert.ok(gs.includes('TOKEN_PROPERTY_ = "LMPM_SCRIPT_TOKEN"'));
+  assert.ok(gs.includes("TOKEN_MIN_LENGTH_ = 32"));
+  // El fingerprint del ping ya no expone muestras de datos de la planilla.
+  const fingerprintFn = gs.slice(gs.indexOf("function fastFingerprint_"), gs.indexOf("function tail_"));
+  assert.equal(fingerprintFn.includes("getDisplayValues"), false);
+  assert.ok(fingerprintFn.includes('return version + "|env="'));
+});
+
+test("el build de Netlify exige APPS_SCRIPT_TOKEN", () => {
+  const buildScript = readFileSync(new URL("../../scripts/with-app-env.mjs", import.meta.url), "utf8");
+  assert.ok(buildScript.includes("missingScriptTokenEnv(env)"));
+  assert.ok(buildScript.includes("APPS_SCRIPT_TOKEN (missing or shorter than 32 chars)"));
+});

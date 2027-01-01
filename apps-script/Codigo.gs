@@ -4,9 +4,20 @@
  * Ejecutar como: Yo. Quién tiene acceso: Cualquier persona.
  * Si ya había una implementación, hay que publicar una nueva para que entre este código.
  * Después, en el editor, elegir la función instalar y pulsar Ejecutar una vez.
+ *
+ * SEGURIDAD (token estricto): este script rechaza todo GET/POST sin token válido.
+ * Antes de publicar la nueva versión:
+ *   1. Configuración del proyecto → Propiedades del script → agregar
+ *      LMPM_SCRIPT_TOKEN con un secreto de al menos 32 caracteres (el mismo
+ *      valor va en Netlify como APPS_SCRIPT_TOKEN, scope functions/runtime).
+ *   2. Ejecutar instalar() una vez (crea triggers y el estado inicial).
+ *   3. Implementar → Nueva versión de la implementación existente.
+ * Sin la propiedad el script responde 401 a todo: es intencional (fail-closed).
  */
 var ENVIO_SHEET_NAME_ = "ENVÍOS INTERIOR DIC";
 var AUDIT_SHEET_NAME_ = "_LMPM_AUDITORIA";
+var TOKEN_PROPERTY_ = "LMPM_SCRIPT_TOKEN";
+var TOKEN_MIN_LENGTH_ = 32;
 
 function jsonResponse_(value) {
   return ContentService.createTextOutput(JSON.stringify(value)).setMimeType(ContentService.MimeType.JSON);
@@ -20,8 +31,41 @@ function parameter_(event, name) {
   return event && event.parameter ? event.parameter[name] : undefined;
 }
 
+function expectedToken_() {
+  try {
+    return String(PropertiesService.getScriptProperties().getProperty(TOKEN_PROPERTY_) || "");
+  } catch (error) {
+    return "";
+  }
+}
+
+// Comparación en tiempo constante para no filtrar el token por timing.
+function tokenMatches_(provided, expected) {
+  var a = String(provided || "");
+  var b = String(expected || "");
+  if (!b || b.length < TOKEN_MIN_LENGTH_ || a.length !== b.length) return false;
+  var diff = 0;
+  for (var i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function unauthorizedResponse_() {
+  return jsonResponse_({ ok: false, auth: false, error: "No autorizado. Falta o es inválido el token de sincronización (LMPM_SCRIPT_TOKEN)." });
+}
+
+// GET: el token viaja como parámetro `token` (Apps Script no expone headers en GET).
+// POST: el token viaja en el cuerpo JSON como `token` (nunca en la URL).
+function isAuthorizedGet_(e) {
+  return tokenMatches_(parameter_(e, "token"), expectedToken_());
+}
+
+function isAuthorizedPost_(data) {
+  return tokenMatches_(data && data.token, expectedToken_());
+}
+
 function doGet(e) {
   try {
+    if (!isAuthorizedGet_(e)) return unauthorizedResponse_();
     if (parameter_(e, "ping") === "1") return jsonResponse_({ ok: true, fast: 1, move: 1, lastWriteWins: 1, durableAudit: 1, batchPaint: 1, sheetExport: 1, fingerprint: fastFingerprint_() });
     if (parameter_(e, "tail") === "1") return jsonResponse_(tail_());
     if (parameter_(e, "events") === "1") return jsonResponse_(changeFeed_(String(parameter_(e, "since") || "")));
@@ -40,6 +84,7 @@ function doGet(e) {
 function doPost(e) {
   try {
     var data = JSON.parse((e && e.postData && e.postData.contents) || "{}");
+    if (!isAuthorizedPost_(data)) return unauthorizedResponse_();
     var result;
     switch (data.action) {
       case "presence":
@@ -275,11 +320,11 @@ function fastFingerprint_() {
   var sheet = SpreadsheetApp.getActive().getSheetByName(ENVIO_SHEET_NAME_);
   if (!sheet) return version || "0";
   var last = sheet.getLastRow();
-  var sample = last > 0 ? sheet.getRange(last, 1, 1, 5).getDisplayValues()[0].join("|") : "";
   var armados = SpreadsheetApp.getActive().getSheetByName("MUEBLES ARMADOS");
   var armadoLast = armados ? armados.getLastRow() : 0;
-  var armadoSample = armadoLast > 1 ? armados.getRange(armadoLast, 1, 1, 7).getDisplayValues()[0].join("|") : "";
-  return version + "|env=" + last + "|" + sample + "|arm=" + armadoLast + "|" + armadoSample;
+  // Sin muestras de datos: el fingerprint viaja en respuestas de ping y no
+  // debe exponer contenido de la planilla. Alcanza con versión + tamaños.
+  return version + "|env=" + last + "|arm=" + armadoLast;
 }
 
 function tail_() {
