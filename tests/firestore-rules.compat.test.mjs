@@ -195,6 +195,18 @@ test("reglas de transición Firestore: legacy acotado y CAS sin degradación", a
     })));
   });
 
+  await t.test("permite migrar un documento legacy (sin revision) a CAS pendiente", async () => {
+    const stateId = "legacy-to-cas-migration";
+    const reference = doc(allowedDb, collectionName, stateId);
+    await assertSucceeds(setDoc(reference, legacyState(stateId)));
+    const migrated = casState(stateId, { revision: 1798800000000 });
+    await assertSucceeds(setDoc(reference, migrated, { merge: true }));
+    const stored = await getDoc(reference);
+    assert.equal(stored.data()?.status, "pendiente");
+    assert.equal(stored.data()?.dirty, true);
+    assert.equal(stored.data()?.revision, 1798800000000);
+  });
+
   await t.test("un cliente legacy no puede mutar un documento que ya usa CAS", async () => {
     const stateId = "cas-isolated-from-legacy";
     const reference = doc(allowedDb, collectionName, stateId);

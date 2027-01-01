@@ -6,7 +6,12 @@ import {
   type Auth,
   type User,
 } from "firebase/auth";
-import { getFirestore, type Firestore } from "firebase/firestore";
+import {
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from "firebase/firestore";
 import { isAuthorizedGoogleEmail } from "./authorized-google.ts";
 
 export type FirebaseClientConfig = {
@@ -51,7 +56,30 @@ function getFirebaseApp(): FirebaseApp | null {
 export function getFirebaseDb(): Firestore | null {
   if (cachedDb !== undefined) return cachedDb;
   const app = getFirebaseApp();
-  cachedDb = app ? getFirestore(app) : null;
+  if (!app) {
+    cachedDb = null;
+    return cachedDb;
+  }
+  try {
+    // Long-polling forzado en vez del canal dedicado (Write/channel), que
+    // los bloqueadores cortan con ERR_BLOCKED_BY_CLIENT; la caché
+    // persistente permite que las escrituras sobrevivan a la recarga y
+    // se sincronicen al recuperar la conexión.
+    cachedDb = initializeFirestore(app, {
+      experimentalForceLongPolling: true,
+      ignoreUndefinedProperties: true,
+      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+    });
+  } catch {
+    try {
+      cachedDb = initializeFirestore(app, {
+        experimentalForceLongPolling: true,
+        ignoreUndefinedProperties: true,
+      });
+    } catch {
+      cachedDb = null;
+    }
+  }
   return cachedDb;
 }
 

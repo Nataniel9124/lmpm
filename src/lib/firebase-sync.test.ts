@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyLiveBatchCompletion, createLiveState, createOperation, isStaleSheetRevision, latestLiveStates, liveStateIdForRow, normalizeLiveState, operationIdForEnvio, reconcileLocalOperation } from "./firebase-sync.ts";
+import { classifyLiveBatchCompletion, createLiveState, createOperation, isStaleSheetRevision, latestLiveStates, liveStateIdForRow, nextPublishRevision, normalizeLiveState, operationIdForEnvio, reconcileLocalOperation } from "./firebase-sync.ts";
 import { envioKey } from "./marks.ts";
 
 test("createLiveState normaliza el estado vigente sin alterar su estado lógico", () => {
@@ -153,6 +153,15 @@ test("createLiveState fuerza tagged booleano aunque falte en la entrada", () => 
     updatedBy: "Manus",
   });
   assert.equal(state.tagged, false);
+});
+
+test("nextPublishRevision es estrictamente creciente y >= 1 sin leer Firestore", () => {
+  const first = nextPublishRevision(undefined);
+  const second = nextPublishRevision(undefined);
+  const third = nextPublishRevision(first - 1);
+  assert.ok(Number.isSafeInteger(first) && first >= 1);
+  assert.ok(second > first);
+  assert.ok(third > second);
 });
 
 test("createOperation normaliza campos humanos sin cambiar el contrato", () => {

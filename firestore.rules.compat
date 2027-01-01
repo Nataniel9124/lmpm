@@ -153,6 +153,15 @@ service cloud.firestore {
 
     function liveStateRevisionTransitionAllowed() {
       return (
+          // Migración legacy -> CAS: el documento previo no tiene campos CAS
+          // (sin revision/dirty). Se acepta cualquier revisión >= 1 cuando el
+          // nuevo estado queda pendiente y sucio; a partir de ahí rige el CAS
+          // estricto (revision == anterior + 1).
+          !resource.data.keys().hasAny(['revision', 'dirty'])
+          && request.resource.data.revision >= 1
+          && request.resource.data.status == 'pendiente'
+          && request.resource.data.dirty == true
+        ) || (
           request.resource.data.revision == resource.data.get('revision', 0) + 1
           && ((request.resource.data.status == 'pendiente' && request.resource.data.dirty == true)
             || (resource.data.status == 'conflicto' && request.resource.data.status == 'confirmado' && request.resource.data.dirty == false))
@@ -257,7 +266,7 @@ service cloud.firestore {
             && request.resource.data.dirty == true));
       allow update: if googleUser()
         && (hasNoBatchStateFields(resource.data)
-          ? (hasNoBatchStateFields(request.resource.data)
+          ? ((hasNoBatchStateFields(request.resource.data)
             && validLegacyLiveState(stateId)
             && legacyLiveStateImmutableFieldsUnchanged()
             && request.resource.data.sheetRevision >= resource.data.get('sheetRevision', 0)
@@ -265,6 +274,17 @@ service cloud.firestore {
               || request.resource.data.get('statusChangedBy', null) == request.auth.token.email)
             && (request.resource.data.get('taggedChangedBy', null) == resource.data.get('taggedChangedBy', null)
               || request.resource.data.get('taggedChangedBy', null) == request.auth.token.email))
+            // Migración legacy -> CAS: el previo no tiene campos CAS y el
+            // nuevo sí (pendiente/sucio). Una vez migrado rige el CAS estricto.
+            || (!hasNoBatchStateFields(request.resource.data)
+              && validLiveState(stateId)
+              && request.resource.data.status == 'pendiente'
+              && request.resource.data.dirty == true
+              && request.resource.data.sheetRevision >= resource.data.get('sheetRevision', 0)
+              && (request.resource.data.get('statusChangedBy', null) == resource.data.get('statusChangedBy', null)
+                || request.resource.data.get('statusChangedBy', null) == request.auth.token.email)
+              && (request.resource.data.get('taggedChangedBy', null) == resource.data.get('taggedChangedBy', null)
+                || request.resource.data.get('taggedChangedBy', null) == request.auth.token.email)))
           : ((request.resource.data.status == 'confirmado'
               && request.resource.data.get('dirty', false) == true)
             ? false
