@@ -29,13 +29,10 @@ export const APP_ENV_REL_PATH = ".grok/app-env.json";
 export const NETLIFY_CONFIG_REL_PATH = "netlify.toml";
 
 const VITE_PREFIX = "VITE_";
+// La config pública de Firebase vive versionada en src/lib/firebase-config.ts
+// (única fuente). Del entorno solo se exige la API key, que no puede ir al repo.
 export const REQUIRED_FIREBASE_BUILD_ENV = [
   "VITE_FIREBASE_API_KEY",
-  "VITE_FIREBASE_AUTH_DOMAIN",
-  "VITE_FIREBASE_PROJECT_ID",
-  "VITE_FIREBASE_STORAGE_BUCKET",
-  "VITE_FIREBASE_MESSAGING_SENDER_ID",
-  "VITE_FIREBASE_APP_ID",
 ];
 const FIREBASE_BROWSER_API_KEY_PATTERN = /^AIza[0-9A-Za-z_-]{35}$/;
 
@@ -116,7 +113,7 @@ export function mergeAppEnv(appEnv, processEnv) {
   return { ...appEnv, ...processEnv };
 }
 
-/** Return the names of Firebase browser-config values missing from a build env. */
+/** Return the names of Firebase build-env values missing (hoy: solo la API key). */
 export function missingFirebaseBuildEnv(env) {
   const missing = REQUIRED_FIREBASE_BUILD_ENV.filter((key) => typeof env[key] !== "string" || !env[key].trim());
   const apiKey = env.VITE_FIREBASE_API_KEY;

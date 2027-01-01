@@ -53,10 +53,9 @@ En Netlify (Settings → Environment variables):
 |---|---|
 | `APPS_SCRIPT_URL` | URL `/exec` de la implementación publicada del Apps Script. |
 | `APPS_SCRIPT_TOKEN` | **Secreto.** Mismo valor que el token embebido en la propiedad `version` del Apps Script (`<revision>#<token>`). Sin él (≥32 caracteres) el build de Netlify falla a propósito y el script rechaza todo (fail-closed). |
-| `VITE_FIREBASE_API_KEY` | API key web de Firebase (la única que no está en `netlify.toml`). |
-| `VITE_FIREBASE_*` (demás) | Ya están en `[build.environment]` de `netlify.toml`. |
+| `VITE_FIREBASE_API_KEY` | API key web de Firebase. Es la **única** variable de Firebase que va por entorno: el resto de la config pública vive versionada en `src/lib/firebase-config.ts` (única fuente de verdad). El build de Netlify falla si falta o tiene formato inválido. |
 
-`VITE_AUTH_ENABLED=false` está fijo en `netlify.toml`: la autenticación real de la app es Firebase Auth con Google y allowlist de correos (`src/lib/authorized-google.ts`, replicada en las reglas). El código de better-auth/PGLite del scaffolding original quedó apagado y no participa del login.
+`VITE_AUTH_ENABLED=false` está fijo en `netlify.toml`: la autenticación real de la app es Firebase Auth con Google y allowlist de correos. La allowlist vive en dos lugares —`src/lib/authorized-google.ts` (código) y el `in [...]` de `googleUser()` en `firestore.rules` (las reglas no pueden importar código)— y `src/lib/allowlist-sync.test.ts` falla si divergen: al dar de alta/baja una persona, tocar ambos archivos. El código de better-auth/PGLite del scaffolding original quedó apagado y no participa del login.
 
 ## Rotar el token compartido
 
