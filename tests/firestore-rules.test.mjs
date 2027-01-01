@@ -6,12 +6,14 @@ import { doc, getDoc, setDoc } from "firebase/firestore";
 import { publishNotification } from "../src/lib/firebase-sync.ts";
 import { armadoNotificationFromEvent } from "../src/lib/notifications.ts";
 
+// Este test corre contra firestore.rules (las reglas de producción, las que
+// apunta firebase.json). El archivo compat fue retirado: ya no hay un segundo
+// juego de reglas que mantener en sincronía.
 const projectId = "demo-lmpm-phase1";
 const allowedEmail = "isaitev@gmail.com";
 const notAllowedEmail = "not-allowlisted@example.com";
 const collectionName = "lmpm_live_state";
 let testEnv;
-let compatRules;
 let strictRules;
 
 function authorizedDb(email = allowedEmail) {
@@ -71,11 +73,10 @@ function casState(stateId, overrides = {}) {
 }
 
 before(async () => {
-  compatRules = await readFile(new URL("../firestore.rules.compat", import.meta.url), "utf8");
   strictRules = await readFile(new URL("../firestore.rules", import.meta.url), "utf8");
   testEnv = await initializeTestEnvironment({
     projectId,
-    firestore: { rules: compatRules },
+    firestore: { rules: strictRules },
   });
 });
 
@@ -83,37 +84,18 @@ after(async () => {
   await testEnv?.cleanup();
 });
 
-test("reglas de transición Firestore: legacy acotado y CAS sin degradación", async (t) => {
+test("reglas Firestore de producción: CAS estricto, legacy rechazado, migración legacy→CAS", async (t) => {
   const allowedDb = authorizedDb();
 
-  await t.test("permite crear y actualizar estados legacy confirmados sin campos CAS", async () => {
+  await t.test("rechaza crear documentos legacy sin campos CAS", async () => {
     const reference = doc(allowedDb, collectionName, "legacy-row-12");
-    await assertSucceeds(setDoc(reference, legacyState("legacy-row-12")));
-    await assertSucceeds(setDoc(reference, {
-      color: "azul",
-      tagged: true,
-      sheetRevision: 1,
-      updatedBy: allowedEmail,
-    }, { merge: true }));
-    const stored = await getDoc(reference);
-    assert.equal(stored.data()?.status, "confirmado");
-    assert.equal(stored.data()?.color, "azul");
-    assert.equal(stored.data()?.sheetRevision, 1);
-    assert.equal("dirty" in (stored.data() ?? {}), false);
-  });
-
-  await t.test("rechaza un documento presentado como legacy si contiene cualquier campo CAS", async () => {
-    const casFields = [
-      ["dirty", { dirty: false }],
-      ["revision", { revision: 1 }],
-      ["base", { baseColor: null }],
-      ["conflict", { conflictHasState: false }],
-    ];
-    for (const [suffix, fields] of casFields) {
-      const stateId = `legacy-with-${suffix}`;
-      const reference = doc(allowedDb, collectionName, stateId);
-      await assertFails(setDoc(reference, legacyState(stateId, fields)));
-    }
+    await assertFails(setDoc(reference, legacyState("legacy-row-12")));
+    // Tampoco pasa un "legacy" con un campo CAS suelto: validLiveState exige
+    // revision >= 1 y dirty booleano en toda creación.
+    await assertFails(setDoc(
+      doc(allowedDb, collectionName, "legacy-with-dirty"),
+      legacyState("legacy-with-dirty", { dirty: false }),
+    ));
   });
 
   await t.test("permite crear, revisar, marcar conflicto, rebasear y cerrar un estado CAS", async () => {
@@ -196,10 +178,27 @@ test("reglas de transición Firestore: legacy acotado y CAS sin degradación", a
   });
 
   await t.test("permite migrar un documento legacy (sin revision) a CAS pendiente", async () => {
+    // El documento legacy se siembra con reglas deshabilitadas (como los que
+    // ya existen en producción de la época pre-CAS); la actualización del
+    // cliente debe pasar por la rama de migración de las reglas estrictas.
     const stateId = "legacy-to-cas-migration";
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const adminDb = context.firestore();
+      await setDoc(doc(adminDb, collectionName, stateId), legacyState(stateId));
+    });
     const reference = doc(allowedDb, collectionName, stateId);
-    await assertSucceeds(setDoc(reference, legacyState(stateId)));
-    const migrated = casState(stateId, { revision: 1798800000000 });
+    // La migración conserva la identidad inmutable del documento legacy
+    // (rowKey/day/cliente/mueble/trans/venta) y suma los campos CAS.
+    const legacy = legacyState(stateId);
+    const migrated = casState(stateId, {
+      revision: 1798800000000,
+      rowKey: legacy.rowKey,
+      day: legacy.day,
+      cliente: legacy.cliente,
+      mueble: legacy.mueble,
+      trans: legacy.trans,
+      venta: legacy.venta,
+    });
     await assertSucceeds(setDoc(reference, migrated, { merge: true }));
     const stored = await getDoc(reference);
     assert.equal(stored.data()?.status, "pendiente");
@@ -225,33 +224,23 @@ test("reglas de transición Firestore: legacy acotado y CAS sin degradación", a
   });
 
   await t.test("mantiene allowlist y deniega usuarios, sesiones anónimas y colecciones ajenas", async () => {
-    await assertSucceeds(getDoc(doc(allowedDb, collectionName, "legacy-row-12")));
+    await assertSucceeds(getDoc(doc(allowedDb, collectionName, "cas-transition-sequence")));
 
     const blockedDb = authorizedDb(notAllowedEmail);
-    await assertFails(getDoc(doc(blockedDb, collectionName, "legacy-row-12")));
+    await assertFails(getDoc(doc(blockedDb, collectionName, "cas-transition-sequence")));
     await assertFails(setDoc(doc(blockedDb, collectionName, "blocked-state"), casState("blocked-state", {
       updatedBy: notAllowedEmail,
     })));
 
     const anonymousDb = testEnv.unauthenticatedContext().firestore();
-    await assertFails(getDoc(doc(anonymousDb, collectionName, "legacy-row-12")));
+    await assertFails(getDoc(doc(anonymousDb, collectionName, "cas-transition-sequence")));
     await assertFails(getDoc(doc(allowedDb, "unlisted_collection", "private-document")));
     await assertFails(setDoc(doc(allowedDb, "unlisted_collection", "private-document"), { value: true }));
   });
 
-  await t.test("las reglas estrictas siguen rechazando legacy y aceptando CAS", async () => {
-    await testEnv.cleanup();
-    testEnv = await initializeTestEnvironment({
-      projectId,
-      firestore: { rules: strictRules },
-    });
-    const strictDb = authorizedDb();
-    await assertFails(setDoc(
-      doc(strictDb, collectionName, "strict-rejects-legacy"),
-      legacyState("strict-rejects-legacy"),
-    ));
+  await t.test("acepta CAS con rowKey larga y publica notificaciones con id acotado", async () => {
     await assertSucceeds(setDoc(
-      doc(strictDb, collectionName, "strict-accepts-cas"),
+      doc(allowedDb, collectionName, "strict-accepts-cas"),
       casState("strict-accepts-cas", { rowKey: `envios|${"x".repeat(341)}` }),
     ));
 
@@ -265,13 +254,13 @@ test("reglas de transición Firestore: legacy acotado y CAS sin degradación", a
     const notification = armadoNotificationFromEvent(event);
     assert.ok(notification);
     assert.ok(new TextEncoder().encode(notification.id).byteLength <= 400);
-    await assertSucceeds(publishNotification(notification, strictDb));
-    await assertSucceeds(publishNotification({ ...notification, createdAt: "2026-12-30T00:00:00.000Z" }, strictDb));
-    const storedNotification = await getDoc(doc(strictDb, "lmpm_notifications", notification.id));
+    await assertSucceeds(publishNotification(notification, allowedDb));
+    await assertSucceeds(publishNotification({ ...notification, createdAt: "2026-12-30T00:00:00.000Z" }, allowedDb));
+    const storedNotification = await getDoc(doc(allowedDb, "lmpm_notifications", notification.id));
     assert.equal(storedNotification.data()?.createdAt, notification.createdAt);
 
     const tooLongId = "x".repeat(401);
-    await assertFails(setDoc(doc(strictDb, "lmpm_notifications", tooLongId), {
+    await assertFails(setDoc(doc(allowedDb, "lmpm_notifications", tooLongId), {
       ...notification,
       id: tooLongId,
       storageDay: "2026-12-30",

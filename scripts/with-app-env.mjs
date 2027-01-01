@@ -186,7 +186,12 @@ function main(argv) {
   const root = projectRoot();
   const isViteBuild = command === "vite" && args[0] === "build";
   const netlifyEnv = isViteBuild ? readNetlifyBuildEnv(root) : {};
-  const env = mergeAppEnv(mergeAppEnv(netlifyEnv, readAppEnv(root)), process.env);
+  // Marcador de versión visible en la app: Netlify expone COMMIT_REF en el
+  // build; en local queda sin definir y la app muestra "local".
+  const buildVersionEnv = isViteBuild && !process.env.VITE_APP_VERSION && process.env.COMMIT_REF
+    ? { VITE_APP_VERSION: process.env.COMMIT_REF }
+    : {};
+  const env = mergeAppEnv(mergeAppEnv(mergeAppEnv(netlifyEnv, readAppEnv(root)), buildVersionEnv), process.env);
   if (isViteBuild && env.NITRO_PRESET === "netlify") {
     const missing = missingFirebaseBuildEnv(env);
     if (missing.length) {
