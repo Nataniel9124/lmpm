@@ -8,34 +8,6 @@ export type Precio = {
   familia: string;
 };
 
-export type StockRow = {
-  sku: string;
-  articulo: string;
-  caja1: string;
-  caja2: string;
-  total: string;
-  ecom: string;
-  diferencia: string;
-};
-
-export type Caso = {
-  mes: string;
-  fecha: string;
-  pedidoPieza: string;
-  sku: string;
-  producto: string;
-  pedido: string;
-  cliente: string;
-  logistica: string;
-  volvio: string;
-  seguimiento: string;
-  piezas: string;
-  lote: string;
-  notaOficina: string;
-  notaDeposito: string;
-  motivo: string;
-};
-
 export type Envio = {
   day: string;
   grupo: string;
@@ -81,47 +53,18 @@ export type Armado = {
   sheetRow: number;
 };
 
-export type SkuItem = { sku: string; nombre: string };
-
-export type Reserva = {
-  cantidad: string;
-  producto: string;
-  fecha: string;
-  venta: string;
-  canal: string;
-};
-
 export type Workbook = {
   source: SourceKind;
   note: string;
   updatedAt: string;
   fileUrl: string;
   precios: Precio[];
-  stock: StockRow[];
-  devoluciones: Caso[];
   envioDays: string[];
   envios: Envio[];
   armados: Armado[];
-  reclamar: Caso[];
-  flexChazki: SkuItem[];
-  flexNeez: SkuItem[];
-  historico: Caso[];
-  reserva: Reserva[];
-  claveles: SkuItem[];
-  clavelesNote: string;
 };
 
-export type SheetId =
-  | "precios"
-  | "stock"
-  | "devoluciones"
-  | "envios"
-  | "armados"
-  | "reclamar"
-  | "flex"
-  | "historico"
-  | "reserva"
-  | "claveles";
+export type SheetId = "precios" | "envios" | "armados";
 
 export type Facet = { id: string; label: string; count: number; dispatchCount?: number; unassembledCount?: number };
 
@@ -135,33 +78,19 @@ export type SheetPayload = {
   armadosSummary?: ArmadosSummary;
   facets?: Facet[];
   groups?: Facet[];
-  rows: Array<Precio | StockRow | Caso | Envio | Armado | Reserva | SkuItem>;
-  chazki?: SkuItem[];
-  neez?: SkuItem[];
-  note?: string;
+  rows: Array<Precio | Envio | Armado>;
 };
 
 export type Summary = {
   ultimoDia: string;
   counts: {
     precios: number;
-    stock: number;
-    diferencias: number;
-    devoluciones: number;
-    abiertas: number;
     enviosUltimoDia: number;
     armadosPendientes: number;
     armados: number;
-    reclamar: number;
-    historico: number;
-    reserva: number;
-    flex: number;
   };
   previewEnvios: Envio[];
-  previewDiffs: StockRow[];
-  previewAbiertas: Caso[];
   days: Facet[];
-  clavelesNote: string;
 };
 
 export type Meta = {

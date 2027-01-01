@@ -14,23 +14,12 @@ const EMPTY_INITIAL: SummaryResult = {
     ultimoDia: "",
     counts: {
       precios: 0,
-      stock: 0,
-      diferencias: 0,
-      devoluciones: 0,
-      abiertas: 0,
       enviosUltimoDia: 0,
       armadosPendientes: 0,
       armados: 0,
-      reclamar: 0,
-      historico: 0,
-      reserva: 0,
-      flex: 0,
     },
     previewEnvios: [],
-    previewDiffs: [],
-    previewAbiertas: [],
     days: [],
-    clavelesNote: "",
   },
 };
 

@@ -1,4 +1,4 @@
-import { SHEET_FILE_URL, type Caso, type StockRow, type Workbook } from "./workbook-types.ts";
+import { SHEET_FILE_URL, type Workbook } from "./workbook-types.ts";
 import { extraMark, mergeMarks, nameCatalog } from "./mueble-extra.ts";
 
 export { SHEET_FILE_URL } from "./workbook-types.ts";
@@ -478,28 +478,6 @@ export function splitArticulo(articulo: string): { familia: string; color: strin
   return { familia: text.slice(0, idx).trim(), color: text.slice(idx + 3).trim() };
 }
 
-export function laneOf(volvio: string, seguimiento: string): "deposito" | "oficina" | "cerrado" | "alerta" {
-  const a = norm(volvio);
-  const b = norm(seguimiento);
-  if (b.includes("REINTEGRADO") || b.includes("PAGADO")) return "cerrado";
-  if (a.includes("ROTO") || a.includes("SINIESTRO")) return "alerta";
-  if (b.includes("PIEZA") || b.includes("ESPERANDO") || a.includes("DEVOL")) return "deposito";
-  if (a.includes("RECLAMO")) return "oficina";
-  if (b || a) return "deposito";
-  return "oficina";
-}
-
-export function stockHasDiff(row: StockRow): boolean {
-  const raw = row.diferencia.replace(",", ".").trim();
-  if (!raw) return false;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n !== 0 : true;
-}
-
-export function isOpenCaso(caso: Caso): boolean {
-  return !norm(caso.seguimiento).includes("REINTEGRADO");
-}
-
 function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
@@ -545,45 +523,6 @@ function col(row: string[], index: number): string {
   return clean(row[index]);
 }
 
-function casoFromDev(row: string[], withPieza: boolean): Caso {
-  if (withPieza) {
-    return {
-      mes: col(row, 0),
-      fecha: col(row, 1),
-      pedidoPieza: col(row, 2),
-      sku: col(row, 3),
-      producto: col(row, 4),
-      pedido: col(row, 5),
-      cliente: col(row, 6),
-      logistica: col(row, 7),
-      volvio: col(row, 8),
-      seguimiento: col(row, 9),
-      piezas: col(row, 10),
-      lote: col(row, 11),
-      notaOficina: col(row, 12),
-      notaDeposito: col(row, 13),
-      motivo: col(row, 14),
-    };
-  }
-  return {
-    mes: col(row, 0),
-    fecha: col(row, 1),
-    pedidoPieza: "",
-    sku: col(row, 2),
-    producto: col(row, 3),
-    pedido: col(row, 4),
-    cliente: col(row, 5),
-    logistica: col(row, 6),
-    volvio: col(row, 7),
-    seguimiento: col(row, 8),
-    piezas: col(row, 9),
-    lote: col(row, 10),
-    notaOficina: col(row, 12),
-    notaDeposito: "",
-    motivo: col(row, 20) || col(row, 14),
-  };
-}
-
 function skipHeader(rows: string[][], header: string): string[][] {
   if (rows.length === 0) return rows;
   if (norm(rows[0].join(" ")).includes(header)) return rows.slice(1);
@@ -599,22 +538,6 @@ export function parseExport(text: string): Workbook {
       return { sku: col(row, 0), articulo, pvp: col(row, 4), color: parts.color, familia: parts.familia };
     })
     .filter((row) => row.articulo || row.sku);
-
-  const stock = skipHeader(sheets.get("RECUENTO DE STOCK") ?? [], "SKU")
-    .map((row) => ({
-      sku: col(row, 0),
-      articulo: col(row, 1),
-      caja1: col(row, 2),
-      caja2: col(row, 3),
-      total: col(row, 4),
-      ecom: col(row, 5),
-      diferencia: col(row, 6),
-    }))
-    .filter((row) => row.sku || row.articulo);
-
-  const devoluciones = skipHeader(sheets.get("DEVOLUCIONES SINIESTROS") ?? [], "MES")
-    .map((row) => casoFromDev(row, true))
-    .filter((row) => row.sku || row.producto || row.cliente || row.pedido);
 
   const catalog = nameCatalog(precios);
   const envioDays: string[] = [];
@@ -694,79 +617,15 @@ export function parseExport(text: string): Workbook {
     })
     .filter((row) => row.venta || row.mueble);
 
-  const reclamar = (sheets.get("RECLAMAR") ?? [])
-    .map((row) => ({
-      mes: col(row, 0),
-      fecha: "",
-      pedidoPieza: "",
-      sku: col(row, 2),
-      producto: col(row, 3),
-      pedido: col(row, 4),
-      cliente: col(row, 5),
-      logistica: col(row, 6),
-      volvio: col(row, 7),
-      seguimiento: col(row, 13),
-      piezas: "",
-      lote: "",
-      notaOficina: col(row, 11),
-      notaDeposito: "",
-      motivo: col(row, 12),
-    }))
-    .filter((row) => row.cliente || row.producto || row.pedido);
-
-  const flexRows = sheets.get("ENVIOS FLEX") ?? [];
-  const flexBody = flexRows[0] && norm(col(flexRows[0], 0)).includes("CHAZKI") ? flexRows.slice(1) : flexRows;
-  const flexChazki: Workbook["flexChazki"] = [];
-  const flexNeez: Workbook["flexNeez"] = [];
-  for (const row of flexBody) {
-    if (col(row, 0) || col(row, 1)) flexChazki.push({ sku: col(row, 0), nombre: col(row, 1) });
-    if (col(row, 3) || col(row, 4)) flexNeez.push({ sku: col(row, 3), nombre: col(row, 4) });
-  }
-
-  const historico = skipHeader(sheets.get("HISTORICO-DEV-SIN") ?? [], "MES")
-    .map((row) => casoFromDev(row, false))
-    .filter((row) => row.sku || row.producto || row.cliente);
-
-  const reserva = (sheets.get("RESERVA DE STOCK") ?? [])
-    .filter((row) => norm(col(row, 0)) !== "CANTIDAD")
-    .map((row) => ({
-      cantidad: col(row, 0),
-      producto: col(row, 1),
-      fecha: col(row, 2),
-      venta: col(row, 3),
-      canal: col(row, 4),
-    }))
-    .filter((row) => {
-      if (!row.producto || row.producto.startsWith("=")) return false;
-      const blob = norm(`${row.producto} ${row.cantidad}`);
-      return !blob.includes("RESTA ENTRE") && !blob.includes("ASI ME TIENE") && !blob.includes("COPIAR EL NUMERO");
-    });
-
-  const claveles = skipHeader(sheets.get("CLAVELES") ?? [], "MUEBLE")
-    .map((row) => ({ sku: col(row, 1), nombre: col(row, 0) }))
-    .filter((row) => row.nombre && norm(row.nombre) !== "NO" && !row.nombre.startsWith("="));
-
   return {
     source: "copia",
     note: "Copia leída de la hoja Precios y Stock (9 dic 2026). Si Google Sheets responde, se reemplaza por la planilla en vivo.",
     updatedAt: "2026-12-09T20:30:59.655Z",
     fileUrl: SHEET_FILE_URL,
     precios,
-    stock,
-    devoluciones,
     envioDays,
     envios,
     armados,
-    reclamar,
-    flexChazki,
-    flexNeez,
-    historico,
-    reserva,
-    claveles,
-        clavelesNote:
-      claveles.length === 0
-        ? "La hoja CLAVELES está oculta y sus fórmulas quedaron en #REF. No hay cantidades usables."
-        : "",
   };
 }
 

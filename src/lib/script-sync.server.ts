@@ -310,15 +310,8 @@ async function readScriptSheetRemote(sheet: SheetId, day: string | undefined, ta
 function sheetNameForId(sheet: SheetId): string {
   const names: Record<SheetId, string> = {
     precios: "LISTA DE PRECIOS",
-    stock: "RECUENTO DE STOCK",
-    devoluciones: "DEVOLUCIONES SINIESTROS",
     envios: "ENVIOS INTERIOR",
     armados: "MUEBLES ARMADOS",
-    reclamar: "RECLAMAR",
-    flex: "ENVIOS FLEX",
-    historico: "HISTORICO-DEV-SIN",
-    reserva: "RESERVA DE STOCK",
-    claveles: "CLAVELES",
   };
   return names[sheet];
 }
