@@ -131,12 +131,24 @@ function applyLiveStateOverlay(page: SheetPayload, states: Map<string, LiveState
     const envio = row as Envio;
     let state = states.get(envioIdentityKey(envio));
     if (!state) {
+      // Documentos legacy largos (stateId ...|ROW:n|REV:r): puede haber
+      // varias revisiones guardadas para la misma fila. Antes se exigía
+      // exactamente 1 match y con varias no se aplicaba ninguno (o se
+      // aplicaba una revisión vieja); ahora se elige la más nueva por
+      // updatedAt/createdAt y, a igualdad, por revision.
       const legacyMatches = [...states.values()].filter((candidate) => normalizedIdentity(candidate.day) === normalizedIdentity(envio.day)
         && normalizedIdentity(candidate.trans) === normalizedIdentity(envio.trans)
         && normalizedIdentity(candidate.cliente) === normalizedIdentity(envio.cliente)
         && normalizedIdentity(candidate.mueble) === normalizedIdentity(envio.mueble)
         && normalizedIdentity(candidate.venta) === normalizedIdentity(envio.venta));
-      if (legacyMatches.length === 1) state = legacyMatches[0];
+      if (legacyMatches.length) {
+        state = legacyMatches.reduce((best, candidate) => {
+          const bestTime = firebaseTimestampMillis(best.updatedAt ?? best.createdAt);
+          const candTime = firebaseTimestampMillis(candidate.updatedAt ?? candidate.createdAt);
+          if (candTime !== bestTime) return candTime > bestTime ? candidate : best;
+          return (candidate.revision ?? 0) >= (best.revision ?? 0) ? candidate : best;
+        }, legacyMatches[0]!);
+      }
     }
     const stateTime = firebaseTimestampMillis(state?.updatedAt ?? state?.createdAt);
     const dirty = state?.dirty === true || state?.status === "pendiente" || state?.status === "procesando" || state?.status === "conflicto" || state?.status === "fallido";
