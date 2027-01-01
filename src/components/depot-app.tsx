@@ -425,9 +425,50 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
   const [sheetSyncStatus, setSheetSyncStatus] = useState<EnviosSheetSyncStatus | null>(null);
   const sheetSyncActionRef = useRef<(() => void) | null>(null);
   const pendingHeaderSyncRef = useRef(false);
+  // Modo revisión de pendientes: oculto por defecto; se abre manteniendo
+  // pulsado el botón Sincronizar ~3 s (ver handlers en el botón del header).
+  const [reviewMode, setReviewMode] = useState(false);
+  const syncHoldTimerRef = useRef<number | null>(null);
+  const syncHoldTriggeredRef = useRef(false);
+  const [syncHoldArmed, setSyncHoldArmed] = useState(false);
   const registerSheetSyncAction = useCallback((action: (() => void) | null) => {
     sheetSyncActionRef.current = action;
   }, []);
+  const reviewModeRef = useRef(false);
+  const handleReviewModeChange = useCallback((open: boolean) => {
+    reviewModeRef.current = open;
+    setReviewMode(open);
+  }, []);
+  useEffect(() => () => {
+    if (syncHoldTimerRef.current !== null) window.clearTimeout(syncHoldTimerRef.current);
+  }, []);
+  function toggleReviewMode() {
+    const next = !reviewModeRef.current;
+    handleReviewModeChange(next);
+    if (next && nav !== "envios") openNav("envios");
+    if (next) window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  function startSyncHold(event: React.PointerEvent<HTMLButtonElement>) {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (syncHoldTimerRef.current !== null) window.clearTimeout(syncHoldTimerRef.current);
+    syncHoldTriggeredRef.current = false;
+    setSyncHoldArmed(true);
+    syncHoldTimerRef.current = window.setTimeout(() => {
+      syncHoldTimerRef.current = null;
+      syncHoldTriggeredRef.current = true;
+      setSyncHoldArmed(false);
+      toggleReviewMode();
+    }, 3000);
+  }
+  function endSyncHold() {
+    if (syncHoldTimerRef.current !== null) {
+      window.clearTimeout(syncHoldTimerRef.current);
+      syncHoldTimerRef.current = null;
+    }
+    setSyncHoldArmed(false);
+    // El click llega inmediatamente tras soltar: si no lo consume, se limpia solo.
+    window.setTimeout(() => { syncHoldTriggeredRef.current = false; }, 350);
+  }
   const sheetSyncLabel = nav !== "envios"
     ? "Ir a Envíos y sincronizar los cambios pendientes con Google Sheets"
     : !sheetSyncStatus || !sheetSyncStatus.ready
@@ -1181,11 +1222,23 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
                 </button>
                 <button
                   type="button"
-                  onClick={requestHeaderSync}
+                  onClick={(event) => {
+                    if (syncHoldTriggeredRef.current) {
+                      syncHoldTriggeredRef.current = false;
+                      event.preventDefault();
+                      return;
+                    }
+                    requestHeaderSync();
+                  }}
+                  onPointerDown={startSyncHold}
+                  onPointerUp={endSyncHold}
+                  onPointerLeave={endSyncHold}
+                  onPointerCancel={endSyncHold}
+                  onContextMenu={(event) => event.preventDefault()}
                   disabled={Boolean(sheetSyncStatus?.syncing)}
-                  className={`relative inline-flex min-h-10 min-w-10 items-center justify-center gap-2 rounded-xl border px-2 text-sm font-bold shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink sm:min-h-11 sm:px-3 ${sheetSyncTone} disabled:cursor-wait`}
+                  className={`relative inline-flex min-h-10 min-w-10 touch-none select-none items-center justify-center gap-2 rounded-xl border px-2 text-sm font-bold shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink sm:min-h-11 sm:px-3 ${reviewMode ? "ring-2 ring-ink ring-offset-2 " : ""}${syncHoldArmed ? "scale-95 " : ""}${sheetSyncTone} disabled:cursor-wait`}
                   aria-label={sheetSyncLabel}
-                  title={sheetSyncLabel}
+                  title={`${sheetSyncLabel}. Mantener pulsado 3 segundos para revisar y descartar cambios pendientes.`}
                   aria-busy={Boolean(sheetSyncStatus?.syncing)}
                 >
                   <span className="relative inline-flex">
@@ -1270,6 +1323,8 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
                     actorEmail={googleIdentity.email}
                     onSyncStatusChange={setSheetSyncStatus}
                     registerSyncAction={registerSheetSyncAction}
+                    reviewMode={reviewMode}
+                    onReviewModeChange={handleReviewModeChange}
                   />
                 </div>
               </div>
@@ -1589,6 +1644,8 @@ function SheetBody(props: {
   actorEmail: string;
   onSyncStatusChange: (status: EnviosSheetSyncStatus | null) => void;
   registerSyncAction: (action: (() => void) | null) => void;
+  reviewMode: boolean;
+  onReviewModeChange: (open: boolean) => void;
 }) {
   const { page } = props;
   if (page.sheet === "envios") {
@@ -1611,6 +1668,8 @@ function SheetBody(props: {
         actorEmail={props.actorEmail}
         onSyncStatusChange={props.onSyncStatusChange}
         registerSyncAction={props.registerSyncAction}
+        reviewMode={props.reviewMode}
+        onReviewModeChange={props.onReviewModeChange}
       />
     );
   }

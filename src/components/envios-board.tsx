@@ -109,6 +109,8 @@ export function EnviosBoard({
   actorEmail,
   onSyncStatusChange,
   registerSyncAction,
+  reviewMode,
+  onReviewModeChange,
 }: {
   page: SheetPayload;
   query: string;
@@ -127,6 +129,8 @@ export function EnviosBoard({
   actorEmail: string;
   onSyncStatusChange: (status: EnviosSheetSyncStatus | null) => void;
   registerSyncAction: (action: (() => void) | null) => void;
+  reviewMode: boolean;
+  onReviewModeChange: (open: boolean) => void;
 }) {
   const loadEnvioSnapshot = useServerFn(fetchEnvioSnapshot);
   const paintBatch = useServerFn(paintEnvioBatch);
@@ -1405,11 +1409,12 @@ export function EnviosBoard({
       })() : null}
       {notice ? <p className="rounded-xl bg-alert-soft px-3 py-2 text-sm text-alert">{notice}</p> : null}
       {syncFeedback ? <p role="status" className={`rounded-xl px-3 py-2 text-sm font-semibold ${syncFeedback.startsWith("No se confirmó") || syncFeedback.startsWith("No se sincronizó") ? "bg-alert-soft text-alert" : "bg-deposito-soft text-deposito"}`}>{syncFeedback}</p> : null}
-      {pendingRows.length > 0 ? (
+      {reviewMode && pendingRows.length > 0 ? (
         <section className="flex flex-col gap-3 rounded-xl border border-line bg-card p-3">
           <div>
             <h2 className="font-bold">Cambios pendientes de sincronizar ({pendingRows.length})</h2>
-            <p className="text-sm text-muted">Todavía no están pintados en Sheets. Revisá cada uno antes de sincronizar: si un cambio no es correcto, descartalo y se conserva el estado actual de la hoja sin pintar nada.</p>
+            <p className="text-sm text-muted">Modo revisión activado (pulsación larga en Sincronizar). Todavía no están pintados en Sheets. Revisá cada uno: si un cambio no es correcto, descartalo y se conserva el estado actual de la hoja sin pintar nada.</p>
+            <button type="button" onClick={() => onReviewModeChange(false)} className="mt-2 min-h-9 rounded-lg border border-line px-3 text-sm font-bold">Cerrar revisión</button>
           </div>
           {pendingRows.map((row) => {
             const appMark = markById(row.color);
