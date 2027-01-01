@@ -319,6 +319,7 @@ export function createLiveState(input: Omit<LiveState, "updatedAt">): Omit<LiveS
     trans: clean(input.trans),
     venta: clean(input.venta),
     color: input.color?.trim() || null,
+    tagged: input.tagged === true,
     updatedBy: clean(input.updatedBy).slice(0, 254) || "usuario",
   };
   if (input.statusChangedBy !== undefined) normalized.statusChangedBy = input.statusChangedBy === null ? null : clean(input.statusChangedBy).slice(0, 254);
@@ -365,6 +366,22 @@ export function latestLiveStates(states: LiveState[]): LiveState[] {
     if (!previous || isNewerLiveState(state, previous)) latest.set(state.rowKey, state);
   }
   return [...latest.values()];
+}
+
+/**
+ * Normaliza un documento leído de Firestore. Los documentos antiguos pueden
+ * no tener `tagged` (o tenerlo no booleano); sin esto, el valor llega
+ * `undefined` a la app, JSON lo elimina al enviar el lote y el servidor
+ * rechaza la operación completa ("identidad o estado inválido").
+ */
+export function normalizeLiveState(state: LiveState): LiveState {
+  return {
+    ...state,
+    color: typeof state.color === "string" && state.color.trim() ? state.color : null,
+    tagged: state.tagged === true,
+    baseColor: typeof state.baseColor === "string" && state.baseColor.trim() ? state.baseColor : null,
+    baseTagged: state.baseTagged === true,
+  };
 }
 
 export async function updateLiveState(
@@ -627,7 +644,7 @@ export function listenLiveStates(
       query(collection(resolvedDb, LIVE_STATE_COLLECTION), where("day", "==", day)),
       (snapshot) => {
         if (stopped) return;
-        listener(latestLiveStates(snapshot.docs.map((item) => item.data() as LiveState)));
+        listener(latestLiveStates(snapshot.docs.map((item) => normalizeLiveState(item.data() as LiveState))));
       },
       (error) => onError?.(error),
     );

@@ -601,6 +601,7 @@ export function EnviosBoard({
     let conflicts = 0;
     let failed = 0;
     let rebased = 0;
+    let stage: "publicar" | "snapshot" | "lote" | "confirmar" = "publicar";
     try {
       await Promise.all([...publishQueueRef.current.values()].map((task) => task.catch(() => null)));
       const candidates: PendingPaintState[] = [];
@@ -617,20 +618,22 @@ export function EnviosBoard({
         if (!Number.isSafeInteger(revision) || revision < 1) { failed += 1; continue; }
         const useLocal = Boolean(local && (sourceRevision === undefined || publishedRevision === undefined || sourceRevision <= publishedRevision));
         const color = useLocal ? local!.color : source.marcaHoja;
-        const tagged = useLocal ? local!.tagged : source.etiquetadoHoja;
+        const safeColor = typeof color === "string" && color ? color : null;
+        const tagged = (useLocal ? local!.tagged : source.etiquetadoHoja) === true;
+        if (!source.day?.trim() || !source.cliente?.trim() || !source.mueble?.trim() || !source.venta?.trim()) { failed += 1; continue; }
         candidates.push({
           stateId: liveStateIdForRow(identityKey),
           rowKey: identityKey,
           day: source.day,
           cliente: source.cliente,
           mueble: source.mueble,
-          trans: source.trans,
+          trans: source.trans?.trim() ? source.trans : "SIN TRANSPORTE",
           venta: source.venta,
           revision,
-          color,
+          color: safeColor,
           tagged,
-          baseColor: useLocal ? local!.baseColor : source.liveBaseColor ?? null,
-          baseTagged: useLocal ? local!.baseTagged : source.liveBaseTagged === true,
+          baseColor: (() => { const b = useLocal ? local!.baseColor : source.liveBaseColor; return typeof b === "string" && b ? b : null; })(),
+          baseTagged: (useLocal ? local!.baseTagged : source.liveBaseTagged) === true,
           baseSheetRevision: useLocal ? local!.baseSheetRevision : source.liveBaseSheetRevision ?? source.sheetRevision ?? 0,
         });
       }
@@ -640,10 +643,11 @@ export function EnviosBoard({
       }
 
       const authToken = await getAuthorizedGoogleIdToken();
+      stage = "snapshot";
       const snapshot = await loadEnvioSnapshot({ data: { fresh: true, authToken } });
       const sheetRows: SheetPaintSnapshot[] = snapshot.rows.map((row) => ({
-        day: row.day, cliente: row.cliente, mueble: row.mueble, trans: row.trans, venta: row.venta,
-        sheetRow: row.sheetRow, color: row.marcaHoja ?? null, tagged: row.etiquetadoHoja,
+        day: row.day, cliente: row.cliente, mueble: row.mueble, trans: row.trans?.trim() ? row.trans : "SIN TRANSPORTE", venta: row.venta,
+        sheetRow: row.sheetRow, color: typeof row.marcaHoja === "string" && row.marcaHoja ? row.marcaHoja : null, tagged: row.etiquetadoHoja === true,
         sheetRevision: row.sheetRevision,
       }));
       const plan = planPendingPaints(candidates, sheetRows);
@@ -670,6 +674,7 @@ export function EnviosBoard({
 
       for (let start = 0; start < appliedItems.length; start += 50) {
         const chunk = appliedItems.slice(start, start + 50);
+        stage = "lote";
         const response = await paintBatch({ data: {
           authToken,
           operations: chunk.map((item) => ({
@@ -678,17 +683,18 @@ export function EnviosBoard({
             day: item.state.day,
             cliente: item.state.cliente,
             mueble: item.state.mueble,
-            trans: item.state.trans,
+            trans: item.state.trans?.trim() ? item.state.trans : "SIN TRANSPORTE",
             venta: item.state.venta,
-            color: item.state.color,
-            tagged: item.state.tagged,
-            expectedColor: item.state.baseColor,
-            expectedTagged: item.state.baseTagged,
-            beforeColor: item.state.baseColor,
-            beforeTagged: item.state.baseTagged,
+            color: typeof item.state.color === "string" && item.state.color ? item.state.color : null,
+            tagged: item.state.tagged === true,
+            expectedColor: typeof item.state.baseColor === "string" && item.state.baseColor ? item.state.baseColor : null,
+            expectedTagged: item.state.baseTagged === true,
+            beforeColor: typeof item.state.baseColor === "string" && item.state.baseColor ? item.state.baseColor : null,
+            beforeTagged: item.state.baseTagged === true,
           })),
         } });
         if (!response.ok) { failed += chunk.length; continue; }
+        stage = "confirmar";
         const batchCounts = batchResultSummary(response.results);
         for (const result of response.results) {
           const state = appliedById.get(result.operationId);
@@ -718,7 +724,15 @@ export function EnviosBoard({
       onRefresh(true);
     } catch (error) {
       console.error("Falló la sincronización batch de Envíos", error);
-      setSyncFeedback("No se confirmó el lote. Los estados siguen pendientes; podés reintentar con el mismo snapshot de estado.");
+      const detail = error instanceof Error && error.message ? ` (${error.message})` : "";
+      const stageMessage = stage === "snapshot"
+        ? "No se pudo leer la hoja para verificar los cambios. Los estados siguen pendientes; podés reintentar."
+        : stage === "lote"
+          ? "No se confirmó el lote. Los estados siguen pendientes; podés reintentar con el mismo snapshot de estado."
+          : stage === "confirmar"
+            ? "El lote se envió, pero no se pudo confirmar todo en la app. Los estados siguen pendientes; podés reintentar."
+            : "No se pudieron publicar los estados en tiempo real. Revisá la conexión y reintentá.";
+      setSyncFeedback(`${stageMessage}${detail}`);
     } finally {
       setSyncingBatch(false);
       onScriptTaskChange(-1);

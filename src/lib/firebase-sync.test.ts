@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyLiveBatchCompletion, createLiveState, createOperation, isStaleSheetRevision, latestLiveStates, liveStateIdForRow, operationIdForEnvio, reconcileLocalOperation } from "./firebase-sync.ts";
+import { classifyLiveBatchCompletion, createLiveState, createOperation, isStaleSheetRevision, latestLiveStates, liveStateIdForRow, normalizeLiveState, operationIdForEnvio, reconcileLocalOperation } from "./firebase-sync.ts";
 import { envioKey } from "./marks.ts";
 
 test("createLiveState normaliza el estado vigente sin alterar su estado lógico", () => {
@@ -112,6 +112,47 @@ test("latestLiveStates prioriza el timestamp del servidor sobre la revisión loc
   const olderSheetWriteArrivedLast = { ...base, color: "completo", revision: 9999, sheetRevision: 11, updatedAt: { toMillis: () => 3000 } };
   const newerSheetWriteArrivedFirst = { ...base, color: "cancelado", revision: 1, sheetRevision: 12, updatedAt: { toMillis: () => 2000 } };
   assert.equal(latestLiveStates([olderSheetWriteArrivedLast, newerSheetWriteArrivedFirst])[0]?.color, "cancelado");
+});
+
+test("un estado leído sin tagged (documento antiguo) se normaliza a false, nunca undefined", () => {
+  const legacy = {
+    stateId: "state-legacy",
+    rowKey: "row-legacy",
+    sheetRow: 42,
+    day: "Lunes",
+    cliente: "Cliente",
+    mueble: "Cama",
+    trans: "Transporte A",
+    venta: "V-100",
+    color: "separado",
+    status: "pendiente" as const,
+    updatedBy: "Manus",
+  } as unknown as Parameters<typeof normalizeLiveState>[0];
+  const normalized = normalizeLiveState(legacy);
+  assert.equal(normalized.tagged, false);
+  assert.equal(normalized.baseTagged, false);
+  assert.equal(normalized.baseColor, null);
+  // JSON nunca debe eliminar la clave: si tagged quedara undefined, el
+  // servidor rechazaría todo el lote con "identidad o estado inválido".
+  assert.ok(JSON.stringify(normalized).includes('"tagged":false'));
+});
+
+test("createLiveState fuerza tagged booleano aunque falte en la entrada", () => {
+  const state = createLiveState({
+    stateId: "state-x",
+    rowKey: "row-x",
+    sheetRow: 1,
+    day: "Lunes",
+    cliente: "Cliente",
+    mueble: "Cama",
+    trans: "Transporte A",
+    venta: "V-1",
+    color: null,
+    tagged: undefined as unknown as boolean,
+    status: "pendiente",
+    updatedBy: "Manus",
+  });
+  assert.equal(state.tagged, false);
 });
 
 test("createOperation normaliza campos humanos sin cambiar el contrato", () => {

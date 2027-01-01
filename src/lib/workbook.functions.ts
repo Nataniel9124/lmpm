@@ -151,11 +151,22 @@ export const paintEnvioBatch = createServerFn({ method: "POST" })
   }> }>) => {
     if (!Array.isArray(input.operations) || input.operations.length < 1 || input.operations.length > 50) throw new Error("El lote debe incluir entre 1 y 50 pedidos.");
     const ids = new Set<string>();
-    for (const item of input.operations) {
-      if (!item.operationId.trim() || item.operationId.length > 240 || ids.has(item.operationId)) throw new Error("Cada operación del lote requiere un operationId único.");
-      if (!item.day.trim() || !item.cliente.trim() || !item.mueble.trim() || !item.venta.trim() || typeof item.tagged !== "boolean" || typeof item.expectedTagged !== "boolean") throw new Error("El lote contiene una identidad o un estado inválido.");
-      if (!(item.color === null || typeof item.color === "string") || !(item.expectedColor === null || typeof item.expectedColor === "string")) throw new Error("El lote contiene un color inválido.");
-      ids.add(item.operationId);
+    for (const [index, raw] of input.operations.entries()) {
+      const item = (raw ?? {}) as Partial<(typeof input.operations)[number]>;
+      const operationId = typeof item.operationId === "string" ? item.operationId : "";
+      if (!operationId.trim() || operationId.length > 240 || ids.has(operationId)) throw new Error(`La operación ${index + 1} del lote requiere un operationId único.`);
+      const identityField = (["day", "cliente", "mueble", "venta"] as const).find((field) => typeof item[field] !== "string" || !(item[field] as string).trim());
+      if (identityField) throw new Error(`La operación ${index + 1} del lote no trae ${identityField}.`);
+      // Defaults seguros: un `tagged`/`expectedTagged` ausente (JSON elimina
+      // las claves undefined) se interpreta como false, nunca como error.
+      item.tagged = item.tagged === true;
+      item.expectedTagged = item.expectedTagged === true;
+      item.beforeTagged = item.beforeTagged === true;
+      item.color = typeof item.color === "string" && item.color ? item.color : null;
+      item.expectedColor = typeof item.expectedColor === "string" && item.expectedColor ? item.expectedColor : null;
+      item.beforeColor = typeof item.beforeColor === "string" && item.beforeColor ? item.beforeColor : null;
+      item.trans = typeof item.trans === "string" && item.trans.trim() ? item.trans : "SIN TRANSPORTE";
+      ids.add(operationId);
     }
     return input;
   })
