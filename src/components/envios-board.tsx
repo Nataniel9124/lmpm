@@ -150,6 +150,8 @@ export function EnviosBoard({
   const [syncingBatch, setSyncingBatch] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
   const [resolvingConflicts, setResolvingConflicts] = useState<Set<string>>(new Set());
+  const [discardingKeys, setDiscardingKeys] = useState<Set<string>>(new Set());
+  const [confirmDiscardKey, setConfirmDiscardKey] = useState<string | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
   const railRef = useRef<HTMLDivElement | null>(null);
   const dayBarRef = useRef<HTMLDivElement | null>(null);
@@ -471,14 +473,22 @@ export function EnviosBoard({
     return row.vuelta;
   }
   const active = viewed.find((row) => row.key === selected) ?? null;
-  const syncPendingCount = new Set(
-    viewed
-      .filter((row) => row.source.liveStatus !== "conflicto" && (
+  // Pendientes revisables: una entrada por identidad, con el color
+  // deseado (app) vs. el de la hoja. Es la misma condición que usa el
+  // contador, pero deduplicada y con autor/fecha para poder auditar
+  // antes de sincronizar (y descartar lo dudoso sin pintar en Sheets).
+  const pendingRows = (() => {
+    const byIdentity = new Map<string, ViewRow>();
+    for (const row of viewed) {
+      const isPending = row.source.liveStatus !== "conflicto" && (
         row.source.liveDirty === true
         || Boolean(pending[row.key] && (row.source.liveStatus !== "confirmado" || row.source.liveRevision !== publishedRevisionRef.current.get(row.identityKey)))
-      ))
-      .map((row) => row.identityKey),
-  ).size;
+      );
+      if (isPending && !byIdentity.has(row.identityKey)) byIdentity.set(row.identityKey, row);
+    }
+    return [...byIdentity.values()];
+  })();
+  const syncPendingCount = pendingRows.length;
   const conflictRows = viewed.filter((row) => row.source.liveStatus === "conflicto");
 
   function remember(row: ViewRow, color: string | null, tagged: boolean) {
@@ -975,6 +985,84 @@ export function EnviosBoard({
     }
   }
 
+  /**
+   * Descartar un cambio pendiente dudoso SIN pintar nada en Sheets:
+   * Se lee el snapshot fresco de la hoja y se republica el estado vivo
+   * con color = hoja actual (base = deseado = hoja), liquidándolo en el
+   * acto como alreadyApplied/confirmado. No borra el documento (queda
+   * auditable) y no requiere cambio de reglas: usa las transiciones ya
+   * permitidas (pendiente/dirty y settle misma revisión). La fila
+   * fusionada NO sirve como "hoja actual" porque el overlay ya la
+   * sobrescribió con el color deseado.
+   */
+  async function discardPendingChange(row: ViewRow) {
+    const identityKey = row.identityKey;
+    setDiscardingKeys((current) => new Set(current).add(identityKey));
+    setConfirmDiscardKey(null);
+    try {
+      const firebase = await import("@/lib/firebase-sync");
+      const actor = actorEmail.trim().slice(0, 254) || "usuario";
+      const authToken = await getAuthorizedGoogleIdToken();
+      const snapshot = await loadEnvioSnapshot({ data: { fresh: true, authToken } });
+      const sheetRow = snapshot.rows.find((candidate) => envioIdentityKey(candidate) === identityKey);
+      if (!sheetRow) {
+        setNotice("No se pudo descartar: el pedido ya no aparece en la lectura fresca de Sheets. Actualizá la vista y revisá el pendiente.");
+        return;
+      }
+      const discardColor = typeof sheetRow.marcaHoja === "string" && sheetRow.marcaHoja ? sheetRow.marcaHoja : null;
+      const discardTagged = sheetRow.etiquetadoHoja === true;
+      const baseSheetRevision = sheetRow.sheetRevision ?? 0;
+      const stateId = row.source.liveStateId ?? liveStateIdForRow(identityKey);
+      const published = await firebase.publishLiveState({
+        stateId,
+        rowKey: identityKey,
+        sheetRow: sheetRow.sheetRow,
+        day: row.source.day,
+        cliente: row.cliente,
+        mueble: row.mueble,
+        trans: row.source.trans?.trim() ? row.source.trans : "SIN TRANSPORTE",
+        venta: row.source.venta,
+        color: discardColor,
+        tagged: discardTagged,
+        status: "pendiente",
+        dirty: true,
+        baseColor: discardColor,
+        baseTagged: discardTagged,
+        baseSheetRevision,
+        updatedBy: actor,
+        sheetRevision: baseSheetRevision,
+      });
+      if (published === null || !Number.isSafeInteger(published) || published < 1) {
+        setNotice("No se pudo descartar el cambio pendiente en Firebase. Revisá la conexión e intentá otra vez.");
+        return;
+      }
+      publishedRevisionRef.current.set(identityKey, published);
+      const settled = await firebase.settleLiveState(stateId, published, baseSheetRevision, discardColor, discardTagged, actor);
+      if (!settled) {
+        setNotice("El descarte quedó publicado pero no se pudo liquidar en Firebase; tocá Sincronizar para completarlo sin pintar en Sheets.");
+        return;
+      }
+      setPending((current) => {
+        const next = { ...current };
+        delete next[row.key];
+        return next;
+      });
+      setNotice("Cambio pendiente descartado: se conserva el estado actual de la hoja y no se pintó nada en Sheets.");
+      onRefresh(true);
+    } catch (error) {
+      const code = (error as { code?: unknown })?.code;
+      const message = error instanceof Error ? error.message : String(error);
+      console.error("No se pudo descartar el cambio pendiente", code, message, error);
+      setNotice(`No se pudo descartar el cambio pendiente${typeof code === "string" && code ? ` (${code}: ${message.slice(0, 160)})` : ""}. Revisá la conexión e intentá otra vez.`);
+    } finally {
+      setDiscardingKeys((current) => {
+        const next = new Set(current);
+        next.delete(identityKey);
+        return next;
+      });
+    }
+  }
+
   function open(row: ViewRow) {
     if (isRetiro(row)) return;
     setSelected(row.key);
@@ -1317,6 +1405,35 @@ export function EnviosBoard({
       })() : null}
       {notice ? <p className="rounded-xl bg-alert-soft px-3 py-2 text-sm text-alert">{notice}</p> : null}
       {syncFeedback ? <p role="status" className={`rounded-xl px-3 py-2 text-sm font-semibold ${syncFeedback.startsWith("No se confirmó") || syncFeedback.startsWith("No se sincronizó") ? "bg-alert-soft text-alert" : "bg-deposito-soft text-deposito"}`}>{syncFeedback}</p> : null}
+      {pendingRows.length > 0 ? (
+        <section className="flex flex-col gap-3 rounded-xl border border-line bg-card p-3">
+          <div>
+            <h2 className="font-bold">Cambios pendientes de sincronizar ({pendingRows.length})</h2>
+            <p className="text-sm text-muted">Todavía no están pintados en Sheets. Revisá cada uno antes de sincronizar: si un cambio no es correcto, descartalo y se conserva el estado actual de la hoja sin pintar nada.</p>
+          </div>
+          {pendingRows.map((row) => {
+            const appMark = markById(row.color);
+            const baseMark = markById(row.source.liveBaseColor ?? pending[row.key]?.baseColor ?? null);
+            const busy = discardingKeys.has(row.identityKey);
+            const confirming = confirmDiscardKey === row.identityKey;
+            const author = row.source.statusChangedBy || row.source.taggedChangedBy || null;
+            const when = row.source.statusChangedAt || row.source.taggedChangedAt || null;
+            return <article key={row.identityKey} className="rounded-lg border border-line bg-paper p-3">
+              <p className="font-bold">{row.cliente} · {row.mueble}</p>
+              <p className="text-sm">{row.source.day} · {row.source.trans} · Venta {row.source.venta}</p>
+              <p className="mt-1 text-sm">App: <strong>{appMark?.label ?? "Sin estado"}{row.tagged ? " · etiquetado" : ""}</strong> · Hoja al cambiar: <strong>{baseMark?.label ?? "Sin estado"}{(row.source.liveBaseTagged ?? pending[row.key]?.baseTagged) ? " · etiquetado" : ""}</strong></p>
+              {author || when ? <p className="mt-1 text-xs text-muted">{author ? `Cambió: ${author}` : ""}{author && when ? " · " : ""}{when ? new Date(when).toLocaleString("es-AR") : ""}</p> : null}
+              <div className="mt-2 flex flex-wrap gap-2">
+                {confirming ? <>
+                  <span className="text-sm font-semibold">¿Descartar este cambio pendiente?</span>
+                  <button type="button" disabled={busy} onClick={() => void discardPendingChange(row)} className="min-h-10 rounded-lg bg-alert px-3 font-bold text-paper disabled:opacity-50">Sí, descartar</button>
+                  <button type="button" disabled={busy} onClick={() => setConfirmDiscardKey(null)} className="min-h-10 rounded-lg border border-line px-3 font-bold disabled:opacity-50">Cancelar</button>
+                </> : <button type="button" disabled={busy} onClick={() => setConfirmDiscardKey(row.identityKey)} className="min-h-10 rounded-lg border border-line px-3 font-bold disabled:opacity-50">Descartar cambio pendiente</button>}
+              </div>
+            </article>;
+          })}
+        </section>
+      ) : null}
       {conflictRows.length > 0 ? (
         <section role="alert" className="flex flex-col gap-3 rounded-xl border border-alert/50 bg-alert-soft p-3">
           <div><h2 className="font-bold text-alert">Conflicto con una edición manual de Sheets</h2><p className="text-sm">No se sobrescribió ninguno de los estados. Elegí qué versión conservar.</p></div>
