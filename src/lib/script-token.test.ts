@@ -56,6 +56,25 @@ test("el token vive en la propiedad version existente (cupo de 50 propiedades)",
   assert.ok(gs.includes("function armadoRowSig_(props, rowNum)"));
 });
 
+test("el baseline de armados nunca vuelve a escribir propiedades por fila", () => {
+  // Escrituras legacy prohibidas: solo migrarBaselineArmados_() puede leer
+  // las claves viejas (para consolidarlas) y borrarlas.
+  assert.equal(gs.includes('updates["armados_row_sig_"'), false);
+  assert.equal(gs.includes('updates[key] = signature'), false);
+  // inicializarArmadosBaseline_ escribe solo la propiedad JSON única.
+  const initFn = gs.slice(gs.indexOf("function inicializarArmadosBaseline_"), gs.indexOf("function registrarNuevosArmados_"));
+  assert.ok(initFn.includes('updates["armados_baseline"] = JSON.stringify(baseline)'));
+  assert.equal(initFn.includes('setProperty("armados_row_sig_'), false);
+  // registrarNuevosArmados_ escribe solo la propiedad JSON única.
+  const registerFn = gs.slice(gs.indexOf("function registrarNuevosArmados_"), gs.indexOf("function highlightSpans_"));
+  assert.ok(registerFn.includes('updates["armados_baseline"] = JSON.stringify(baseline)'));
+  assert.equal(registerFn.includes("setProperty(key"), false);
+  // armadoRowSig_ lee únicamente la propiedad JSON única.
+  const readFn = gs.slice(gs.indexOf("function armadoRowSig_"), gs.indexOf("// Comparación en tiempo constante"));
+  assert.ok(readFn.includes('props.getProperty("armados_baseline")'));
+  assert.equal(readFn.includes('props.getProperty(key)'), false);
+});
+
 test("el build de Netlify exige APPS_SCRIPT_TOKEN", () => {
   const buildScript = readFileSync(new URL("../../scripts/with-app-env.mjs", import.meta.url), "utf8");
   assert.ok(buildScript.includes("missingScriptTokenEnv(env)"));

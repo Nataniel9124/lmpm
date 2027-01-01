@@ -128,11 +128,11 @@ function migrarBaselineArmados_() {
   return migrated;
 }
 
-// Lee la firma de una fila de armados desde el formato nuevo o el legacy.
+// Lee la firma de una fila de armados desde la única propiedad JSON
+// "armados_baseline". Las propiedades legacy por fila solo se leen dentro de
+// migrarBaselineArmados_(), que las consolida y borra en el primer uso.
 function armadoRowSig_(props, rowNum) {
   var key = "armados_row_sig_" + rowNum;
-  var legacy = props.getProperty(key);
-  if (legacy !== null && legacy !== undefined) return legacy;
   try {
     var baseline = JSON.parse(props.getProperty("armados_baseline") || "{}") || {};
     return baseline[key] || "";
