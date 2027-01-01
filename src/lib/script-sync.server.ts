@@ -736,7 +736,13 @@ export async function paintSheetBatch(inputs: SheetPaint[]): Promise<ScriptBatch
     });
     const location = first.headers.get("location");
     const response = location ? await fetch(location, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(60_000) }) : first;
-    const parsed = readPaintBatchResult(await response.text());
+    const text = await response.text();
+    if (text.trim().startsWith("<")) {
+      // Google cortó la ejecución (p. ej. Inactivity Timeout): devolver
+      // error controlado, nunca propagar el HTML como excepción.
+      return { ok: false, error: googleMessage("", text) };
+    }
+    const parsed = readPaintBatchResult(text);
     if (parsed.ok) {
       const expectedIds = new Set(inputs.map((input) => input.operationId));
       const resultIds = new Set(parsed.results.map((result) => result.operationId));

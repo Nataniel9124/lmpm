@@ -813,7 +813,10 @@ export function EnviosBoard({
 
       const authToken = await getAuthorizedGoogleIdToken();
       stage = "snapshot";
-      const snapshot = await loadEnvioSnapshot({ data: { fresh: true, authToken } });
+      // Solo el día en pantalla: el snapshot del libro completo hacía
+      // cortar a Google por inactividad antes de llegar al lote.
+      const snapshotDay = (selectedDay || page.day || "").trim() || undefined;
+      const snapshot = await loadEnvioSnapshot({ data: { fresh: true, authToken, ...(snapshotDay ? { day: snapshotDay } : {}) } });
       const sheetRows: SheetPaintSnapshot[] = snapshot.rows.map((row) => ({
         day: row.day, cliente: row.cliente, mueble: row.mueble, trans: row.trans?.trim() ? row.trans : "SIN TRANSPORTE", venta: row.venta,
         sheetRow: row.sheetRow, color: typeof row.marcaHoja === "string" && row.marcaHoja ? row.marcaHoja : null, tagged: row.etiquetadoHoja === true,
@@ -915,11 +918,14 @@ export function EnviosBoard({
 
       // Tramos cortos: el script lee la hoja completa por operación y
       // Google corta la ejecución por inactividad si el lote es grande
-      // ("Inactivity Timeout"). De a 5 entra holgado en el límite.
+      // ("Inactivity Timeout"). De a 5, y cada tramo con recuperación
+      // propia: si Google corta uno, se reintenta UNA vez y el resto
+      // sigue; un corte ya no aborta toda la sincronización. Los
+      // operationId son idempotentes: lo ya pintado no se duplica.
       for (let start = 0; start < appliedItems.length; start += 5) {
         const chunk = appliedItems.slice(start, start + 5);
         stage = "lote";
-        const response = await paintBatch({ data: {
+        const buildBatchData = () => ({
           authToken,
           operations: chunk.map((item) => ({
             operationId: `${item.state.stateId}|REV:${item.state.revision}`,
@@ -936,8 +942,31 @@ export function EnviosBoard({
             beforeColor: typeof item.state.baseColor === "string" && item.state.baseColor ? item.state.baseColor : null,
             beforeTagged: item.state.baseTagged === true,
           })),
-        } });
-        if (!response.ok) { failed += chunk.length; continue; }
+        });
+        let response: Awaited<ReturnType<typeof paintBatch>> | null = null;
+        let batchError: unknown = null;
+        for (let attempt = 0; attempt < 2 && !response; attempt++) {
+          try {
+            response = await paintBatch({ data: buildBatchData() });
+          } catch (error) {
+            batchError = error;
+            console.error("Falló un tramo del lote batch de Envíos; se reintenta el tramo", error);
+          }
+        }
+        if (!response) {
+          failed += chunk.length;
+          const detail = batchError instanceof Error && batchError.message && !batchError.message.trim().startsWith("<")
+            ? ` Detalle: ${batchError.message.slice(0, 200)}`
+            : "";
+          setSyncFeedback(`No se confirmó un tramo del lote. Los estados siguen pendientes; podés reintentar.${detail}`);
+          continue;
+        }
+        if (!response.ok) {
+          failed += chunk.length;
+          const detail = response.error && !response.error.trim().startsWith("<") ? ` Detalle: ${response.error.slice(0, 200)}` : "";
+          setSyncFeedback(`No se confirmó un tramo del lote. Los estados siguen pendientes; podés reintentar.${detail}`);
+          continue;
+        }
         stage = "confirmar";
         const batchCounts = batchResultSummary(response.results);
         for (const result of response.results) {
@@ -968,7 +997,8 @@ export function EnviosBoard({
       onRefresh(true);
     } catch (error) {
       console.error("Falló la sincronización batch de Envíos", error);
-      const detail = error instanceof Error && error.message ? ` (${error.message})` : "";
+      const rawDetail = error instanceof Error ? error.message : "";
+      const detail = rawDetail && !rawDetail.trim().startsWith("<") ? ` (${rawDetail.slice(0, 240)})` : "";
       const stageMessage = stage === "snapshot"
         ? "No se pudo leer la hoja para verificar los cambios. Los estados siguen pendientes; podés reintentar."
         : stage === "lote"
