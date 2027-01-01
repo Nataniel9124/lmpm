@@ -149,8 +149,8 @@ function applyLiveStateOverlay(page: SheetPayload, states: Map<string, LiveState
     changed = true;
     return {
       ...envio,
-      marcaHoja: state.color,
-      etiquetadoHoja: state.tagged,
+      marcaHoja: typeof state.color === "string" && state.color ? state.color : null,
+      etiquetadoHoja: state.tagged === true,
       statusChangedBy: state.statusChangedBy ?? null,
       statusChangedAt: firebaseTimestampMillis(state.statusChangedAt) || null,
       taggedChangedBy: state.taggedChangedBy ?? null,
@@ -160,8 +160,8 @@ function applyLiveStateOverlay(page: SheetPayload, states: Map<string, LiveState
       liveRevision: state.revision,
       liveStatus: state.status,
       liveDirty: dirty,
-      liveBaseColor: state.baseColor ?? null,
-      liveBaseTagged: state.baseTagged ?? false,
+      liveBaseColor: typeof state.baseColor === "string" && state.baseColor ? state.baseColor : null,
+      liveBaseTagged: state.baseTagged === true,
       liveBaseSheetRevision: state.baseSheetRevision ?? state.sheetRevision,
       liveConflictColor: state.conflictColor ?? null,
       liveConflictTagged: state.conflictTagged,
