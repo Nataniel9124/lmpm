@@ -87,3 +87,12 @@ test("el resumen contabiliza resultados parciales, conflictos e idempotencia apl
     { status: "failed" },
   ]), { applied: 2, conflict: 2, failed: 1 });
 });
+
+test("una venta vacía igual se planifica para pintar por el resto de la identidad", () => {
+  const plan = planPendingPaints(
+    [pending({ venta: "", color: "control1", baseColor: "completo", baseTagged: true })],
+    [sheet({ venta: "", color: "completo", tagged: true })],
+  );
+  assert.equal(plan.length, 1);
+  assert.equal(plan[0]?.kind, "apply");
+});

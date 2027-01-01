@@ -698,7 +698,10 @@ export function EnviosBoard({
           // Se republica con el color deseado ya fusionado en la fila
           // (local si existe; si no, marcaHoja/etiquetadoHoja del
           // overlay) y la base que traiga el estado vivo.
-          if (!source.day?.trim() || !source.cliente?.trim() || !source.mueble?.trim() || !source.venta?.trim()) { failed += 1; continue; }
+          // La venta puede venir vacía (envíos sin número de venta): la
+          // identidad igual es única por día/cliente/mueble/trans y el
+          // script la trata como comodín. No descartar por venta vacía.
+          if (!source.day?.trim() || !source.cliente?.trim() || !source.mueble?.trim()) { failed += 1; continue; }
           const recoverColor = local ? local.color : source.marcaHoja;
           const hasBase = Boolean(local) || source.liveBaseColor !== undefined || source.liveBaseTagged !== undefined || source.liveBaseSheetRevision !== undefined;
           unpublished.push({
@@ -718,7 +721,7 @@ export function EnviosBoard({
         const color = useLocal ? local!.color : source.marcaHoja;
         const safeColor = typeof color === "string" && color ? color : null;
         const tagged = (useLocal ? local!.tagged : source.etiquetadoHoja) === true;
-        if (!source.day?.trim() || !source.cliente?.trim() || !source.mueble?.trim() || !source.venta?.trim()) { failed += 1; continue; }
+        if (!source.day?.trim() || !source.cliente?.trim() || !source.mueble?.trim()) { failed += 1; continue; }
         candidates.push({
           // Si el overlay encontró el documento por fallback legacy, su ID
           // real puede diferir del recalculado: liquidar/pintar contra el
