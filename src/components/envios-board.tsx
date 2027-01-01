@@ -144,6 +144,41 @@ export function EnviosBoard({
   const [selected, setSelected] = useState<string | null>(null);
   const [auditRow, setAuditRow] = useState<ViewRow | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Todo aviso en esta posición (notice) desaparece solo a los 6 s o con
+  // un deslizamiento a cualquier lado: incluye el de descarte y cualquier
+  // mensaje similar que se muestre ahí.
+  const noticeSwipeRef = useRef<{ startX: number; startY: number } | null>(null);
+  const [noticeSwipeOffset, setNoticeSwipeOffset] = useState(0);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+  function onNoticeTouchStart(event: React.TouchEvent) {
+    const touch = event.touches[0];
+    if (!touch) return;
+    noticeSwipeRef.current = { startX: touch.clientX, startY: touch.clientY };
+  }
+  function onNoticeTouchMove(event: React.TouchEvent) {
+    const start = noticeSwipeRef.current;
+    if (!start) return;
+    const touch = event.touches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.startX;
+    const dy = touch.clientY - start.startY;
+    if (Math.abs(dx) >= Math.abs(dy)) setNoticeSwipeOffset(dx);
+  }
+  function onNoticeTouchEnd(event: React.TouchEvent) {
+    const start = noticeSwipeRef.current;
+    noticeSwipeRef.current = null;
+    setNoticeSwipeOffset(0);
+    if (!start) return;
+    const touch = event.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.startX;
+    const dy = touch.clientY - start.startY;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy)) setNotice(null);
+  }
   const [recentChanges, setRecentChanges] = useState<RecentChange[]>(() => readRecentChanges());
   const [peekRecentKey, setPeekRecentKey] = useState<string | null>(null);
   const [dayRailCollapsed, setDayRailCollapsed] = useState(false);
@@ -1407,17 +1442,19 @@ export function EnviosBoard({
           </div>
         );
       })() : null}
-      {notice ? <p className="rounded-xl bg-alert-soft px-3 py-2 text-sm text-alert">{notice}</p> : null}
+      {notice ? <p role="status" onTouchStart={onNoticeTouchStart} onTouchMove={onNoticeTouchMove} onTouchEnd={onNoticeTouchEnd} onTouchCancel={onNoticeTouchEnd} style={noticeSwipeOffset ? { transform: `translateX(${noticeSwipeOffset}px)` } : undefined} className="touch-pan-y select-none rounded-xl bg-alert-soft px-3 py-2 text-sm text-alert">{notice}</p> : null}
       {syncFeedback ? <p role="status" className={`rounded-xl px-3 py-2 text-sm font-semibold ${syncFeedback.startsWith("No se confirmó") || syncFeedback.startsWith("No se sincronizó") ? "bg-alert-soft text-alert" : "bg-deposito-soft text-deposito"}`}>{syncFeedback}</p> : null}
       {reviewMode ? (
         <PendingReviewModal
           rows={pendingRows}
           pending={pending}
+          notice={notice}
           discardingKeys={discardingKeys}
           confirmDiscardKey={confirmDiscardKey}
           onConfirmDiscardChange={setConfirmDiscardKey}
           onDiscard={(row) => void discardPendingChange(row)}
           onClose={() => onReviewModeChange(false)}
+          onDismissNotice={() => setNotice(null)}
         />
       ) : null}
       {conflictRows.length > 0 ? (
@@ -1659,20 +1696,26 @@ function AuditLine({ label, name, current }: { label: string; name?: string | nu
 function PendingReviewModal({
   rows,
   pending,
+  notice,
   discardingKeys,
   confirmDiscardKey,
   onConfirmDiscardChange,
   onDiscard,
   onClose,
+  onDismissNotice,
 }: {
   rows: ViewRow[];
   pending: Record<string, Pending>;
+  notice: string | null;
   discardingKeys: Set<string>;
   confirmDiscardKey: string | null;
   onConfirmDiscardChange: (key: string | null) => void;
   onDiscard: (row: ViewRow) => void;
   onClose: () => void;
+  onDismissNotice: () => void;
 }) {
+  const modalNoticeSwipeRef = useRef<{ startX: number; startY: number } | null>(null);
+  const [modalNoticeOffset, setModalNoticeOffset] = useState(0);
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -1680,6 +1723,31 @@ function PendingReviewModal({
       document.body.style.overflow = previousOverflow;
     };
   }, []);
+  function modalNoticeTouchStart(event: React.TouchEvent) {
+    const touch = event.touches[0];
+    if (!touch) return;
+    modalNoticeSwipeRef.current = { startX: touch.clientX, startY: touch.clientY };
+  }
+  function modalNoticeTouchMove(event: React.TouchEvent) {
+    const start = modalNoticeSwipeRef.current;
+    if (!start) return;
+    const touch = event.touches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.startX;
+    const dy = touch.clientY - start.startY;
+    if (Math.abs(dx) >= Math.abs(dy)) setModalNoticeOffset(dx);
+  }
+  function modalNoticeTouchEnd(event: React.TouchEvent) {
+    const start = modalNoticeSwipeRef.current;
+    modalNoticeSwipeRef.current = null;
+    setModalNoticeOffset(0);
+    if (!start) return;
+    const touch = event.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.startX;
+    const dy = touch.clientY - start.startY;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy)) onDismissNotice();
+  }
   return (
     <div className="fixed inset-0 z-50 overscroll-contain bg-paper" role="dialog" aria-modal="true" aria-labelledby="pending-review-title">
       <div className="flex h-full flex-col">
@@ -1690,6 +1758,7 @@ function PendingReviewModal({
           </div>
           <button type="button" autoFocus onClick={onClose} className="min-h-11 shrink-0 rounded-xl border border-line px-4 font-bold">Cerrar</button>
         </header>
+        {notice ? <div className="px-4 pt-3"><p role="status" onTouchStart={modalNoticeTouchStart} onTouchMove={modalNoticeTouchMove} onTouchEnd={modalNoticeTouchEnd} onTouchCancel={modalNoticeTouchEnd} style={modalNoticeOffset ? { transform: `translateX(${modalNoticeOffset}px)` } : undefined} className="touch-pan-y select-none rounded-xl bg-alert-soft px-3 py-2 text-sm text-alert">{notice}</p></div> : null}
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-4">
           {rows.length === 0 ? <p className="rounded-xl border border-dashed border-line bg-card px-4 py-8 text-center text-muted">No hay cambios pendientes de sincronizar.</p> : null}
           {rows.map((row) => {
