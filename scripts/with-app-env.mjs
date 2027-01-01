@@ -127,6 +127,17 @@ export function missingFirebaseBuildEnv(env) {
 }
 
 /**
+ * El token compartido con el Apps Script debe existir en el build de Netlify:
+ * sin él la función serverless no puede leer ni escribir la planilla (el
+ * script es fail-closed). Solo se exige en builds de Netlify; en preview
+ * local puede faltar y la app lo reporta como error de conexión.
+ */
+export function missingScriptTokenEnv(env) {
+  const token = typeof env.APPS_SCRIPT_TOKEN === "string" ? env.APPS_SCRIPT_TOKEN.trim() : "";
+  return token.length >= 32 ? [] : ["APPS_SCRIPT_TOKEN (missing or shorter than 32 chars)"];
+}
+
+/**
  * Translate a child's `exit` `(code, signal)` into this process's exit status.
  *
  * Do not re-raise the signal with `process.kill(process.pid, signal)`: under
@@ -180,6 +191,11 @@ function main(argv) {
     const missing = missingFirebaseBuildEnv(env);
     if (missing.length) {
       console.error(`[with-app-env] Firebase build config is incomplete; missing: ${missing.join(", ")}`);
+      process.exit(1);
+    }
+    const missingToken = missingScriptTokenEnv(env);
+    if (missingToken.length) {
+      console.error(`[with-app-env] Apps Script token is incomplete; missing: ${missingToken.join(", ")}`);
       process.exit(1);
     }
   }
