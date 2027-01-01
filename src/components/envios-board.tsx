@@ -605,7 +605,34 @@ export function EnviosBoard({
     try {
       await Promise.all([...publishQueueRef.current.values()].map((task) => task.catch(() => null)));
       const candidates: PendingPaintState[] = [];
-      const unpublished: Array<{ source: Envio; local: Pending; identityKey: string }> = [];
+      // Dos clases de pendientes sin revisión CAS publicable:
+      //  a) locales de esta sesión que nunca llegaron a Firebase
+      //     (`pending` en memoria: se pierde al recargar/cerrar).
+      //  b) legacy ya guardados en Firestore por sesiones anteriores pero
+      //     sin `revision` (documentos pre-CAS): tras recargar no hay
+      //     `pending` local, pero la fila fusionada sí trae liveDirty y el
+      //     color deseado (marcaHoja sobrescrito por el overlay). Antes
+      //     estos caían en `failed += 1` sin republicarse nunca: el botón
+      //     contaba 6 pendientes eternos ("aún no llegaron a Firebase")
+      //     aunque ya estaban en Firebase, solo que sin revisión.
+      // Ambos se republican abajo con publishLiveState (anterior + 1, o
+      // >= 1 si es legacy/nuevo) y entran como candidatos al lote.
+      const unpublished: Array<{
+        source: Envio;
+        identityKey: string;
+        stateId: string;
+        color: string | null;
+        tagged: boolean;
+        // Base registrada al momento del cambio (local o del estado vivo).
+        // `hasBase` distingue "base = null/false porque así era la hoja"
+        // de "el documento legacy nunca guardó base" (undefined): en el
+        // segundo caso no se puede comparar contra la hoja fresca y el
+        // candidato se arma recién tras el snapshot (ver abajo).
+        baseColor: string | null;
+        baseTagged: boolean;
+        baseSheetRevision: number;
+        hasBase: boolean;
+      }> = [];
       const sourceRows = page.rows as Envio[];
       for (const source of sourceRows) {
         const rowKey = envioKey(source);
@@ -617,11 +644,25 @@ export function EnviosBoard({
         if (!isCurrentPending || source.liveStatus === "conflicto") continue;
         const revision = Math.max(sourceRevision ?? 0, publishedRevision ?? 0);
         if (!Number.isSafeInteger(revision) || revision < 1) {
-          // Pendiente local que nunca llegó a Firebase (p. ej. el canal de
-          // escritura estaba bloqueado): se reintenta publicar abajo en vez
-          // de descartarlo, para que el botón Sincronizar lo recupere.
-          if (local) unpublished.push({ source, local, identityKey });
-          else failed += 1;
+          // Sin revisión: recuperar tanto el pendiente local de esta
+          // sesión como el legacy de Firestore (liveStateId presente).
+          // Se republica con el color deseado ya fusionado en la fila
+          // (local si existe; si no, marcaHoja/etiquetadoHoja del
+          // overlay) y la base que traiga el estado vivo.
+          if (!source.day?.trim() || !source.cliente?.trim() || !source.mueble?.trim() || !source.venta?.trim()) { failed += 1; continue; }
+          const recoverColor = local ? local.color : source.marcaHoja;
+          const hasBase = Boolean(local) || source.liveBaseColor !== undefined || source.liveBaseTagged !== undefined || source.liveBaseSheetRevision !== undefined;
+          unpublished.push({
+            source,
+            identityKey,
+            stateId: source.liveStateId ?? liveStateIdForRow(identityKey),
+            color: typeof recoverColor === "string" && recoverColor ? recoverColor : null,
+            tagged: (local ? local.tagged : source.etiquetadoHoja) === true,
+            baseColor: (() => { const b = local ? local.baseColor : source.liveBaseColor; return typeof b === "string" && b ? b : null; })(),
+            baseTagged: (local ? local.baseTagged : source.liveBaseTagged) === true,
+            baseSheetRevision: local ? local.baseSheetRevision ?? source.sheetRevision ?? 0 : source.liveBaseSheetRevision ?? source.sheetRevision ?? 0,
+            hasBase,
+          });
           continue;
         }
         const useLocal = Boolean(local && (sourceRevision === undefined || publishedRevision === undefined || sourceRevision <= publishedRevision));
@@ -647,16 +688,26 @@ export function EnviosBoard({
       }
       // Recuperación: republicar pendientes locales sin revisión en Firebase
       // y sumarlos como candidatos con la revisión recién obtenida.
+      // Los legacy sin base registrada no se publican todavía: su base se
+      // resuelve contra el snapshot fresco más abajo (si la hoja ya tiene
+      // el color deseado, se liquida; si no, se republica tomando la hoja
+      // actual como base). Publicarlos con base null/false inventada los
+      // marcaría como conflicto falso en planPendingPaints.
       const publishErrors: string[] = [];
-      if (unpublished.length) {
+      const recoveredLegacyNoBase: typeof unpublished = [];
+      const recoverable = unpublished.filter((item) => {
+        if (item.hasBase) return true;
+        recoveredLegacyNoBase.push(item);
+        return false;
+      });
+      if (recoverable.length) {
         stage = "publicar";
         const firebaseRecovery = await import("@/lib/firebase-sync");
         const recoveryActor = actorEmail.trim().slice(0, 254) || "usuario";
-        for (const item of unpublished) {
-          const local = item.local;
+        for (const item of recoverable) {
           const source = item.source;
           const published = await firebaseRecovery.publishLiveState({
-            stateId: liveStateIdForRow(item.identityKey),
+            stateId: item.stateId,
             rowKey: item.identityKey,
             sheetRow: source.sheetRow,
             day: source.day,
@@ -664,15 +715,15 @@ export function EnviosBoard({
             mueble: source.mueble,
             trans: source.trans?.trim() ? source.trans : "SIN TRANSPORTE",
             venta: source.venta,
-            color: typeof local.color === "string" && local.color ? local.color : null,
-            tagged: local.tagged === true,
+            color: item.color,
+            tagged: item.tagged,
             status: "pendiente",
             dirty: true,
-            baseColor: typeof local.baseColor === "string" && local.baseColor ? local.baseColor : null,
-            baseTagged: local.baseTagged === true,
-            baseSheetRevision: local.baseSheetRevision ?? source.sheetRevision ?? 0,
+            baseColor: item.baseColor,
+            baseTagged: item.baseTagged,
+            baseSheetRevision: item.baseSheetRevision,
             updatedBy: recoveryActor,
-            sheetRevision: local.baseSheetRevision ?? source.sheetRevision ?? 0,
+            sheetRevision: item.baseSheetRevision,
           }).catch((error) => {
             const code = (error as { code?: unknown })?.code;
             const message = error instanceof Error ? error.message : String(error);
@@ -683,7 +734,7 @@ export function EnviosBoard({
           if (published === null || !Number.isSafeInteger(published) || published < 1) { failed += 1; continue; }
           publishedRevisionRef.current.set(item.identityKey, published);
           candidates.push({
-            stateId: liveStateIdForRow(item.identityKey),
+            stateId: item.stateId,
             rowKey: item.identityKey,
             day: source.day,
             cliente: source.cliente,
@@ -691,15 +742,15 @@ export function EnviosBoard({
             trans: source.trans?.trim() ? source.trans : "SIN TRANSPORTE",
             venta: source.venta,
             revision: published,
-            color: typeof local.color === "string" && local.color ? local.color : null,
-            tagged: local.tagged === true,
-            baseColor: typeof local.baseColor === "string" && local.baseColor ? local.baseColor : null,
-            baseTagged: local.baseTagged === true,
-            baseSheetRevision: local.baseSheetRevision ?? source.sheetRevision ?? 0,
+            color: item.color,
+            tagged: item.tagged,
+            baseColor: item.baseColor,
+            baseTagged: item.baseTagged,
+            baseSheetRevision: item.baseSheetRevision,
           });
         }
       }
-      if (!candidates.length) {
+      if (!candidates.length && !recoveredLegacyNoBase.length) {
         const detail = publishErrors[0] ? ` Detalle: ${publishErrors[0].slice(0, 240)}` : "";
         setSyncFeedback(failed ? `No se sincronizó: ${failed} estado(s) aún no llegaron a Firebase.${detail}` : "No hay estados pendientes para este día.");
         return;
@@ -713,6 +764,78 @@ export function EnviosBoard({
         sheetRow: row.sheetRow, color: typeof row.marcaHoja === "string" && row.marcaHoja ? row.marcaHoja : null, tagged: row.etiquetadoHoja === true,
         sheetRevision: row.sheetRevision,
       }));
+      // Legacy sin base registrada: resolver contra la hoja fresca.
+      // - Hoja ya tiene el color deseado -> candidato con base = hoja
+      //   (planPendingPaints lo liquida como alreadyApplied).
+      // - Hoja distinta -> candidato con base = hoja actual: el lote
+      //   pinta el color deseado sin pisar un cambio manual posterior
+      //   sin detectar, porque la comparación es contra el snapshot de
+      //   este mismo intento. Se republica primero para que exista en
+      //   Firebase con revisión CAS (updatedBy = usuario actual: las
+      //   reglas exigen updatedBy == email del que escribe; el autor
+      //   original queda en statusChangedBy/taggedChangedBy).
+      if (recoveredLegacyNoBase.length) {
+        stage = "publicar";
+        const firebaseRecovery = await import("@/lib/firebase-sync");
+        const recoveryActor = actorEmail.trim().slice(0, 254) || "usuario";
+        const sheetByIdentity = new Map<string, SheetPaintSnapshot[]>();
+        for (const row of sheetRows) {
+          const key = envioIdentityKey(row);
+          sheetByIdentity.set(key, [...(sheetByIdentity.get(key) ?? []), row]);
+        }
+        for (const item of recoveredLegacyNoBase) {
+          const matches = sheetByIdentity.get(item.identityKey) ?? [];
+          if (matches.length !== 1) { failed += 1; continue; }
+          const sheet = matches[0]!;
+          const published = await firebaseRecovery.publishLiveState({
+            stateId: item.stateId,
+            rowKey: item.identityKey,
+            sheetRow: sheet.sheetRow,
+            day: item.source.day,
+            cliente: item.source.cliente,
+            mueble: item.source.mueble,
+            trans: item.source.trans?.trim() ? item.source.trans : "SIN TRANSPORTE",
+            venta: item.source.venta,
+            color: item.color,
+            tagged: item.tagged,
+            status: "pendiente",
+            dirty: true,
+            baseColor: sheet.color,
+            baseTagged: sheet.tagged,
+            baseSheetRevision: sheet.sheetRevision ?? 0,
+            updatedBy: recoveryActor,
+            sheetRevision: sheet.sheetRevision ?? 0,
+          }).catch((error) => {
+            const code = (error as { code?: unknown })?.code;
+            const message = error instanceof Error ? error.message : String(error);
+            console.error("No se pudo republicar el estado legacy en Firebase", code, message, error);
+            publishErrors.push(typeof code === "string" && code ? `${code}: ${message}` : message);
+            return null;
+          });
+          if (published === null || !Number.isSafeInteger(published) || published < 1) { failed += 1; continue; }
+          publishedRevisionRef.current.set(item.identityKey, published);
+          candidates.push({
+            stateId: item.stateId,
+            rowKey: item.identityKey,
+            day: item.source.day,
+            cliente: item.source.cliente,
+            mueble: item.source.mueble,
+            trans: item.source.trans?.trim() ? item.source.trans : "SIN TRANSPORTE",
+            venta: item.source.venta,
+            revision: published,
+            color: item.color,
+            tagged: item.tagged,
+            baseColor: sheet.color,
+            baseTagged: sheet.tagged,
+            baseSheetRevision: sheet.sheetRevision ?? 0,
+          });
+        }
+        if (!candidates.length) {
+          const detail = publishErrors[0] ? ` Detalle: ${publishErrors[0].slice(0, 240)}` : "";
+          setSyncFeedback(failed ? `No se sincronizó: ${failed} estado(s) aún no llegaron a Firebase.${detail}` : "No hay estados pendientes para este día.");
+          return;
+        }
+      }
       const plan = planPendingPaints(candidates, sheetRows);
       const firebase = await import("@/lib/firebase-sync");
       const actor = actorEmail.trim().slice(0, 254) || "usuario";
