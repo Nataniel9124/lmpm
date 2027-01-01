@@ -90,13 +90,15 @@ function setEmbeddedToken_(token) {
 
 /**
  * Ejecutar UNA vez desde el editor (antes de publicar la nueva versión):
- * pega acá el token de la guía y ejecutá instalarToken(). Guarda el token en
- * la propiedad "version" existente (no necesita cupo libre) y migra el
- * baseline de MUEBLES ARMADOS a una sola propiedad, liberando las ~50 que
- * hoy bloquean la configuración manual.
+ * reemplazá el valor de TOKEN_A_PEGAR por el token de la guía (el mismo que
+ * Netlify: APPS_SCRIPT_TOKEN) y ejecutá instalarToken(). El token literal
+ * nunca va en el repo: el escaneo de secretos de Netlify bloquea el deploy
+ * si aparece. Guarda el token en la propiedad "version" existente (no
+ * necesita cupo libre) y migra el baseline de MUEBLES ARMADOS a una sola
+ * propiedad, liberando las ~50 que hoy bloquean la configuración manual.
  */
 function instalarToken() {
-  var TOKEN_A_PEGAR = "61f2616275142e415ff35ad51126056fefbe6b73079393979b0fdc4e6f4042cb";
+  var TOKEN_A_PEGAR = "PEGAR_TOKEN_ACA_MISMO_VALOR_QUE_NETLIFY_APPS_SCRIPT_TOKEN";
   setEmbeddedToken_(TOKEN_A_PEGAR);
   migrarBaselineArmados_();
   var props = PropertiesService.getScriptProperties();
