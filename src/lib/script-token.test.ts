@@ -20,9 +20,16 @@ test("el código fuente no contiene la URL hardcodeada ni POST sin token", () =>
   assert.equal(source.includes("AKfycbxfgPLCYoKf6fuPZ6PjTXSrJH"), false);
   assert.equal(source.includes("DEFAULT_APPS_SCRIPT_URL"), false);
   // Todo POST al script incluye el campo token en el cuerpo JSON.
-  assert.ok(source.includes('JSON.stringify({ token, action: "presence"'));
   assert.ok(source.includes('JSON.stringify({ token, action: "paintBatch"'));
   assert.ok(source.includes("parsedBody, token"));
+});
+
+test("la presencia ya no pasa por el Apps Script (solo Firestore)", () => {
+  assert.equal(source.includes("readPresence"), false);
+  assert.equal(source.includes("updatePresence"), false);
+  assert.equal(gs.includes("readPresence_"), false);
+  assert.equal(gs.includes("updatePresence_"), false);
+  assert.equal(gs.includes('parameter_(e, "presence")'), false);
 });
 
 test("el Codigo.gs valida el token en doGet y doPost (fail-closed)", () => {

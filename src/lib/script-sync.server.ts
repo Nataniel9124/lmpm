@@ -2,7 +2,7 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { getSql } from "./db.ts";
 import { onNetlify } from "./env.server.ts";
 import { markById } from "./marks.ts";
-import type { PresenceUser, SheetId } from "./workbook-types.ts";
+import type { SheetId } from "./workbook-types.ts";
 
 const KEY = "apps_script_url";
 const CACHE_KEY = "apps_script_export";
@@ -134,19 +134,6 @@ export async function readScriptDays(
   return pending;
 }
 
-export async function readPresence(): Promise<PresenceUser[]> {
-  const url = await getScriptUrl();
-  if (!url) return [];
-  try {
-    const response = await pull(`${url}?presence=1`);
-    if (!response.ok) return [];
-    const parsed = JSON.parse(response.text) as { users?: PresenceUser[] };
-    return Array.isArray(parsed.users) ? parsed.users : [];
-  } catch {
-    return [];
-  }
-}
-
 export async function readOperationAudit(operationId: string): Promise<{
   ok: boolean;
   status: "confirmada" | "iniciada" | "conflicto" | "no_encontrada";
@@ -166,29 +153,6 @@ export async function readOperationAudit(operationId: string): Promise<{
     return { ok: true, status: parsed.status as (typeof statuses)[number], row: parsed.row, color: parsed.color, tagged: parsed.tagged, revision: parsed.revision };
   } catch {
     return { ok: false, status: "no_encontrada" };
-  }
-}
-
-export async function updatePresence(input: { sessionId: string; name: string; action: string }): Promise<boolean> {
-  const url = await getScriptUrl();
-  const token = scriptToken();
-  if (!url || !token) return false;
-  try {
-    const posted = await fetch(url, {
-      method: "POST",
-      redirect: "manual",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ token, action: "presence", sessionId: input.sessionId, name: input.name, activity: input.action }),
-      signal: AbortSignal.timeout(8_000),
-    });
-    const location = posted.headers.get("location");
-    const response = location
-      ? await fetch(location, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(8_000) })
-      : posted;
-    const parsed = JSON.parse(await response.text()) as { ok?: boolean };
-    return parsed.ok === true;
-  } catch {
-    return false;
   }
 }
 
