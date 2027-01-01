@@ -671,7 +671,10 @@ export function EnviosBoard({
         const tagged = (useLocal ? local!.tagged : source.etiquetadoHoja) === true;
         if (!source.day?.trim() || !source.cliente?.trim() || !source.mueble?.trim() || !source.venta?.trim()) { failed += 1; continue; }
         candidates.push({
-          stateId: liveStateIdForRow(identityKey),
+          // Si el overlay encontró el documento por fallback legacy, su ID
+          // real puede diferir del recalculado: liquidar/pintar contra el
+          // documento correcto.
+          stateId: source.liveStateId ?? liveStateIdForRow(identityKey),
           rowKey: identityKey,
           day: source.day,
           cliente: source.cliente,
