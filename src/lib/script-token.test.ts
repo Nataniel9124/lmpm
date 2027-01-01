@@ -44,9 +44,12 @@ test("el token vive en la propiedad version existente (cupo de 50 propiedades)",
   assert.ok(gs.includes("function setVersionRevision_(revision)"));
   assert.ok(gs.includes("function setEmbeddedToken_(token)"));
   assert.ok(gs.includes("function instalarToken()"));
-  // Ninguna lectura/escritura directa de "version" fuera de los helpers.
-  const directAccesses = gs.match(/getProperty\("version"\)|setProperty\("version",/g) ?? [];
-  assert.equal(directAccesses.length, 4); // versionRevision_, expectedToken_, setVersionRevision_, setEmbeddedToken_
+  // Solo los helpers tocan "version" directamente (vía la constante); el
+  // resto del código usa versionRevision_()/setVersionRevision_().
+  const helperAccesses = gs.match(/getProperty\(VERSION_PROPERTY_\)|setProperty\(VERSION_PROPERTY_,/g) ?? [];
+  assert.equal(helperAccesses.length, 4); // versionRevision_, expectedToken_, setVersionRevision_, setEmbeddedToken_
+  assert.equal(gs.includes('getProperty("version")'), false);
+  assert.equal(gs.includes('setProperty("version",'), false);
   // El baseline de armados se guarda en una sola propiedad JSON.
   assert.ok(gs.includes('updates["armados_baseline"] = JSON.stringify(baseline)'));
   assert.ok(gs.includes("function migrarBaselineArmados_()"));
