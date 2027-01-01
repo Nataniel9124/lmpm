@@ -36,14 +36,6 @@ export const fetchEnvioSnapshot = createServerFn({ method: "POST" })
     return loadEnvioSnapshot(Boolean(data.fresh), typeof data.day === "string" && data.day.trim() ? data.day : undefined);
   });
 
-export const fetchPresence = createServerFn({ method: "POST" })
-  .validator((input: { authToken: string }) => input)
-  .handler(async ({ data }) => {
-    await requireAuthorizedGoogleToken(data.authToken);
-    const { readPresence } = await import("./script-sync.server.ts");
-    return readPresence();
-  });
-
 export const checkSyncOperation = createServerFn({ method: "POST" })
   .validator((input: AuthData<{ operationId: string }>) => {
     if (!input.operationId.trim()) throw new Error("operationId es obligatorio");
@@ -53,15 +45,6 @@ export const checkSyncOperation = createServerFn({ method: "POST" })
     await requireAuthorizedGoogleToken(data.authToken);
     const { readOperationAudit } = await import("./script-sync.server.ts");
     return readOperationAudit(data.operationId);
-  });
-
-export const sendPresence = createServerFn({ method: "POST" })
-  .validator((input: AuthData<{ sessionId: string; name: string; action: string }>) => input)
-  .handler(async ({ data }) => {
-    await requireAuthorizedGoogleToken(data.authToken);
-    const { authToken: _authToken, ...presence } = data;
-    const { updatePresence } = await import("./script-sync.server.ts");
-    return { ok: await updatePresence(presence) };
   });
 
 export const releaseEnvio = createServerFn({ method: "POST" })

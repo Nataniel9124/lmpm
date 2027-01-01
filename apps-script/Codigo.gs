@@ -174,7 +174,6 @@ function doGet(e) {
     if (parameter_(e, "tail") === "1") return jsonResponse_(tail_());
     if (parameter_(e, "events") === "1") return jsonResponse_(changeFeed_(String(parameter_(e, "since") || "")));
     if (parameter_(e, "operation")) return jsonResponse_(operationStatus_(String(parameter_(e, "operation"))));
-    if (parameter_(e, "presence") === "1") return jsonResponse_(readPresence_());
     if (parameter_(e, "days") === "1") return jsonResponse_(dayIndex_(String(parameter_(e, "sheet") || "")));
     if (parameter_(e, "sheet")) return textResponse_(exportSheet_(String(parameter_(e, "sheet")), String(parameter_(e, "day") || "")));
     var cached = readExportCache_();
@@ -191,9 +190,6 @@ function doPost(e) {
     if (!isAuthorizedPost_(data)) return unauthorizedResponse_();
     var result;
     switch (data.action) {
-      case "presence":
-        result = updatePresence_(data);
-        break;
       case "move":
         result = moverEnvio_(data);
         break;
@@ -210,43 +206,6 @@ function doPost(e) {
     return jsonResponse_(result);
   } catch (error) {
     return jsonResponse_({ ok: false, error: String(error) });
-  }
-}
-
-function readPresence_() {
-  var now = new Date().getTime();
-  var raw = PropertiesService.getScriptProperties().getProperty("presence") || "{}";
-  var users = {};
-  try { users = JSON.parse(raw) || {}; } catch (error) { users = {}; }
-  Object.keys(users).forEach(function (key) {
-    if (!users[key] || now - Number(users[key].updatedAt || 0) > 20000) delete users[key];
-  });
-  PropertiesService.getScriptProperties().setProperty("presence", JSON.stringify(users));
-  return { ok: true, users: Object.keys(users).map(function (key) { return users[key]; }) };
-}
-
-function updatePresence_(data) {
-  var sessionId = String(data.sessionId || "").trim().slice(0, 80);
-  var name = String(data.name || "").trim().replace(/\s+/g, " ").slice(0, 40);
-  var action = String(data.activity || "").trim().replace(/\s+/g, " ").slice(0, 100);
-  if (!sessionId || !name) return { ok: false, error: "Falta identificar la sesión." };
-  var lock = LockService.getScriptLock();
-  try {
-    lock.waitLock(5000);
-    var now = new Date().getTime();
-    var raw = PropertiesService.getScriptProperties().getProperty("presence") || "{}";
-    var users = {};
-    try { users = JSON.parse(raw) || {}; } catch (error) { users = {}; }
-    Object.keys(users).forEach(function (key) {
-      if (!users[key] || now - Number(users[key].updatedAt || 0) > 20000) delete users[key];
-    });
-    users[sessionId] = { sessionId: sessionId, name: name, action: action || "usando la aplicación", updatedAt: now };
-    PropertiesService.getScriptProperties().setProperty("presence", JSON.stringify(users));
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, error: String(error) };
-  } finally {
-    try { lock.releaseLock(); } catch (error) {}
   }
 }
 

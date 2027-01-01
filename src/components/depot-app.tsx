@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { redirectToLoginIfRequired, useRefetchWhenConnectorReady } from "@/lib/app-data";
-import { catchUpSheet, fetchPresence, fetchSheet, fetchSummary, sendPresence, updateArmado } from "@/lib/workbook.functions";
+import { catchUpSheet, fetchSheet, fetchSummary, updateArmado } from "@/lib/workbook.functions";
 import { EnviosBoard, type EnviosSheetSyncStatus } from "@/components/envios-board";
 import { AppSidebar, AppSidebarDrawer, type AppNavId, type UiTheme } from "@/components/app-sidebar";
 import { dailyPresenceDay, isNameValidForDailySession } from "@/lib/daily-presence";
@@ -387,8 +387,6 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
   const summaryFn = useServerFn(fetchSummary);
   const sheetFn = useServerFn(fetchSheet);
   const catchFn = useServerFn(catchUpSheet);
-  const presenceFn = useServerFn(fetchPresence);
-  const sendPresenceFn = useServerFn(sendPresence);
   const [meta, setMeta] = useState<Meta>(() => readCachedMeta(initial));
   const [summary, setSummary] = useState(() => readCachedSummary(initial));
   const [nav, setNav] = useState<NavId>("tablero");
@@ -525,7 +523,6 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
   const dismissedNotificationIdsRef = useRef(readDismissedNotificationIds());
   const knownNotificationIdsRef = useRef(new Set(notifications.map((item) => item.id)));
   const liveStatesByDayRef = useRef(new Map<string, Map<string, LiveState>>());
-  const firebasePresenceFailedRef = useRef(false);
   const transitionTimerRef = useRef<number | null>(null);
   const navRef = useRef(nav);
   const dayRef = useRef(day);
@@ -721,37 +718,22 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
     if (!presenceName || !isRealtimeActive) return;
     let stopped = false;
     const beat = async () => {
-      if (!firebasePresenceFailedRef.current) {
-        try {
-          const firebase = await import("@/lib/firebase-sync");
-          const published = await firebase.publishPresence({
-            sessionId: presenceSession.current,
-            name: presenceName,
-            email: googleIdentity.email,
-            action: presenceAction as "viendo un transporte" | "viendo muebles repetidos" | "haciendo un cambio de estado" | "confirmando rotulación" | "inactivo",
-            day: dayRef.current ?? "",
-            transport: facet === "todos" ? null : facet,
-          });
-          if (published) {
-            return;
-          }
-        } catch {
-          firebasePresenceFailedRef.current = true;
-        }
-      }
-      const authToken = await getAuthorizedGoogleIdToken();
-      const result = await sendPresenceFn({ data: { sessionId: presenceSession.current, name: presenceName, action: presenceAction, authToken } });
-      if (stopped) return;
-      if (!result.ok) return;
-      const active = await presenceFn({ data: { authToken } });
-      if (!stopped) {
-        const now = Date.now();
-        setPresenceUsers(active.filter((user) =>
-          user.sessionId !== presenceSession.current
-          && user.action !== "inactivo"
-          && Number.isFinite(user.updatedAt)
-          && now - user.updatedAt <= PRESENCE_TTL_MS,
-        ));
+      // Presencia solo en Firestore (lmpm_presence): si la publicación falla
+      // en este ciclo, el próximo beat reintenta; la lista visible la sigue
+      // alimentando listenPresence. Sin fallback al Apps Script.
+      try {
+        const firebase = await import("@/lib/firebase-sync");
+        await firebase.publishPresence({
+          sessionId: presenceSession.current,
+          name: presenceName,
+          email: googleIdentity.email,
+          action: presenceAction as "viendo un transporte" | "viendo muebles repetidos" | "haciendo un cambio de estado" | "confirmando rotulación" | "inactivo",
+          day: dayRef.current ?? "",
+          transport: facet === "todos" ? null : facet,
+        });
+      } catch {
+        // Silencioso a propósito: la presencia es decorativa y no debe
+        // romper el uso de la app.
       }
     };
     void beat();
@@ -763,18 +745,16 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
         return firebase.removePresence(presenceSession.current);
       }).catch(() => undefined);
     };
-  }, [facet, googleIdentity.email, isRealtimeActive, presenceAction, presenceFn, presenceName, sendPresenceFn]);
+  }, [facet, googleIdentity.email, isRealtimeActive, presenceAction, presenceName]);
 
   useEffect(() => {
     if (!presenceName || !isRealtimeActive) return;
-    firebasePresenceFailedRef.current = false;
     let stopped = false;
     let unsubscribe: () => void = () => undefined;
     void import("@/lib/firebase-sync").then((firebase) => {
       if (stopped) return;
       unsubscribe = firebase.listenPresence(
         (users) => {
-          firebasePresenceFailedRef.current = false;
           const now = Date.now();
           setPresenceUsers(users
             .filter((user) => user.sessionId !== presenceSession.current && user.action !== "inactivo")
@@ -790,12 +770,10 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
             }));
         },
         () => {
-          firebasePresenceFailedRef.current = true;
+          // Sin listener activo la lista se vacía sola por TTL; nada que hacer.
         },
       );
-    }).catch(() => {
-      firebasePresenceFailedRef.current = true;
-    });
+    }).catch(() => undefined);
     return () => {
       stopped = true;
       unsubscribe();
@@ -2008,5 +1986,3 @@ function ArmadosView({
     </div>
   );
 }
-
-
