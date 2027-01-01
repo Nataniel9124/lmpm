@@ -2,11 +2,8 @@ import { useServerFn } from "@tanstack/react-start";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject, type TouchEvent as ReactTouchEvent } from "react";
 import { onAuthStateChanged, signOut, type User } from "firebase/auth";
 import {
-  Archive,
   Bell,
   BookOpen,
-  Boxes,
-  CalendarClock,
   ChevronLeft,
   ChevronRight,
   FileSpreadsheet,
@@ -18,7 +15,6 @@ import {
   Tag,
   Trash2,
   Truck,
-  Undo2,
   UserRound,
   X,
 } from "lucide-react";
@@ -28,18 +24,14 @@ import { EnviosBoard, type EnviosSheetSyncStatus } from "@/components/envios-boa
 import { AppSidebar, AppSidebarDrawer, type AppNavId, type UiTheme } from "@/components/app-sidebar";
 import { dailyPresenceDay, isNameValidForDailySession } from "@/lib/daily-presence";
 import { envioIdentityKey, envioKey } from "@/lib/marks";
-import { armadoFechaTimestamp, isOpenCaso, laneOf, stockHasDiff, todayArmadoDay } from "@/lib/parse-workbook";
+import { armadoFechaTimestamp, todayArmadoDay } from "@/lib/parse-workbook";
 import type {
   Armado,
-  Caso,
   Envio,
   Meta,
   Precio,
-  Reserva,
   SheetId,
   SheetPayload,
-  SkuItem,
-  StockRow,
   SummaryResult,
   PresenceUser,
 } from "@/lib/workbook-types";
@@ -1154,7 +1146,7 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
     setMenuOpen(false);
     setQuery("");
     setFacet("todos");
-    setOnly(next === "stock" || next === "devoluciones" || next === "armados");
+    setOnly(next === "armados");
     setLimit(next === "envios" ? 80 : 40);
     if (next !== nav || (next !== "envios" && next !== "armados")) setDay(undefined);
   }
@@ -1593,17 +1585,6 @@ function Tablero({
     { id: "armados", label: "Muebles armados sin entregar", value: summary.counts.armadosPendientes, hint: `${summary.counts.armados.toLocaleString("es-AR")} en la hoja`, icon: Hammer },
     { id: "precios", label: "Precios cargados", value: summary.counts.precios, hint: "Registros en la lista de precios", icon: Tag },
   ];
-  const overview: { id: NavId; label: string; value: number; hint: string; icon: typeof Truck }[] = [
-    { id: "stock", label: "Stock", value: summary.counts.stock, hint: "registros de inventario", icon: Boxes },
-    { id: "stock", label: "Diferencias de stock", value: summary.counts.diferencias, hint: "para revisar", icon: Boxes },
-    { id: "devoluciones", label: "Devoluciones", value: summary.counts.devoluciones, hint: `${summary.counts.abiertas.toLocaleString("es-AR")} abiertas`, icon: Undo2 },
-    { id: "devoluciones", label: "Casos abiertos", value: summary.counts.abiertas, hint: "devoluciones en seguimiento", icon: CalendarClock },
-    { id: "armados", label: "Muebles armados", value: summary.counts.armados, hint: "registros en la hoja", icon: Hammer },
-    { id: "reclamar", label: "Reclamos", value: summary.counts.reclamar, hint: "casos en seguimiento", icon: CalendarClock },
-    { id: "historico", label: "Histórico", value: summary.counts.historico, hint: "registros anteriores", icon: Archive },
-    { id: "reserva", label: "Reservas", value: summary.counts.reserva, hint: "registros disponibles", icon: CalendarClock },
-    { id: "flex", label: "Flex", value: summary.counts.flex, hint: "productos en el listado", icon: Package },
-  ];
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-7">
       <header className="flex flex-wrap items-end justify-between gap-3">
@@ -1630,35 +1611,10 @@ function Tablero({
         })}
       </section>
 
-      <section aria-label="Totales generales">
-        <h2 className="mb-3 text-lg font-bold">Totales generales</h2>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {overview.map((card) => {
-            const Icon = card.icon;
-            return <button key={`${card.id}-${card.label}`} type="button" onClick={() => onOpen(card.id)} className="dashboard-card flex min-h-24 items-center gap-3 p-3.5 text-left">
-              <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-line bg-paper text-muted"><Icon className="size-5" aria-hidden="true" /></span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-semibold text-muted">{card.label}</span>
-                <span className="mt-0.5 block text-2xl font-bold tabular-nums">{card.value.toLocaleString("es-AR")}</span>
-                <span className="block truncate text-xs text-muted">{card.hint}</span>
-              </span>
-            </button>;
-          })}
-        </div>
-      </section>
     </div>
   );
 }
 
-function Legend({ tone, title, text }: { tone: "deposito" | "oficina"; title: string; text: string }) {
-  const klass = tone === "deposito" ? "border-deposito bg-deposito-soft" : "border-oficina bg-oficina-soft";
-  return (
-    <div className={`rounded-xl border-l-4 px-3 py-2 ${klass}`}>
-      <p className="font-bold">{title}</p>
-      <p className="text-sm text-ink">{text}</p>
-    </div>
-  );
-}
 
 function SheetBody(props: {
   page: SheetPayload;
@@ -1709,11 +1665,7 @@ function SheetBody(props: {
       />
     );
   }
-  if (page.sheet === "stock") return <StockView {...props} rows={page.rows as StockRow[]} />;
   if (page.sheet === "precios") return <PreciosView {...props} rows={page.rows as Precio[]} facets={page.facets ?? []} />;
-  if (page.sheet === "devoluciones" || page.sheet === "historico" || page.sheet === "reclamar") {
-    return <CasosView {...props} rows={page.rows as Caso[]} facets={page.facets ?? []} kind={page.sheet} />;
-  }
   if (page.sheet === "armados") return (
     <ArmadosView
       rows={page.rows as Armado[]}
@@ -1729,92 +1681,9 @@ function SheetBody(props: {
       armadosSummary={page.armadosSummary}
     />
   );
-  if (page.sheet === "flex") return <FlexView query={props.query} onQuery={props.onQuery} chazki={page.chazki ?? []} neez={page.neez ?? []} />;
-  if (page.sheet === "reserva") return <ReservaView {...props} rows={page.rows as Reserva[]} />;
-  return <ClavelesView note={page.note ?? ""} rows={page.rows as SkuItem[]} />;
+  return <Empty text="Hoja no disponible." />;
 }
 
-function EnvioCard({ row }: { row: Envio }) {
-  const pending = row.estado.toUpperCase() === "PENDIENTE" || row.estado.toUpperCase() === "SIN ESTADO";
-  return (
-    <article className={`rounded-2xl border border-line border-l-4 bg-card p-3 ${pending ? "border-l-deposito" : "border-l-oficina"}`}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <h3 className="text-base font-bold">{row.cliente || "Sin cliente"}</h3>
-        <Pill tone={pending ? "deposito" : "oficina"}>{row.estado}</Pill>
-      </div>
-      <p className="mt-1 text-sm">{row.mueble}</p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <Pill tone="oficina">{row.trans}</Pill>
-        {row.grupo !== "General" ? <Pill tone="deposito">{row.grupo}</Pill> : null}
-        {row.viaje ? <Pill tone="alerta">{row.viaje}</Pill> : null}
-      </div>
-      {row.venta ? <p className="mt-2 text-sm text-muted">Venta {row.venta}</p> : null}
-    </article>
-  );
-}
-
-function StockView({
-  rows,
-  query,
-  only,
-  limit,
-  onQuery,
-  onOnly,
-  onMore,
-}: {
-  rows: StockRow[];
-  query: string;
-  only: boolean;
-  limit: number;
-  onQuery: (value: string) => void;
-  onOnly: (value: boolean) => void;
-  onMore: () => void;
-}) {
-  const filtered = rows.filter((row) => (only ? stockHasDiff(row) : true) && matches(query, [row.sku, row.articulo]));
-  const shown = filtered.slice(0, limit);
-  return (
-    <div className="flex flex-col gap-3">
-      <SearchField value={query} onChange={onQuery} placeholder="SKU o nombre del mueble" />
-      <label className="flex min-h-11 items-center gap-2 text-sm font-bold">
-        <input type="checkbox" checked={only} onChange={(event) => onOnly(event.target.checked)} />
-        Solo con diferencia
-      </label>
-      <p className="text-sm text-muted">{filtered.length} productos</p>
-      {shown.map((row) => <StockCard key={row.sku || row.articulo} row={row} />)}
-      {shown.length < filtered.length ? <button type="button" className="min-h-11 rounded-xl bg-deposito font-bold text-paper" onClick={onMore}>Ver más</button> : null}
-    </div>
-  );
-}
-
-function StockCard({ row }: { row: StockRow }) {
-  const diff = stockHasDiff(row);
-  return (
-    <article className={`rounded-2xl border border-line border-l-4 bg-card p-3 ${diff ? "border-l-alert" : "border-l-deposito"}`}>
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <p className="text-sm font-bold text-muted">{row.sku}</p>
-          <h3 className="font-bold">{row.articulo}</h3>
-        </div>
-        <Pill tone={diff ? "alerta" : "deposito"}>{diff ? `Dif. ${row.diferencia}` : "Coincide"}</Pill>
-      </div>
-      <dl className="mt-3 grid grid-cols-4 gap-2 text-center">
-        <Count label="Caja 1" value={row.caja1 || "—"} />
-        <Count label="Caja 2" value={row.caja2 || "—"} />
-        <Count label="Total" value={row.total || "—"} />
-        <Count label="Ecom" value={row.ecom || "—"} />
-      </dl>
-    </article>
-  );
-}
-
-function Count({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg bg-paper px-1 py-2">
-      <dt className="text-xs text-muted">{label}</dt>
-      <dd className="text-lg font-bold">{value}</dd>
-    </div>
-  );
-}
 
 function PreciosView({
   rows,
@@ -1859,89 +1728,8 @@ function PreciosView({
   );
 }
 
-function CasosView({
-  rows,
-  facets,
-  kind,
-  query,
-  facet,
-  only,
-  limit,
-  onQuery,
-  onFacet,
-  onOnly,
-  onMore,
-}: {
-  rows: Caso[];
-  facets: { id: string; label: string; count: number }[];
-  kind: "devoluciones" | "historico" | "reclamar";
-  query: string;
-  facet: string;
-  only: boolean;
-  limit: number;
-  onQuery: (value: string) => void;
-  onFacet: (value: string) => void;
-  onOnly: (value: boolean) => void;
-  onMore: () => void;
-}) {
-  const filtered = rows.filter((row) => {
-    if (kind !== "historico" && only && !isOpenCaso(row)) return false;
-    if (facet !== "todos" && row.mes !== facet) return false;
-    return matches(query, [row.cliente, row.sku, row.producto, row.pedido, row.volvio, row.seguimiento]);
-  });
-  const shown = filtered.slice(0, limit);
-  return (
-    <div className="flex flex-col gap-3">
-      <SearchField value={query} onChange={onQuery} placeholder="Cliente, SKU o pedido" />
-      {facets.length > 0 ? <Chips active={facet} onPick={onFacet} items={[{ id: "todos", label: "Todos los meses" }, ...facets]} /> : null}
-      {kind !== "historico" ? (
-        <label className="flex min-h-11 items-center gap-2 text-sm font-bold">
-          <input type="checkbox" checked={only} onChange={(event) => onOnly(event.target.checked)} />
-          Solo abiertos
-        </label>
-      ) : null}
-      {shown.length === 0 ? <Empty text="No hay casos con ese filtro." /> : shown.map((row, index) => <CasoCard key={`${row.pedido}-${index}`} row={row} />)}
-      {shown.length < filtered.length ? <button type="button" className="min-h-11 rounded-xl bg-deposito font-bold text-paper" onClick={onMore}>Ver más</button> : null}
-    </div>
-  );
-}
 
-function CasoCard({ row }: { row: Caso }) {
-  const lane = laneOf(row.volvio, row.seguimiento);
-  const border = { deposito: "border-l-deposito", oficina: "border-l-oficina", alerta: "border-l-alert", cerrado: "border-l-line" }[lane];
-  return (
-    <article className={`rounded-2xl border border-line border-l-4 bg-card p-3 ${border}`}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <p className="text-sm text-muted">{[row.mes, row.fecha].filter(Boolean).join(" · ")}</p>
-          <h3 className="font-bold">{row.cliente || "Sin cliente"}</h3>
-          <p className="text-sm">{row.producto}</p>
-        </div>
-        <div className="flex flex-col items-end gap-1">
-          {row.volvio ? <Pill tone={lane === "cerrado" ? "cerrado" : lane}>{row.volvio}</Pill> : null}
-          {row.seguimiento ? <Pill tone={lane === "alerta" ? "alerta" : "oficina"}>{row.seguimiento}</Pill> : null}
-        </div>
-      </div>
-      <p className="mt-2 text-sm text-muted">{[row.sku, row.logistica, row.pedido].filter(Boolean).join(" · ")}</p>
-      {row.piezas ? <p className="mt-2 text-sm"><span className="font-bold">Piezas: </span>{row.piezas}</p> : null}
-      {row.motivo ? <p className="mt-1 text-sm">{row.motivo}</p> : null}
-      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        {row.notaOficina ? <Note tone="oficina" title="Nota de oficina" text={row.notaOficina} /> : null}
-        {row.notaDeposito ? <Note tone="deposito" title="Nota de depósito" text={row.notaDeposito} /> : null}
-      </div>
-    </article>
-  );
-}
 
-function Note({ tone, title, text }: { tone: "oficina" | "deposito"; title: string; text: string }) {
-  const klass = tone === "oficina" ? "bg-oficina-soft" : "bg-deposito-soft";
-  return (
-    <div className={`rounded-xl px-3 py-2 ${klass}`}>
-      <p className="text-xs font-bold uppercase">{title}</p>
-      <p className="text-sm">{text}</p>
-    </div>
-  );
-}
 
 function ArmadosView({
   rows,
@@ -2219,85 +2007,6 @@ function ArmadosView({
     </div>
   );
 }
-function FlexView({
-  query,
-  onQuery,
-  chazki,
-  neez,
-}: {
-  query: string;
-  onQuery: (value: string) => void;
-  chazki: SkuItem[];
-  neez: SkuItem[];
-}) {
-  const left = chazki.filter((row) => matches(query, [row.sku, row.nombre]));
-  const right = neez.filter((row) => matches(query, [row.sku, row.nombre]));
-  return (
-    <div className="flex flex-col gap-3">
-      <SearchField value={query} onChange={onQuery} placeholder="SKU o mueble" />
-      <div className="grid gap-4 md:grid-cols-2">
-        <SkuColumn title="Saca Chazki" tone="deposito" rows={left} />
-        <SkuColumn title="Saca Neez" tone="oficina" rows={right} />
-      </div>
-    </div>
-  );
-}
 
-function SkuColumn({ title, tone, rows }: { title: string; tone: "deposito" | "oficina"; rows: SkuItem[] }) {
-  const border = tone === "deposito" ? "border-l-deposito" : "border-l-oficina";
-  return (
-    <section className="flex flex-col gap-2">
-      <h2 className="text-lg font-bold">{title}</h2>
-      {rows.length === 0 ? <Empty text="Sin productos." /> : rows.map((row) => (
-        <article key={`${title}-${row.sku}-${row.nombre}`} className={`rounded-xl border border-line border-l-4 bg-card px-3 py-2 ${border}`}>
-          <p className="text-sm font-bold text-muted">{row.sku}</p>
-          <p className="font-bold">{row.nombre}</p>
-        </article>
-      ))}
-    </section>
-  );
-}
 
-function ReservaView({
-  rows,
-  query,
-  limit,
-  onQuery,
-  onMore,
-}: {
-  rows: Reserva[];
-  query: string;
-  limit: number;
-  onQuery: (value: string) => void;
-  onMore: () => void;
-}) {
-  const filtered = rows.filter((row) => matches(query, [row.producto, row.cantidad, row.venta, row.canal, row.fecha]));
-  const shown = filtered.slice(0, limit);
-  return (
-    <div className="flex flex-col gap-3">
-      <p className="rounded-xl bg-oficina-soft px-3 py-2 text-sm">La hoja original mezcla notas y números. Acá quedan solo las filas con producto.</p>
-      <SearchField value={query} onChange={onQuery} placeholder="Producto o venta" />
-      {shown.map((row, index) => (
-        <article key={`${row.producto}-${index}`} className="rounded-2xl border border-line border-l-4 border-l-oficina bg-card p-3">
-          <h3 className="font-bold">{row.producto}</h3>
-          <p className="text-sm text-muted">{[row.cantidad && `Cant. ${row.cantidad}`, row.fecha, row.venta && `Venta ${row.venta}`, row.canal].filter(Boolean).join(" · ")}</p>
-        </article>
-      ))}
-      {shown.length < filtered.length ? <button type="button" className="min-h-11 rounded-xl bg-deposito font-bold text-paper" onClick={onMore}>Ver más</button> : null}
-    </div>
-  );
-}
 
-function ClavelesView({ note, rows }: { note: string; rows: SkuItem[] }) {
-  if (rows.length === 0) return <Empty text={note || "CLAVELES no tiene datos usables."} />;
-  return (
-    <div className="flex flex-col gap-2">
-      {rows.map((row) => (
-        <article key={`${row.sku}-${row.nombre}`} className="rounded-xl border border-line bg-card px-3 py-2">
-          <p className="font-bold">{row.nombre}</p>
-          <p className="text-sm text-muted">{row.sku}</p>
-        </article>
-      ))}
-    </div>
-  );
-}
