@@ -1210,6 +1210,7 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
                   </span>
                 </button>
                 {stamp(meta.updatedAt) ? <span className="hidden text-xs text-muted xl:inline">Actualizado {stamp(meta.updatedAt)}</span> : null}
+                <span className="hidden text-xs text-muted md:inline" title="Versión de la app desplegada (commit del build)">v{(import.meta.env.VITE_APP_VERSION as string | undefined)?.slice(0, 7) || "local"}</span>
               </div>
               <div className="app-header-actions">
                 <button
@@ -2007,6 +2008,5 @@ function ArmadosView({
     </div>
   );
 }
-
 
 

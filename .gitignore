@@ -5,3 +5,7 @@ node_modules/
 .env.*
 .netlify/
 dist/
+
+# QA local (no versionar)
+screenshots/
+artifacts/
