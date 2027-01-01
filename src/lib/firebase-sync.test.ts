@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyLiveBatchCompletion, createLiveState, createOperation, isStaleSheetRevision, latestLiveStates, liveStateIdForRow, nextCasRevision, nextPublishRevision, normalizeLiveState, operationIdForEnvio, reconcileLocalOperation } from "./firebase-sync.ts";
+import { classifyLiveBatchCompletion, createLiveState, createOperation, isStaleSheetRevision, latestLiveStates, liveStateIdForRow, liveStateIdentityKey, nextCasRevision, nextPublishRevision, normalizeLiveState, operationIdForEnvio, reconcileLocalOperation } from "./firebase-sync.ts";
 import { envioKey } from "./marks.ts";
 
 test("createLiveState normaliza el estado vigente sin alterar su estado lógico", () => {
@@ -174,6 +174,21 @@ test("nextCasRevision exige anterior + 1 para documentos CAS y >= 1 para nuevos/
   assert.equal(nextCasRevision(undefined), 1);
   assert.equal(nextCasRevision(undefined, 7), 7);
   assert.equal(nextCasRevision("3"), 1);
+});
+
+test("liveStateIdentityKey recorta sufijos ROW/REV de documentos legacy largos", () => {
+  const base = { day: "LUNES 21 DE DICIEMBRE", cliente: "IGNACIO LAURENT", mueble: "1X P1 - COSTADO", trans: "ZIPPIN", venta: "2000016679892977" };
+  const identity = envioKey(base);
+  assert.equal(liveStateIdentityKey({ ...base, rowKey: `${identity}|ROW:3155|REV:1797804350122000` }), identity);
+  assert.equal(liveStateIdentityKey({ ...base, rowKey: `${identity}|ROW:3443|ROW:3443|REV:1797891040948000` }), identity);
+  assert.equal(liveStateIdentityKey({ ...base, rowKey: identity }), identity);
+  // Agrupación: dos revisiones legacy de la misma fila quedan como una.
+  const latest = latestLiveStates([
+    { stateId: `${identity}|ROW:3155|REV:1`, rowKey: `${identity}|ROW:3155|REV:1`, ...base, sheetRow: 3155, color: "incompleto", tagged: false, status: "confirmado", updatedBy: "a@b.com", revision: 1, sheetRevision: 1 },
+    { stateId: `${identity}|ROW:3155|REV:2`, rowKey: `${identity}|ROW:3155|REV:2`, ...base, sheetRow: 3155, color: "completo", tagged: true, status: "pendiente", updatedBy: "a@b.com", revision: 2, sheetRevision: 1 },
+  ] as never);
+  assert.equal(latest.length, 1);
+  assert.equal(latest[0]?.color, "completo");
 });
 
 test("createOperation normaliza campos humanos sin cambiar el contrato", () => {

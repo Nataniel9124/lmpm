@@ -17,6 +17,33 @@ import {
 } from "firebase/firestore";
 import { envioKey } from "./marks.ts";
 
+/**
+ * Identidad real de un estado vivo, sin sufijos históricos.
+ * Los documentos antiguos usaban como stateId/rowKey la clave completa
+ * `envios|...|ROW:<n>|REV:<revision>` (una revisión = un documento), así
+ * que agrupar por rowKey crudo dejaba varias revisiones "últimas" por
+ * fila y el overlay elegía una arbitraria o ninguna. Acá se normaliza
+ * quitando los sufijos ROW:/REV: finales (y el ROW: duplicado que
+ * aparece en algunos documentos viejos).
+ */
+export function liveStateIdentityKey(state: Pick<LiveState, "day" | "cliente" | "mueble" | "trans" | "venta" | "rowKey">): string {
+  const fromFields = envioKey({
+    day: state.day ?? "",
+    cliente: state.cliente ?? "",
+    mueble: state.mueble ?? "",
+    trans: state.trans ?? "",
+    venta: state.venta ?? "",
+  });
+  const raw = (state.rowKey ?? "").trim();
+  if (!raw) return fromFields;
+  const stripped = raw
+    .replace(/\|ROW:\d+(\|ROW:\d+)?(\|REV:\d+)?$/i, "")
+    .replace(/\|REV:\d+$/i, "");
+  // Solo se usa la forma recortada si conserva la estructura de identidad;
+  // en caso contrario (formatos live-... ya cortos) manda la de campos.
+  return stripped.startsWith("envios|") ? stripped : fromFields;
+}
+
 export type SyncOperationStatus = "pendiente" | "procesando" | "confirmado" | "fallido";
 
 export type SyncOperation = {
@@ -293,11 +320,13 @@ export async function publishLiveState(state: Omit<LiveState, "updatedAt">, db?:
   for (let attempt = 0; attempt < 3; attempt += 1) {
     let previousRevision: unknown;
     let previousSheetRevision = 0;
+    let previousIdentity: Partial<LiveState> | null = null;
     try {
       const snapshot = await getDoc(reference);
       if (snapshot.exists()) {
         const previous = snapshot.data() as LiveState;
         previousRevision = previous.revision;
+        previousIdentity = previous;
         if (Number.isSafeInteger(previous.sheetRevision) && (previous.sheetRevision ?? 0) > 0) {
           previousSheetRevision = previous.sheetRevision as number;
         }
@@ -310,6 +339,20 @@ export async function publishLiveState(state: Omit<LiveState, "updatedAt">, db?:
     const revision = nextCasRevision(previousRevision, normalized.revision);
     const payload: Record<string, unknown> = {
       ...normalized,
+      // Las reglas exigen identidad inmutable (stateId, rowKey, day,
+      // cliente, mueble, trans, venta) respecto del documento guardado.
+      // Los legacy largos traen rowKey con sufijos |ROW:n|REV:r: si se
+      // republica con el rowKey nuevo sin sufijos, Firestore rechaza con
+      // permission-denied. Por eso, cuando el documento ya existe, se
+      // conservan exactamente sus campos de identidad originales.
+      ...(previousIdentity ? {
+        rowKey: previousIdentity.rowKey ?? normalized.rowKey,
+        day: previousIdentity.day ?? normalized.day,
+        cliente: previousIdentity.cliente ?? normalized.cliente,
+        mueble: previousIdentity.mueble ?? normalized.mueble,
+        trans: previousIdentity.trans ?? normalized.trans,
+        venta: previousIdentity.venta ?? normalized.venta,
+      } : {}),
       status: "pendiente",
       dirty: true,
       revision,
@@ -426,8 +469,9 @@ function isNewerLiveState(next: LiveState, previous: LiveState): boolean {
 export function latestLiveStates(states: LiveState[]): LiveState[] {
   const latest = new Map<string, LiveState>();
   for (const state of states) {
-    const previous = latest.get(state.rowKey);
-    if (!previous || isNewerLiveState(state, previous)) latest.set(state.rowKey, state);
+    const key = liveStateIdentityKey(state);
+    const previous = latest.get(key);
+    if (!previous || isNewerLiveState(state, previous)) latest.set(key, state);
   }
   return [...latest.values()];
 }
