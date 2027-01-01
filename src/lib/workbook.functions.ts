@@ -155,8 +155,11 @@ export const paintEnvioBatch = createServerFn({ method: "POST" })
       const item = (raw ?? {}) as Partial<(typeof input.operations)[number]>;
       const operationId = typeof item.operationId === "string" ? item.operationId : "";
       if (!operationId.trim() || operationId.length > 240 || ids.has(operationId)) throw new Error(`La operación ${index + 1} del lote requiere un operationId único.`);
-      const identityField = (["day", "cliente", "mueble", "venta"] as const).find((field) => typeof item[field] !== "string" || !(item[field] as string).trim());
+      const identityField = (["day", "cliente", "mueble"] as const).find((field) => typeof item[field] !== "string" || !(item[field] as string).trim());
       if (identityField) throw new Error(`La operación ${index + 1} del lote no trae ${identityField}.`);
+      // La venta puede venir vacía (envíos sin número de venta): debe ser
+      // string, pero "" es válido; el script la usa como comodín.
+      if (typeof item.venta !== "string") throw new Error(`La operación ${index + 1} del lote no trae venta.`);
       // Defaults seguros: un `tagged`/`expectedTagged` ausente (JSON elimina
       // las claves undefined) se interpreta como false, nunca como error.
       item.tagged = item.tagged === true;
