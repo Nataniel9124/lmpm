@@ -457,6 +457,10 @@ function DepotAppContent({ initial, googleIdentity, onSignOut }: { initial: Summ
       syncHoldTimerRef.current = null;
       syncHoldTriggeredRef.current = true;
       setSyncHoldArmed(false);
+      // Vibración háptica breve al cumplirse el tiempo: confirma sin
+      // mirar la pantalla que la revisión se activó. navigator.vibrate
+      // existe en Android/Chromium; en iOS y escritorio no hace nada.
+      try { navigator.vibrate?.(35); } catch { /* sin soporte: ignorar */ }
       toggleReviewMode();
     }, 1500);
   }
