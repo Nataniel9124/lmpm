@@ -208,7 +208,22 @@ export async function loadSummary(fresh = false, wait = false): Promise<SummaryR
   return { ...metaOf(resolved.book, resolved), summary: summarize(resolved.book) };
 }
 
-export async function loadEnvioSnapshot(fresh = false): Promise<{ rows: Envio[]; syncVersion?: string }> {
+export async function loadEnvioSnapshot(fresh = false, day?: string): Promise<{ rows: Envio[]; syncVersion?: string }> {
+  // Con día pedido se lee SOLO ese día (?sheet=...&day=...): descargar el
+  // libro completo antes de pintar hacía cortar a Google por inactividad
+  // (exportBook_ lee todo). Sin día se mantiene la lectura completa.
+  if (day?.trim() && (await getScriptUrl())) {
+    const targeted = await readScriptSheet("envios", day, fresh);
+    if (targeted?.ok) {
+      const book = parseExport(targeted.text);
+      return { rows: book.envios, ...(targeted.version ? { syncVersion: targeted.version } : {}) };
+    }
+    if (targeted && !targeted.ok && !targeted.error.includes("aún no ofrece lectura por pestaña")) {
+      // Falla transitoria de la lectura dirigida: no caer al libro
+      // completo (lento) sin avisar; el caller muestra reintentar.
+      throw new Error(targeted.error);
+    }
+  }
   const resolved = await resolveBook(fresh, true);
   const syncVersion = resolved.syncVersion;
   return { rows: resolved.book.envios, ...(syncVersion ? { syncVersion } : {}) };

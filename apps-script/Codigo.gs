@@ -984,27 +984,169 @@ function pintarEnviosBatch_(data) {
     return { ok: false, error: "Hay otra sincronización en curso. Probá de nuevo." };
   }
   try {
+    // Optimización de tiempo: la hoja se lee UNA sola vez para todo el
+    // lote (antes: por operación se leían la hoja entera dos veces, más
+    // dayLabelsUntil_ dos veces, más flush por operación). Acá se buscan
+    // todas las filas en memoria, se pinta y se audita igual que
+    // pintarEnvio_ (mismos chequeos de identidad/esperado/idempotencia),
+    // y la tarea pesada de Armados (marcarCambio_) se difiere al final
+    // del tramo. Si Google corta igual, lo ya pintado quedó auditado y
+    // la reintentada con el mismo operationId devuelve idempotent.
+    var sheet = SpreadsheetApp.getActive().getSheetByName(ENVIO_SHEET_NAME_);
+    if (!sheet) return { ok: false, error: "No está la hoja " + ENVIO_SHEET_NAME_ + "." };
+    var auditSheet = auditSheet_();
+    var last = sheet.getLastRow();
+    if (last < 2) return { ok: false, error: "La hoja de envíos está vacía." };
+    var allValues = sheet.getRange(1, 1, last, 5).getDisplayValues();
+    var markerRows = sheet.getRange(1, 1, last, Math.min(3, sheet.getLastColumn())).getDisplayValues();
+    var dayLabels = {};
+    var currentDayLabel = "";
+    for (var mi = 0; mi < markerRows.length; mi++) {
+      var foundLabel = exportDayKey_(markerRows[mi].join(" "));
+      if (foundLabel) currentDayLabel = foundLabel;
+      if (currentDayLabel) dayLabels[mi + 1] = currentDayLabel;
+    }
+    var paintCache = {};
+    function paintStateCached_(rowNum) {
+      if (!paintCache[rowNum]) paintCache[rowNum] = envioPaintState_(sheet, rowNum);
+      return paintCache[rowNum];
+    }
+    function findStrictRow_(item) {
+      var expectedDay = exportDayKey_(item.day || "");
+      if (!expectedDay) return { error: "El lote requiere un día de envío válido." };
+      var clienteN = norm_(item.cliente);
+      var muebleN = norm_(item.mueble).slice(0, 80);
+      var transN = norm_(item.trans);
+      var ventaC = compact_(item.venta);
+      var matches = [];
+      for (var r = 2; r <= last; r++) {
+        if (norm_(dayLabels[r] || "") !== norm_(expectedDay)) continue;
+        if (envioIdentityMatches_(allValues[r - 1], item, clienteN, muebleN, transN, ventaC)) matches.push(r);
+      }
+      if (matches.length > 1) return { ambiguous: true };
+      return matches.length === 1 ? { row: matches[0] } : {};
+    }
     var results = operations.map(function (item) {
       try {
-        var result = pintarEnvio_(item, true);
-        var status = result.ok ? "applied" : result.notFound ? "notFound"
-          : result.superseded ? "superseded" : result.conflict ? "conflict" : "failed";
-        return {
-          operationId: String(item.operationId),
-          status: status,
-          ok: result.ok === true,
-          row: result.row,
-          color: result.color,
-          tagged: result.tagged,
-          revision: result.revision,
-          idempotent: result.idempotent === true,
-          overwritten: result.overwritten === true,
-          error: result.error,
+        var finish = function (result) {
+          var status = result.ok ? "applied" : result.notFound ? "notFound"
+            : result.superseded ? "superseded" : result.conflict ? "conflict" : "failed";
+          return {
+            operationId: String(item.operationId),
+            status: status,
+            ok: result.ok === true,
+            row: result.row,
+            color: result.color,
+            tagged: result.tagged,
+            revision: result.revision,
+            idempotent: result.idempotent === true,
+            overwritten: result.overwritten === true,
+            error: result.error,
+          };
         };
+        var strict = item.strictExpected === true;
+        var foundInfo = strict ? findStrictRow_(item) : (function () {
+          var requestedRow = Number(item.row) || 0;
+          var clienteN2 = norm_(item.cliente);
+          var muebleN2 = norm_(item.mueble).slice(0, 80);
+          var transN2 = norm_(item.trans);
+          var ventaC2 = compact_(item.venta);
+          if (requestedRow >= 2 && requestedRow <= last && envioIdentityMatches_(allValues[requestedRow - 1], item, clienteN2, muebleN2, transN2, ventaC2)) return { row: requestedRow };
+          var foundRows = [];
+          for (var rr = 2; rr <= last; rr++) {
+            if (envioIdentityMatches_(allValues[rr - 1], item, clienteN2, muebleN2, transN2, ventaC2)) foundRows.push(rr);
+          }
+          if (foundRows.length > 1) return { ambiguous: true };
+          return foundRows.length === 1 ? { row: foundRows[0] } : {};
+        })();
+        if (foundInfo.error) return finish({ ok: false, error: foundInfo.error });
+        if (foundInfo.ambiguous) return finish({ ok: false, conflict: true, ambiguous: true, error: "Hay más de una fila con la identidad de este envío; no se pintó ninguna." });
+        if (!foundInfo.row) return finish({ ok: false, notFound: true, error: "El envío cambió o fue eliminado. Actualizá la vista antes de editar." });
+        var found = foundInfo.row;
+        var operationId = String(item.operationId || "").trim().slice(0, 240);
+        var previousAuditRow = operationId ? findAuditRow_(auditSheet, operationId) : 0;
+        var prior = null;
+        if (previousAuditRow) prior = auditSheet.getRange(previousAuditRow, 1, 1, 15).getValues()[0];
+        var venta = compact_(item.venta);
+        var cliente = norm_(item.cliente);
+        var mueble = norm_(item.mueble).slice(0, 80);
+        var trans = norm_(item.trans);
+        var expectedDay2 = strict ? exportDayKey_(item.day || "") : "";
+        var previousPaint = paintStateCached_(found);
+        if (previousAuditRow) {
+          var sameAuditPayload = compact_(prior[6]) === venta && norm_(prior[7]) === cliente
+            && norm_(prior[8]).slice(0, 80) === mueble && norm_(prior[9]) === trans
+            && (strict !== true || norm_(prior[5]) === norm_(expectedDay2))
+            && (prior[12] || null) === (item.color || null) && (prior[13] === true) === (item.tagged === true);
+          if (!sameAuditPayload) {
+            return finish({ ok: false, conflict: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(versionRevision_() || 0), error: "El operationId ya existe con un contenido distinto." });
+          }
+          var auditStatus = String(prior[3]);
+          var desiredAlreadyApplied = previousPaint.color === (prior[12] || null) && previousPaint.tagged === (prior[13] === true);
+          if (desiredAlreadyApplied) {
+            if (auditStatus !== "CONFIRMADA") finishAudit_(auditSheet, previousAuditRow, "CONFIRMADA", found);
+            return finish({ ok: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(versionRevision_() || 0), idempotent: true });
+          }
+          if (auditStatus === "CONFIRMADA") {
+            return finish({ ok: false, conflict: true, superseded: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(versionRevision_() || 0), error: "Esta operación ya fue confirmada pero quedó superada por una acción posterior." });
+          }
+          var auditBeforeStillCurrent = previousPaint.color === (prior[10] || null) && previousPaint.tagged === (prior[11] === true);
+          if (!auditBeforeStillCurrent || auditStatus === "CONFLICTO") {
+            finishAudit_(auditSheet, previousAuditRow, "CONFLICTO", found);
+            return finish({ ok: false, conflict: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(versionRevision_() || 0), error: "Esta repetición quedó superada por una acción posterior. Realizá una nueva acción para volver a aplicar el estado." });
+          }
+        }
+        var overwritten =
+          (item.expectedColor !== undefined && previousPaint.color !== (item.expectedColor || null)) ||
+          (item.expectedTagged !== undefined && previousPaint.tagged !== Boolean(item.expectedTagged));
+        if (strict && overwritten) {
+          return finish({ ok: false, conflict: true, row: found, operationId: operationId, color: previousPaint.color, tagged: previousPaint.tagged, revision: Number(versionRevision_() || 0), error: "Sheets cambió desde la lectura base; el pedido requiere resolver el conflicto." });
+        }
+        var auditRow = previousAuditRow || appendAuditStarted_(auditSheet, {
+          operationId: operationId || Utilities.getUuid(),
+          actor: String(item.actor || "usuario").trim().replace(/\s+/g, " ").slice(0, 254) || "usuario",
+          row: found,
+          day: dayLabels[found] || "",
+          venta: venta,
+          cliente: String(item.cliente || "").slice(0, 160),
+          mueble: String(item.mueble || "").slice(0, 1000),
+          trans: String(item.trans || "").slice(0, 160),
+          beforeColor: previousPaint.color || null,
+          beforeTagged: previousPaint.tagged === true,
+          afterColor: item.color || null,
+          afterTagged: item.tagged === true,
+        });
+        operationId = String(auditSheet.getRange(auditRow, 1).getValue());
+        sheet.getRange(found, 2).setFontColor(item.muebleColor || null);
+        sheet.getRange(found, 1).setFontColor(item.nombreColor || null);
+        SpreadsheetApp.flush();
+        var nextPaint = envioPaintState_(sheet, found);
+        paintCache[found] = nextPaint;
+        finishAudit_(auditSheet, auditRow, "CONFIRMADA", found);
+        registrarEventoFila_(sheet, found, previousPaint, nextPaint);
+        return finish({
+          ok: true,
+          row: found,
+          operationId: operationId,
+          overwritten: overwritten,
+          color: nextPaint.color || null,
+          tagged: nextPaint.tagged === true,
+          revision: Number(versionRevision_() || 0),
+        });
       } catch (error) {
         return { operationId: String(item.operationId), status: "failed", ok: false, error: String(error) };
       }
     });
+    // Una sola vez por tramo (antes: por operación, leyendo toda la
+    // pestaña de Armados): bump de revisión + baseline de Armados +
+    // invalidación de caché. Se hace después de pintar/auditar todo, y
+    // solo si hubo al menos un pintado real: una reintentada 100%
+    // idempotente no debe mover la revisión de la hoja.
+    var anyRealPaint = results.some(function (r) { return r.status === "applied" && r.idempotent !== true; });
+    if (anyRealPaint) {
+      try { marcarCambio(); } catch (error) {}
+      try { invalidarCache_(); } catch (error) {}
+    }
     return { ok: true, results: results };
   } finally {
     try { lock.releaseLock(); } catch (error) {}

@@ -29,11 +29,11 @@ export const fetchSheet = createServerFn({ method: "POST" })
   });
 
 export const fetchEnvioSnapshot = createServerFn({ method: "POST" })
-  .validator((input: AuthData<{ fresh?: boolean }>) => input)
+  .validator((input: AuthData<{ fresh?: boolean; day?: string }>) => input)
   .handler(async ({ data }): Promise<{ rows: Envio[]; syncVersion?: string }> => {
     await requireAuthorizedGoogleToken(data.authToken);
     const { loadEnvioSnapshot } = await import("./workbook.server.ts");
-    return loadEnvioSnapshot(Boolean(data.fresh));
+    return loadEnvioSnapshot(Boolean(data.fresh), typeof data.day === "string" && data.day.trim() ? data.day : undefined);
   });
 
 export const fetchPresence = createServerFn({ method: "POST" })
