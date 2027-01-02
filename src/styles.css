@@ -685,6 +685,18 @@
   color: #fecaca;
 }
 
+/* En modo oscuro, los pedidos con estado usan fondos claros de estado:
+   la letra blanca del tema se pierde sobre ellos. Solo en esas filas/
+   tarjetas el texto pasa a negro; sin estado conserva el color del tema
+   (blanco en oscuro). Los badges con fondo propio quedan excluidos. */
+:root[data-theme="dark"] .envio-con-estado {
+  color: #17201b;
+}
+
+:root[data-theme="dark"] .envio-con-estado :is(p, span, strong, td, div):not(.bg-deposito):not(.bg-ink):not(.bg-swatch-cancelado):not(.bg-swatch-separado):not([data-rotulo]) {
+  color: #17201b;
+}
+
 .notification-card-main {
   display: flex;
   min-width: 0;

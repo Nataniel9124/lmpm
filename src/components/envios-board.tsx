@@ -1790,7 +1790,7 @@ export function EnviosBoard({
                   open(row);
                 }
               }}
-              className={`relative cursor-pointer rounded-xl border border-line p-3 pb-11 transition-[transform,colors] ${isRetiro(row) ? "bg-gray-500/40" : mark?.soft ?? "bg-card"} ${selected === row.key ? "outline outline-2 outline-deposito" : "hover:brightness-95"}`}
+              className={`relative cursor-pointer rounded-xl border border-line p-3 pb-11 transition-[transform,colors] ${isRetiro(row) ? "bg-gray-500/40" : mark?.soft ?? "bg-card"} ${mark && !isRetiro(row) ? "envio-con-estado" : ""} ${selected === row.key ? "outline outline-2 outline-deposito" : "hover:brightness-95"}`}
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
@@ -1852,7 +1852,7 @@ export function EnviosBoard({
                       <td colSpan={packing ? 7 : 6} className="px-3 py-2 text-sm font-bold">{band ? `${band} · ${row.trans}` : `Sin separar · ${row.trans}`}</td>
                     </tr>
                   ) : null}
-                  <tr data-envio={row.key} {...holdHandlers(row)} {...swipeHandlers(row)} onClick={() => handleRowClick(row)} className={`cursor-pointer border-t border-line transition-[transform,colors] ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : row.color ? markById(row.color)?.soft : ""} ${selected === row.key ? "outline outline-deposito" : ""} ${row.key === peekRecentKey ? "outline outline-2 outline-deposito" : ""}`}>
+                  <tr data-envio={row.key} {...holdHandlers(row)} {...swipeHandlers(row)} onClick={() => handleRowClick(row)} className={`cursor-pointer border-t border-line transition-[transform,colors] ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : row.color ? markById(row.color)?.soft : ""} ${row.color && markById(row.color) && !isRetiro(row) ? "envio-con-estado" : ""} ${selected === row.key ? "outline outline-deposito" : ""} ${row.key === peekRecentKey ? "outline outline-2 outline-deposito" : ""}`}>
                     {packing ? (
                       <td className="px-3 py-2">
                         <PackMark
@@ -1888,7 +1888,7 @@ export function EnviosBoard({
           return (
             <Fragment key={row.key}>
               {split ? <p className="rounded-xl bg-deposito-soft px-3 py-2 text-sm font-bold">{band ? `${band} · ${row.trans}` : `Sin separar · ${row.trans}`}</p> : null}
-              <div data-envio={row.key} {...holdHandlers(row)} {...swipeHandlers(row)} onClick={() => handleRowClick(row)} className={`relative cursor-pointer rounded-xl border p-3 pb-11 text-left transition-[transform,colors] ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : mark?.soft ?? "bg-card"} ${row.key === peekRecentKey ? "outline outline-2 outline-deposito" : ""}`}>
+              <div data-envio={row.key} {...holdHandlers(row)} {...swipeHandlers(row)} onClick={() => handleRowClick(row)} className={`relative cursor-pointer rounded-xl border p-3 pb-11 text-left transition-[transform,colors] ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : mark?.soft ?? "bg-card"} ${mark && !isRetiro(row) ? "envio-con-estado" : ""} ${row.key === peekRecentKey ? "outline outline-2 outline-deposito" : ""}`}>
                 <span className={`mb-2 block h-2 w-16 rounded-sm ${mark?.swatch ?? "bg-line"}`} />
                 <div className="flex items-start justify-between gap-2">
                   <p className="font-bold">
