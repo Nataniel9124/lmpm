@@ -27,6 +27,8 @@ export function extractSku(value: string): string {
 }
 
 const BULTO_RULES: Array<{ match: RegExp; bultos: number }> = [
+  // Todo despensero es 1 bulto, sea cual sea el color/SKU (MO-10310/10311/10312/10335...).
+  { match: /\bDESPENSERO\b/i, bultos: 1 },
   { match: /\bMO[\s\-_]*10312\b/i, bultos: 1 },
   { match: /\bMA[-_]5601[01]\b/i, bultos: 3 },
   { match: /PLACARD\s+ART\.?\s*24\s+PACK/i, bultos: 2 },
@@ -48,7 +50,10 @@ export function bultosForMueble(value: string): number {
 
 function productSegments(value: string): string[] {
   const text = clean(value);
-  const skuMatches = [...text.matchAll(/\b(?:SKU\s*[:]?\s*)?(MO[\s\-_]*10312|[A-Za-z]{2,}[-_][A-Za-z0-9]+)\b/gi)];
+  // Solo partir con dos SKU de producto reales (prefijo SKU:, guion seguido
+  // de digitos tipo MO-10312, o especiales). Una palabra con guion tipo
+  // BLANCO-VENEZIA (color compuesto) no es un SKU y antes duplicaba el conteo.
+  const skuMatches = [...text.matchAll(/\b(?:SKU\s*[:]?\s*(?:MO[\s\-_]*10312|[A-Za-z]{2,}[-_][A-Za-z0-9]+)|MO[\s\-_]*10312|[A-Za-z]{2,}-\d[A-Za-z0-9]*|C160BL|OR[-_]?3122|LIBE\s*(?:30|40)\s*(?:BL|N))\b/gi)];
   if (skuMatches.length < 2) return text ? [text] : [];
   return skuMatches.map((match, index) => {
     const start = index === 0 ? 0 : (match.index ?? 0);

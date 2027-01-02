@@ -10,6 +10,22 @@ test("una medida 80x190 no se interpreta como cantidad", () => {
   assert.equal(quantityFromMueble("COLCHON 80x190"), 0);
 });
 
+test("todo despensero cuenta 1 bulto aunque el color compuesto parezca un SKU", () => {
+  for (const value of [
+    "MO-10312 - DESPENSERO 1.70 MTS 4 PTS - BLANCO-VENEZIA",
+    "MO-10311 - DESPENSERO 1.70 MTS 4 PTS BLANCO-MALTA",
+    "MO-10310 - DESPENSERO 1.70 MTS 4 PTS BLANCO-AVELLANA",
+    "MO-10335 - DESPENSERO 1.70 MTS 4 PTS - BLANCO",
+    "MO 10312 - DESPENSERO 1.70 MTS 4 PTS - BLANCO-VENEZIA",
+    "DESPENSERO 1.70 MTS 4 PTS - BLANCO-VENEZIA",
+  ]) {
+    assert.equal(bultosForMueble(value), 1, value);
+    assert.equal(quantityFromMueble(value), 1, value);
+    assert.equal(mueblesFromMueble(value), 1, value);
+  }
+  assert.equal(quantityFromMueble("2X MO-10312 - DESPENSERO 1.70 MTS 4 PTS - BLANCO-VENEZIA"), 2);
+});
+
 test("MO 10312 cuenta siempre 1 bulto en todas sus variantes de escritura", () => {
   for (const value of [
     "MO-10312",
