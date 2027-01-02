@@ -697,6 +697,13 @@
   color: #17201b;
 }
 
+/* Mismo criterio para los filtros por estado y los chips del historial de
+   cambios: en oscuro usan los fondos claros de estado, así que su letra
+   debe ser negra para distinguirse. Sin estado no se aplica la clase. */
+:root[data-theme="dark"] .filtro-con-estado {
+  color: #17201b;
+}
+
 .notification-card-main {
   display: flex;
   min-width: 0;

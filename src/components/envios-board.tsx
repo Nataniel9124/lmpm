@@ -164,6 +164,35 @@ export function EnviosBoard({
     const timer = window.setTimeout(() => setNotice(null), 6000);
     return () => window.clearTimeout(timer);
   }, [notice]);
+  // Igual que el aviso general: el resultado de sincronizar tampoco queda
+  // permanente. Desaparece solo a los 6 s o con un deslizamiento lateral.
+  const syncFeedbackSwipeRef = useRef<{ startX: number; startY: number } | null>(null);
+  const [syncFeedbackOffset, setSyncFeedbackOffset] = useState(0);
+  function onSyncFeedbackTouchStart(event: React.TouchEvent) {
+    const touch = event.touches[0];
+    if (!touch) return;
+    syncFeedbackSwipeRef.current = { startX: touch.clientX, startY: touch.clientY };
+  }
+  function onSyncFeedbackTouchMove(event: React.TouchEvent) {
+    const start = syncFeedbackSwipeRef.current;
+    if (!start) return;
+    const touch = event.touches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.startX;
+    const dy = touch.clientY - start.startY;
+    if (Math.abs(dx) >= Math.abs(dy)) setSyncFeedbackOffset(dx);
+  }
+  function onSyncFeedbackTouchEnd(event: React.TouchEvent) {
+    const start = syncFeedbackSwipeRef.current;
+    syncFeedbackSwipeRef.current = null;
+    setSyncFeedbackOffset(0);
+    if (!start) return;
+    const touch = event.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.startX;
+    const dy = touch.clientY - start.startY;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy)) setSyncFeedback(null);
+  }
   function onNoticeTouchStart(event: React.TouchEvent) {
     const touch = event.touches[0];
     if (!touch) return;
@@ -216,6 +245,11 @@ export function EnviosBoard({
   const syncPendingPaintActionRef = useRef<() => void>(() => undefined);
   const [syncingBatch, setSyncingBatch] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
+  useEffect(() => {
+    if (!syncFeedback) return;
+    const timer = window.setTimeout(() => setSyncFeedback(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [syncFeedback]);
   const [resolvingConflicts, setResolvingConflicts] = useState<Set<string>>(new Set());
   const [discardingKeys, setDiscardingKeys] = useState<Set<string>>(new Set());
   const [confirmDiscardKey, setConfirmDiscardKey] = useState<string | null>(null);
@@ -1589,7 +1623,7 @@ export function EnviosBoard({
         {untaggedUnits > 0 ? <button type="button" aria-pressed={summaryFilter === "sin-etiquetar"} onClick={() => toggleSummaryFilter("sin-etiquetar")} className={`flex min-h-11 items-center rounded-lg px-3 font-bold transition-colors ${summaryFilter === "sin-etiquetar" ? "bg-deposito text-paper ring-2 ring-deposito ring-offset-1" : "bg-paper"}`}><strong className="mr-1">{untaggedUnits}</strong> Sin etiquetar</button> : null}
         {taggedUnits > 0 ? <button type="button" aria-pressed={summaryFilter === "etiquetados"} onClick={() => toggleSummaryFilter("etiquetados")} className={`flex min-h-11 items-center rounded-lg px-3 font-bold transition-colors ${summaryFilter === "etiquetados" ? "bg-deposito text-paper ring-2 ring-deposito ring-offset-1" : "bg-deposito-soft"}`}><strong className="mr-1">{taggedUnits}</strong> Etiquetados</button> : null}
         {[...stateCounts].sort((a, b) => (a.id === "separado" ? -1 : b.id === "separado" ? 1 : 0)).map((state) => (
-          <button key={state.id} type="button" aria-pressed={summaryFilter === state.id} onClick={() => toggleSummaryFilter(state.id)} className={`flex min-h-11 items-center gap-2 rounded-lg px-3 transition-colors ${state.soft} ${summaryFilter === state.id ? "ring-2 ring-deposito ring-offset-1" : ""}`}>
+          <button key={state.id} type="button" aria-pressed={summaryFilter === state.id} onClick={() => toggleSummaryFilter(state.id)} className={`filtro-con-estado flex min-h-11 items-center gap-2 rounded-lg px-3 transition-colors ${state.soft} ${summaryFilter === state.id ? "ring-2 ring-deposito ring-offset-1" : ""}`}>
             <span className={`size-3 shrink-0 rounded-sm ${state.swatch}`} aria-hidden="true" />
             <span>{state.label}</span>
             <strong>{state.units}</strong>
@@ -1641,7 +1675,7 @@ export function EnviosBoard({
               {recentPeekRow.venta ? <p className="text-sm text-muted">Venta {recentPeekRow.venta}</p> : null}
             </div>
             <div className="flex items-center gap-2">
-              <span className={`rounded-full border px-3 py-1 text-sm font-bold ${currentMark?.soft ?? "bg-paper"} ${currentMark?.ink ?? "text-ink"}`} style={{ borderColor: currentMark?.sheet ?? "#d1d5db" }}>
+              <span className={`rounded-full border px-3 py-1 text-sm font-bold ${currentMark?.soft ?? "bg-paper"} ${currentMark?.ink ?? "text-ink"} ${currentMark ? "filtro-con-estado" : ""}`} style={{ borderColor: currentMark?.sheet ?? "#d1d5db" }}>
                 Estado: {currentMark?.label ?? "Sin estado"}{recentPeekRow.tagged ? " · Etiquetado" : ""}
               </span>
               <button type="button" onClick={() => setPeekRecentKey(null)} className="min-h-10 rounded-lg border border-line px-3 text-sm font-bold">Volver al listado</button>
@@ -1682,7 +1716,7 @@ export function EnviosBoard({
                 <p className="mt-1 font-bold">{latest.cliente} · {latest.mueble}</p>
                 <p className="text-sm text-muted">Día {latest.day}{latest.venta ? ` · Venta ${latest.venta}` : ""}{latest.sheetRow ? ` · Fila ${latest.sheetRow}` : ""}</p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <span className={`inline-flex rounded-lg border-2 px-2 py-1 text-sm font-bold ${latestMark?.soft ?? "bg-card"} ${latestMark?.ink ?? "text-ink"}`} style={{ borderColor: latestMark?.sheet ?? "#d1d5db" }}>
+                  <span className={`inline-flex rounded-lg border-2 px-2 py-1 text-sm font-bold ${latestMark?.soft ?? "bg-card"} ${latestMark?.ink ?? "text-ink"} ${latestMark ? "filtro-con-estado" : ""}`} style={{ borderColor: latestMark?.sheet ?? "#d1d5db" }}>
                     {labelFor(latest.beforeColor)} → {labelFor(latest.afterColor)}{latest.beforeTagged !== latest.afterTagged ? ` · etiquetado ${latest.afterTagged ? "activado" : "quitado"}` : ""}
                   </span>
                   <span className="text-xs text-muted">{new Date(latest.at).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" })}</span>
@@ -1706,7 +1740,7 @@ export function EnviosBoard({
                     const itemCanUndo = item.status === "confirmado" && item.day === chosen && row?.color === item.afterColor && row.tagged === item.afterTagged;
                     const itemMark = markById(item.afterColor);
                     return <li key={item.operationId} className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-sm ${item.kind === "undo" ? "border-deposito/60 bg-deposito-soft/60" : item.kind === "redo" ? "border-line bg-card" : "border-line bg-paper"}`}>
-                      <span className="min-w-0 flex-1"><strong>{item.cliente}</strong> · {item.mueble}<span className="mt-1 block text-xs text-muted">Día {item.day}{item.venta ? ` · Venta ${item.venta}` : ""} · {item.kind === "undo" ? "Retroceso (deshacer)" : item.kind === "redo" ? "Rehecho (avanzar)" : item.status === "confirmado" ? "Confirmado" : item.status === "verificando" ? "Verificando" : item.status === "fallido" ? "No confirmado" : "Guardando"}</span><span className={`mt-2 inline-flex rounded-lg border-2 px-2 py-1 text-xs font-bold ${itemMark?.soft ?? "bg-card"} ${itemMark?.ink ?? "text-ink"}`} style={{ borderColor: itemMark?.sheet ?? "#d1d5db" }}>{labelFor(item.beforeColor)} → {labelFor(item.afterColor)}{item.beforeTagged !== item.afterTagged ? ` · etiquetado ${item.afterTagged ? "activado" : "quitado"}` : ""}</span></span>
+                      <span className="min-w-0 flex-1"><strong>{item.cliente}</strong> · {item.mueble}<span className="mt-1 block text-xs text-muted">Día {item.day}{item.venta ? ` · Venta ${item.venta}` : ""} · {item.kind === "undo" ? "Retroceso (deshacer)" : item.kind === "redo" ? "Rehecho (avanzar)" : item.status === "confirmado" ? "Confirmado" : item.status === "verificando" ? "Verificando" : item.status === "fallido" ? "No confirmado" : "Guardando"}</span><span className={`mt-2 inline-flex rounded-lg border-2 px-2 py-1 text-xs font-bold ${itemMark?.soft ?? "bg-card"} ${itemMark?.ink ?? "text-ink"} ${itemMark ? "filtro-con-estado" : ""}`} style={{ borderColor: itemMark?.sheet ?? "#d1d5db" }}>{labelFor(item.beforeColor)} → {labelFor(item.afterColor)}{item.beforeTagged !== item.afterTagged ? ` · etiquetado ${item.afterTagged ? "activado" : "quitado"}` : ""}</span></span>
                       <span className="flex gap-2">
                         {item.day === chosen && row ? <button type="button" onClick={() => {
                           setSelectedSku("");
@@ -1724,7 +1758,7 @@ export function EnviosBoard({
         );
       })() : null}
       {notice ? <p role="status" onTouchStart={onNoticeTouchStart} onTouchMove={onNoticeTouchMove} onTouchEnd={onNoticeTouchEnd} onTouchCancel={onNoticeTouchEnd} style={noticeSwipeOffset ? { transform: `translateX(${noticeSwipeOffset}px)` } : undefined} className="touch-pan-y select-none rounded-xl bg-alert-soft px-3 py-2 text-sm text-alert">{notice}</p> : null}
-      {syncFeedback ? <p role="status" className={`rounded-xl px-3 py-2 text-sm font-semibold ${syncFeedback.startsWith("No se confirmó") || syncFeedback.startsWith("No se sincronizó") ? "bg-alert-soft text-alert" : "bg-deposito-soft text-deposito"}`}>{syncFeedback}</p> : null}
+      {syncFeedback ? <p role="status" onTouchStart={onSyncFeedbackTouchStart} onTouchMove={onSyncFeedbackTouchMove} onTouchEnd={onSyncFeedbackTouchEnd} onTouchCancel={onSyncFeedbackTouchEnd} style={syncFeedbackOffset ? { transform: `translateX(${syncFeedbackOffset}px)` } : undefined} className={`touch-pan-y select-none rounded-xl px-3 py-2 text-sm font-semibold ${syncFeedback.startsWith("No se confirmó") || syncFeedback.startsWith("No se sincronizó") ? "bg-alert-soft text-alert" : "bg-deposito-soft text-deposito"}`}>{syncFeedback}</p> : null}
       {reviewMode ? (
         <PendingReviewModal
           rows={pendingRows}

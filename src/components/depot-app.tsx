@@ -1740,6 +1740,40 @@ function ArmadosView({
   const [draft, setDraft] = useState<Record<string, { separado: string; estado: string }>>({});
   const [saving, setSaving] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState<string | null>(null);
+  // Ningún aviso informativo queda permanente: desaparece solo a los 6 s
+  // o con un deslizamiento lateral del usuario.
+  const noticeSwipeRef = useRef<{ startX: number; startY: number } | null>(null);
+  const [noticeSwipeOffset, setNoticeSwipeOffset] = useState(0);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+  function onArmadoNoticeTouchStart(event: ReactTouchEvent) {
+    const touch = event.touches[0];
+    if (!touch) return;
+    noticeSwipeRef.current = { startX: touch.clientX, startY: touch.clientY };
+  }
+  function onArmadoNoticeTouchMove(event: ReactTouchEvent) {
+    const start = noticeSwipeRef.current;
+    if (!start) return;
+    const touch = event.touches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.startX;
+    const dy = touch.clientY - start.startY;
+    if (Math.abs(dx) >= Math.abs(dy)) setNoticeSwipeOffset(dx);
+  }
+  function onArmadoNoticeTouchEnd(event: ReactTouchEvent) {
+    const start = noticeSwipeRef.current;
+    noticeSwipeRef.current = null;
+    setNoticeSwipeOffset(0);
+    if (!start) return;
+    const touch = event.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.startX;
+    const dy = touch.clientY - start.startY;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy)) setNotice(null);
+  }
   const draftRef = useRef(draft);
   const revisionsRef = useRef(new Map<string, number>());
   const confirmedValuesRef = useRef(new Map<string, { separado: string; estado: string }>());
@@ -1934,7 +1968,7 @@ function ArmadosView({
         ))}
       </div>
 
-      {notice ? <p className="rounded-xl bg-alert-soft px-3 py-2 text-sm text-alert">{notice}</p> : null}
+      {notice ? <p role="status" onTouchStart={onArmadoNoticeTouchStart} onTouchMove={onArmadoNoticeTouchMove} onTouchEnd={onArmadoNoticeTouchEnd} onTouchCancel={onArmadoNoticeTouchEnd} style={noticeSwipeOffset ? { transform: `translateX(${noticeSwipeOffset}px)` } : undefined} className="touch-pan-y select-none rounded-xl bg-alert-soft px-3 py-2 text-sm text-alert">{notice}</p> : null}
       {shown.map((row) => {
         const key = keyOf(row);
         const separado = row.separado.trim().toLocaleUpperCase("es") === "SI" ? "SI" : "NO";
