@@ -452,3 +452,19 @@ test("Envíos aplica los separadores también al completar una lectura parcial",
   assert.ok(zippinOrder);
   assert.equal(transporteVista(zippinOrder), "ZIPPIN · PEDIDOS DEL (28/12)");
 });
+
+test("la nota de la columna F se lee en parseExport y no confunde marcadores @@", () => {
+  const csv = [
+    "--- Sheet: ENVIOS INTERIOR ---",
+    '"LUNES 28 DE DICIEMBRE","","","","","","","","","","@@ROW:99"',
+    '"CLIENTE UNO","MO-10312 DESPENSERO 1.70 MTS","ME","","123456","Dejar en porteria","@@COLOR:m=;n=","@@ROW:2"',
+    '"CLIENTE DOS","MO-10335 ROPERO","ME","","123457","","@@ROW:3"',
+  ].join("\n");
+  const book = parseExport(csv);
+  const conNota = book.envios.find((envio) => envio.sheetRow === 2);
+  assert.ok(conNota);
+  assert.equal(conNota.nota, "Dejar en porteria");
+  const sinNota = book.envios.find((envio) => envio.sheetRow === 3);
+  assert.ok(sinNota);
+  assert.equal(sinNota.nota ?? "", "");
+});

@@ -1,7 +1,7 @@
 import { useServerFn } from "@tanstack/react-start";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check, RotateCcw, X } from "lucide-react";
-import { fetchEnvioSnapshot, paintEnvioBatch } from "@/lib/workbook.functions";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check, Redo2, RotateCcw, StickyNote, Undo2, X } from "lucide-react";
+import { fetchEnvioSnapshot, paintEnvioBatch, saveEnvioNota } from "@/lib/workbook.functions";
 import { getAuthorizedGoogleIdToken } from "@/lib/firebase.runtime";
 import { MARKS, envioIdentityKey, envioKey, markById } from "@/lib/marks";
 import { dayStamp, extractSku, furnitureSkuItems, isPieceOrder, mueblesFromMueble, quantityFromMueble, skuCategoryRank, skuCategorySortLabel, skuKey, todaySheetDay, transporteVista, workWeekDays } from "@/lib/parse-workbook";
@@ -10,6 +10,8 @@ import { compactContextVisibilityAfterScroll } from "@/lib/ui-gestures";
 import { listenTransportDispatches, liveStateIdForRow, publishTransportDispatch } from "@/lib/firebase-sync";
 import { batchResultSummary, planPendingPaints, type PendingPaintState, type SheetPaintSnapshot } from "@/lib/paint-sync";
 import { matchesFrozenFilter, matchesSummaryFilter } from "@/lib/frozen-filter";
+import { canRedo as stackCanRedo, canUndo as stackCanUndo, createHistoryStack, popRedoStep, popUndoStep, pushHistoryStep, type HistoryStack } from "@/lib/history-stack";
+import { applySwipe, classifySwipe, swipeOffset, type SwipeMemory } from "@/lib/swipe-cycle";
 
 const ROTULO_KEY = "pys-rotulado";
 
@@ -54,6 +56,7 @@ type ViewRow = {
   color: string | null;
   tagged: boolean;
   sheetRow: number;
+  nota: string;
 };
 
 type RecentChange = {
@@ -70,6 +73,8 @@ type RecentChange = {
   afterTagged: boolean;
   status: "pendiente" | "verificando" | "confirmado" | "fallido";
   at: number;
+  /** "undo"/"redo" marcan los retrocesos registrados en el historial. */
+  kind?: "normal" | "undo" | "redo";
 };
 
 export type EnviosSheetSyncStatus = {
@@ -135,6 +140,7 @@ export function EnviosBoard({
 }) {
   const loadEnvioSnapshot = useServerFn(fetchEnvioSnapshot);
   const paintBatch = useServerFn(paintEnvioBatch);
+  const saveNota = useServerFn(saveEnvioNota);
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const [summaryFilter, setSummaryFilter] = useState("todos");
   const [frozenKeys, setFrozenKeys] = useState<Set<string> | null>(null);
@@ -185,6 +191,21 @@ export function EnviosBoard({
   const [peekRecentKey, setPeekRecentKey] = useState<string | null>(null);
   const [dayRailCollapsed, setDayRailCollapsed] = useState(false);
   const [savingKeys, setSavingKeys] = useState<Set<string>>(new Set());
+  // Undo/Redo hasta 10 pasos (punto 4). La pila vive en un ref y un
+  // contador de versión fuerza el re-render de los botones.
+  const historyRef = useRef<HistoryStack>(createHistoryStack());
+  const [, setHistoryVersion] = useState(0);
+  const refreshHistory = () => setHistoryVersion((value) => value + 1);
+  // Memoria de los ciclos de swipe por fila (punto 5): color base de
+  // derecha y color previo a naranja de izquierda. Solo de sesión.
+  const swipeMemoryRef = useRef(new Map<string, SwipeMemory>());
+  const swipeGestureRef = useRef<{ key: string; startX: number; startY: number; pointerId: number } | null>(null);
+  const [swipeOffsetKey, setSwipeOffsetKey] = useState<string | null>(null);
+  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  // Notas guardadas en esta sesión (optimistas) hasta que la hoja las
+  // vuelva a traer al sincronizar (punto 6).
+  const [notasLocales, setNotasLocales] = useState<Record<string, string>>({});
+  const [savingNotaKey, setSavingNotaKey] = useState<string | null>(null);
   const publishQueueRef = useRef(new Map<string, Promise<number | null>>());
   const publishedRevisionRef = useRef(new Map<string, number>());
   const syncPendingPaintActionRef = useRef<() => void>(() => undefined);
@@ -366,9 +387,10 @@ export function EnviosBoard({
         color: local ? local.color : sheetColor,
         tagged: local ? local.tagged : row.etiquetadoHoja,
         sheetRow: row.sheetRow,
+        nota: notasLocales[key] ?? row.nota ?? "",
       } satisfies ViewRow;
     });
-  }, [page.rows, pending]);
+  }, [page.rows, pending, notasLocales]);
 
   const repeatedScope = viewed;
 
@@ -553,7 +575,7 @@ export function EnviosBoard({
     return { revision, operationId, baseColor, baseTagged, baseSheetRevision };
   }
 
-  function persist(row: ViewRow, color: string | null, tagged: boolean) {
+  function persist(row: ViewRow, color: string | null, tagged: boolean, origin: { kind?: "normal" | "undo" | "redo" } = {}) {
     if (isRetiro(row)) return;
     if (row.source.liveStatus === "conflicto") {
       setNotice("Este envío tiene un conflicto con Sheets. Elegí primero si conservar el estado de la app o aceptar el de la hoja.");
@@ -586,8 +608,22 @@ export function EnviosBoard({
       afterTagged: tagged,
       status: "pendiente",
       at: Date.now(),
+      kind: origin.kind ?? "normal",
     };
     updateRecentChange(recentChange);
+    // Los cambios normales entran a la pila Undo/Redo; los retrocesos ya
+    // movieron el cursor en undoCurrent/redoCurrent y no se duplican.
+    if (!origin.kind || origin.kind === "normal") {
+      historyRef.current = pushHistoryStep(historyRef.current, {
+        operationId,
+        rowKey: row.key,
+        beforeColor: row.color,
+        beforeTagged: row.tagged,
+        afterColor: color,
+        afterTagged: tagged,
+      });
+      refreshHistory();
+    }
     const changedStatus = row.color !== color;
     const changedTagged = row.tagged !== tagged;
     const priorTask = publishQueueRef.current.get(row.identityKey) ?? Promise.resolve(null);
@@ -1210,6 +1246,106 @@ export function EnviosBoard({
     persist(current, change.beforeColor, change.beforeTagged);
   }
 
+  // Undo/Redo encadenable hasta 10 pasos (punto 4). El retroceso se
+  // registra visualmente en el historial como kind "undo"/"redo".
+  function undoCurrent() {
+    const { stack, step } = popUndoStep(historyRef.current);
+    if (!step) return;
+    const current = viewed.find((row) => row.key === step.rowKey);
+    if (!current || current.color !== step.afterColor || current.tagged !== step.afterTagged) {
+      setNotice("No se puede retroceder: otro cambio modificó este pedido. Actualizá la vista para ver su estado actual.");
+      onRefresh(true);
+      return;
+    }
+    historyRef.current = stack;
+    refreshHistory();
+    persist(current, step.beforeColor, step.beforeTagged, { kind: "undo" });
+    setNotice("Cambio retrocedido. Podés rehacerlo con Avanzar en el historial.");
+  }
+
+  function redoCurrent() {
+    const { stack, step } = popRedoStep(historyRef.current);
+    if (!step) return;
+    const current = viewed.find((row) => row.key === step.rowKey);
+    if (!current || current.color !== step.beforeColor || current.tagged !== step.beforeTagged) {
+      setNotice("No se puede avanzar: otro cambio modificó este pedido. Actualizá la vista para ver su estado actual.");
+      onRefresh(true);
+      return;
+    }
+    historyRef.current = stack;
+    refreshHistory();
+    persist(current, step.afterColor, step.afterTagged, { kind: "redo" });
+    setNotice("Cambio rehecho.");
+  }
+
+  // Guardar nota en la columna F (punto 6): optimista en la UI, escritura
+  // directa a Sheets vía Apps Script. Si falla, se revierte lo optimista.
+  async function saveRowNota(row: ViewRow, texto: string) {
+    const limpia = texto.replace(/\s+/g, " ").trim().slice(0, 500);
+    const previous = notasLocales[row.key] ?? row.source.nota ?? "";
+    setNotasLocales((current) => ({ ...current, [row.key]: limpia }));
+    setSavingNotaKey(row.key);
+    try {
+      const authToken = await getAuthorizedGoogleIdToken();
+      const result = await saveNota({ data: { authToken, row: row.sheetRow, cliente: row.cliente, mueble: row.mueble, trans: row.trans, venta: row.venta, nota: limpia } });
+      if (!result.ok) throw new Error(result.error);
+      setNotice(limpia ? "Nota guardada en la hoja (columna F)." : "Nota eliminada de la hoja.");
+    } catch (error) {
+      setNotasLocales((current) => ({ ...current, [row.key]: previous }));
+      setNotice(error instanceof Error && error.message ? `No se pudo guardar la nota: ${error.message}` : "No se pudo guardar la nota. Probá de nuevo.");
+    } finally {
+      setSavingNotaKey(null);
+    }
+  }
+
+  // Swipe corto lateral (punto 5): Pointer Events con tope y rebote.
+  // touch-action: pan-y deja pasar el scroll vertical (el navegador
+  // cancela el gesto con pointercancel y no se aplica ningún estado).
+  function swipeHandlers(row: ViewRow) {
+    const disabled = isRetiro(row) || row.color === "cancelado";
+    return {
+      style: {
+        touchAction: "pan-y" as const,
+        ...(swipeOffsetKey === row.key ? { transform: `translateX(${swipeOffsetX}px)` } : {}),
+      },
+      onPointerDown: (event: React.PointerEvent<HTMLElement>) => {
+        if (disabled || event.pointerType === "mouse" && event.button !== 0) return;
+        swipeGestureRef.current = { key: row.key, startX: event.clientX, startY: event.clientY, pointerId: event.pointerId };
+      },
+      onPointerMove: (event: React.PointerEvent<HTMLElement>) => {
+        const gesture = swipeGestureRef.current;
+        if (!gesture || gesture.key !== row.key || gesture.pointerId !== event.pointerId) return;
+        const dx = event.clientX - gesture.startX;
+        const dy = event.clientY - gesture.startY;
+        if (Math.abs(dx) > Math.abs(dy) * 1.5) {
+          setSwipeOffsetKey(row.key);
+          setSwipeOffsetX(swipeOffset(dx));
+        }
+      },
+      onPointerUp: (event: React.PointerEvent<HTMLElement>) => {
+        const gesture = swipeGestureRef.current;
+        swipeGestureRef.current = null;
+        setSwipeOffsetKey(null);
+        setSwipeOffsetX(0);
+        if (!gesture || gesture.key !== row.key || gesture.pointerId !== event.pointerId || disabled) return;
+        const direction = classifySwipe(event.clientX - gesture.startX, event.clientY - gesture.startY);
+        if (!direction) return;
+        suppressClickRef.current = true;
+        clearHold();
+        const memory = swipeMemoryRef.current.get(row.key) ?? {};
+        const result = applySwipe({ color: row.color, tagged: row.tagged }, direction, memory);
+        if (!result.changed) return;
+        swipeMemoryRef.current.set(row.key, result.memory);
+        persist(row, result.state.color, result.state.tagged);
+      },
+      onPointerCancel: () => {
+        swipeGestureRef.current = null;
+        setSwipeOffsetKey(null);
+        setSwipeOffsetX(0);
+      },
+    };
+  }
+
   useEffect(() => {
     if (!selected) return;
     const onKey = (event: KeyboardEvent) => {
@@ -1463,6 +1599,8 @@ export function EnviosBoard({
                     onRecentHistoryOpenChange(false);
                   }} className="min-h-10 rounded-lg border border-line px-3 text-sm font-bold">Ver pedido</button> : null}
                   {canUndo ? <button type="button" onClick={() => undoRecentChange(latest)} className="inline-flex min-h-10 items-center gap-1 rounded-lg bg-deposito px-3 text-sm font-bold text-paper"><RotateCcw className="size-4" />Deshacer</button> : null}
+                  {stackCanUndo(historyRef.current) ? <button type="button" onClick={undoCurrent} className="inline-flex min-h-10 items-center gap-1 rounded-lg bg-deposito px-3 text-sm font-bold text-paper"><Undo2 className="size-4" />Retroceder ({historyRef.current.undo.length})</button> : null}
+                  {stackCanRedo(historyRef.current) ? <button type="button" onClick={redoCurrent} className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-deposito px-3 text-sm font-bold text-deposito"><Redo2 className="size-4" />Avanzar ({historyRef.current.redo.length})</button> : null}
                 </div>
               </article>
               <div className="mt-4">
@@ -1472,8 +1610,8 @@ export function EnviosBoard({
                     const row = viewed.find((candidate) => candidate.key === item.rowKey);
                     const itemCanUndo = item.status === "confirmado" && item.day === chosen && row?.color === item.afterColor && row.tagged === item.afterTagged;
                     const itemMark = markById(item.afterColor);
-                    return <li key={item.operationId} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-paper p-3 text-sm">
-                      <span className="min-w-0 flex-1"><strong>{item.cliente}</strong> · {item.mueble}<span className="mt-1 block text-xs text-muted">Día {item.day}{item.venta ? ` · Venta ${item.venta}` : ""} · {item.status === "confirmado" ? "Confirmado" : item.status === "verificando" ? "Verificando" : item.status === "fallido" ? "No confirmado" : "Guardando"}</span><span className={`mt-2 inline-flex rounded-lg border-2 px-2 py-1 text-xs font-bold ${itemMark?.soft ?? "bg-card"} ${itemMark?.ink ?? "text-ink"}`} style={{ borderColor: itemMark?.sheet ?? "#d1d5db" }}>{labelFor(item.beforeColor)} → {labelFor(item.afterColor)}{item.beforeTagged !== item.afterTagged ? ` · etiquetado ${item.afterTagged ? "activado" : "quitado"}` : ""}</span></span>
+                    return <li key={item.operationId} className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-sm ${item.kind === "undo" ? "border-deposito/60 bg-deposito-soft/60" : item.kind === "redo" ? "border-line bg-card" : "border-line bg-paper"}`}>
+                      <span className="min-w-0 flex-1"><strong>{item.cliente}</strong> · {item.mueble}<span className="mt-1 block text-xs text-muted">Día {item.day}{item.venta ? ` · Venta ${item.venta}` : ""} · {item.kind === "undo" ? "Retroceso (deshacer)" : item.kind === "redo" ? "Rehecho (avanzar)" : item.status === "confirmado" ? "Confirmado" : item.status === "verificando" ? "Verificando" : item.status === "fallido" ? "No confirmado" : "Guardando"}</span><span className={`mt-2 inline-flex rounded-lg border-2 px-2 py-1 text-xs font-bold ${itemMark?.soft ?? "bg-card"} ${itemMark?.ink ?? "text-ink"}`} style={{ borderColor: itemMark?.sheet ?? "#d1d5db" }}>{labelFor(item.beforeColor)} → {labelFor(item.afterColor)}{item.beforeTagged !== item.afterTagged ? ` · etiquetado ${item.afterTagged ? "activado" : "quitado"}` : ""}</span></span>
                       <span className="flex gap-2">
                         {item.day === chosen && row ? <button type="button" onClick={() => {
                           setSelectedSku("");
@@ -1549,6 +1687,7 @@ export function EnviosBoard({
               role="button"
               tabIndex={0}
               {...holdHandlers(row)}
+              {...swipeHandlers(row)}
               onClick={() => handleRowClick(row)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") {
@@ -1556,7 +1695,7 @@ export function EnviosBoard({
                   open(row);
                 }
               }}
-              className={`relative cursor-pointer rounded-xl border border-line p-3 pb-11 transition-colors ${isRetiro(row) ? "bg-gray-500/40" : mark?.soft ?? "bg-card"} ${selected === row.key ? "outline outline-2 outline-deposito" : "hover:brightness-95"}`}
+              className={`relative cursor-pointer rounded-xl border border-line p-3 pb-11 transition-[transform,colors] ${isRetiro(row) ? "bg-gray-500/40" : mark?.soft ?? "bg-card"} ${selected === row.key ? "outline outline-2 outline-deposito" : "hover:brightness-95"}`}
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
@@ -1574,6 +1713,7 @@ export function EnviosBoard({
                   ) : null}
                   <Swatch id={row.color} />
                   {row.tagged ? <TagBadge /> : null}
+                  {row.nota ? <NotaBadge /> : null}
                   <span className={`inline-flex rounded-full px-2.5 py-1 text-sm font-bold ${transportClasses(row.trans || "SIN TRANSPORTE", true)}`}>{row.trans || "SIN TRANSPORTE"}</span>
                 </div>
               </div>
@@ -1617,7 +1757,7 @@ export function EnviosBoard({
                       <td colSpan={packing ? 7 : 6} className="px-3 py-2 text-sm font-bold">{band ? `${band} · ${row.trans}` : `Sin separar · ${row.trans}`}</td>
                     </tr>
                   ) : null}
-                  <tr data-envio={row.key} {...holdHandlers(row)} onClick={() => handleRowClick(row)} className={`cursor-pointer border-t border-line transition-colors ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : row.color ? markById(row.color)?.soft : ""} ${selected === row.key ? "outline outline-deposito" : ""} ${row.key === peekRecentKey ? "outline outline-2 outline-deposito" : ""}`}>
+                  <tr data-envio={row.key} {...holdHandlers(row)} {...swipeHandlers(row)} onClick={() => handleRowClick(row)} className={`cursor-pointer border-t border-line transition-[transform,colors] ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : row.color ? markById(row.color)?.soft : ""} ${selected === row.key ? "outline outline-deposito" : ""} ${row.key === peekRecentKey ? "outline outline-2 outline-deposito" : ""}`}>
                     {packing ? (
                       <td className="px-3 py-2">
                         <PackMark
@@ -1629,7 +1769,7 @@ export function EnviosBoard({
                       </td>
                     ) : null}
                     <td className="px-3 py-2"><Swatch id={row.color} /></td>
-                    <td className="px-3 py-2 font-bold"><span className="inline-flex flex-wrap items-center gap-2">{row.cliente || "Sin cliente"}{row.color === "cancelado" ? <CancelBadge /> : row.tagged ? <TagBadge /> : null}{row.key === peekRecentKey ? <span className="rounded-full bg-deposito px-2 py-0.5 text-xs text-paper">Vista temporal</span> : null}</span></td>
+                    <td className="px-3 py-2 font-bold"><span className="inline-flex flex-wrap items-center gap-2">{row.cliente || "Sin cliente"}{row.color === "cancelado" ? <CancelBadge /> : row.tagged ? <TagBadge /> : null}{row.nota ? <NotaBadge /> : null}{row.key === peekRecentKey ? <span className="rounded-full bg-deposito px-2 py-0.5 text-xs text-paper">Vista temporal</span> : null}</span></td>
                     <td className="max-w-xs px-3 py-2"><MuebleText text={row.mueble} marks={row.resalte} /></td>
                     <td className="px-3 py-2">{transporteVista(row)}</td>
                     <td className="px-3 py-2">{row.venta}</td>
@@ -1653,7 +1793,7 @@ export function EnviosBoard({
           return (
             <Fragment key={row.key}>
               {split ? <p className="rounded-xl bg-deposito-soft px-3 py-2 text-sm font-bold">{band ? `${band} · ${row.trans}` : `Sin separar · ${row.trans}`}</p> : null}
-              <div data-envio={row.key} {...holdHandlers(row)} onClick={() => handleRowClick(row)} className={`relative cursor-pointer rounded-xl border p-3 pb-11 text-left transition-colors ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : mark?.soft ?? "bg-card"} ${row.key === peekRecentKey ? "outline outline-2 outline-deposito" : ""}`}>
+              <div data-envio={row.key} {...holdHandlers(row)} {...swipeHandlers(row)} onClick={() => handleRowClick(row)} className={`relative cursor-pointer rounded-xl border p-3 pb-11 text-left transition-[transform,colors] ${isRetiro(row) ? "bg-gray-500/40 cursor-not-allowed" : mark?.soft ?? "bg-card"} ${row.key === peekRecentKey ? "outline outline-2 outline-deposito" : ""}`}>
                 <span className={`mb-2 block h-2 w-16 rounded-sm ${mark?.swatch ?? "bg-line"}`} />
                 <div className="flex items-start justify-between gap-2">
                   <p className="font-bold">
@@ -1667,7 +1807,7 @@ export function EnviosBoard({
                         />
                       </span>
                     ) : null}
-                    {row.cliente || "Sin cliente"}{row.color === "cancelado" ? <span className="ml-2"><CancelBadge /></span> : row.tagged ? <span className="ml-2"><TagBadge /></span> : null}{row.key === peekRecentKey ? <span className="ml-2 rounded-full bg-deposito px-2 py-0.5 text-xs text-paper">Vista temporal</span> : null}
+                    {row.cliente || "Sin cliente"}{row.color === "cancelado" ? <span className="ml-2"><CancelBadge /></span> : row.tagged ? <span className="ml-2"><TagBadge /></span> : null}{row.nota ? <span className="ml-2"><NotaBadge /></span> : null}{row.key === peekRecentKey ? <span className="ml-2 rounded-full bg-deposito px-2 py-0.5 text-xs text-paper">Vista temporal</span> : null}
                   </p>
                   <Swatch id={row.color} />
                 </div>
@@ -1697,14 +1837,12 @@ export function EnviosBoard({
             void persist(active, color, color === "cancelado" ? false : active.tagged);
             setSelected(null);
           }}
-          onTag={() => {
-            if (active.color === "cancelado") return;
-            void persist(active, active.color, !active.tagged);
-          }}
           onClear={() => {
             setSelected(null);
             void persist(active, null, false);
           }}
+          onSaveNote={(texto) => void saveRowNota(active, texto)}
+          savingNote={savingNotaKey === active.key}
           onClose={() => setSelected(null)}
           saving={savingKeys.has(active.key)}
         />
@@ -1983,6 +2121,10 @@ function CancelBadge() {
   return <span className="rounded-full bg-swatch-cancelado px-2 py-0.5 text-xs font-bold text-paper">Cancelado</span>;
 }
 
+function NotaBadge() {
+  return <span className="inline-flex items-center gap-1 rounded-full border border-line bg-card px-2 py-0.5 text-xs font-bold text-muted" title="Este pedido tiene una nota (columna F de la hoja)"><StickyNote className="size-3.5" aria-hidden="true" />Nota</span>;
+}
+
 function MuebleText({ text, marks }: { text: string; marks: string }) {
   const value = text || "Sin mueble";
   const ranges = (marks || "")
@@ -2037,20 +2179,26 @@ function MuebleText({ text, marks }: { text: string; marks: string }) {
 function StatusPop({
   row,
   onPaint,
-  onTag,
   onClear,
+  onSaveNote,
+  savingNote,
   onClose,
   saving,
   popRef,
 }: {
   row: ViewRow;
-  onPaint: (color: string | null) => void;
-  onTag: () => void;
+  onPaint: (color: string) => void;
   onClear: () => void;
+  onSaveNote: (texto: string) => void;
+  savingNote: boolean;
   onClose: () => void;
   saving: boolean;
   popRef: RefObject<HTMLDivElement | null>;
 }) {
+  const [notaTexto, setNotaTexto] = useState(row.nota ?? "");
+  const bajarMark = markById("bajar");
+  const cancelarMark = markById("cancelado");
+  const currentMark = markById(row.color);
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -2067,27 +2215,40 @@ function StatusPop({
         <div>
           <p id="status-dialog-title" className="font-bold">{row.cliente || "Sin cliente"}</p>
           <p className="text-sm text-muted"><MuebleText text={row.mueble} marks={row.resalte} /></p>
+          <p className="mt-1 text-xs text-muted">Estado actual: <strong>{currentMark?.label ?? "Sin estado"}{row.tagged ? " · Etiquetado" : ""}</strong></p>
         </div>
         <button type="button" onClick={onClose} className="min-h-9 rounded-lg px-2 text-sm text-muted">{saving ? "Sincronizando… · Cerrar" : "Cerrar"}</button>
       </div>
-      {row.color === "cancelado" ? (
-        <p className="mb-2 flex min-h-11 items-center justify-center rounded-xl bg-swatch-cancelado font-bold text-paper">Cancelado</p>
-      ) : (
-        <button type="button" onClick={onTag} className={`mb-2 min-h-11 w-full rounded-xl font-bold ${row.tagged ? "bg-deposito text-paper" : "border border-line"}`}>
-          {row.tagged ? "Etiquetado" : "Marcar como etiquetado"}
+      <div className="grid grid-cols-1 gap-2">
+        <button type="button" onClick={() => onPaint("bajar")} className={`flex min-h-12 items-center gap-2 rounded-xl px-3 text-left font-bold ${bajarMark?.soft ?? "bg-yellow-100"} ${row.color === "bajar" ? "outline outline-2 outline-deposito" : ""}`}>
+          <span className={`h-4 w-4 rounded-sm ${bajarMark?.swatch ?? "bg-yellow-400"}`} />
+          Hay que bajar
         </button>
-      )}
-      <div className="grid grid-cols-1 gap-1">
-        {MARKS.map((mark) => (
-          <button key={mark.id} type="button" onClick={() => onPaint(mark.id)} className={`flex min-h-10 items-center gap-2 rounded-lg px-2 text-left text-sm font-bold ${row.color === mark.id ? "outline outline-deposito" : ""} ${mark.soft}`}>
-            <span className={`h-4 w-4 rounded-sm ${mark.swatch}`} />
-            {mark.label}
-          </button>
-        ))}
+        <button type="button" onClick={() => onPaint("cancelado")} className={`flex min-h-12 items-center gap-2 rounded-xl px-3 text-left font-bold text-paper ${cancelarMark?.swatch ?? "bg-red-600"} ${row.color === "cancelado" ? "outline outline-2 outline-deposito" : ""}`}>
+          <span className="h-4 w-4 rounded-sm bg-paper/90" />
+          Cancelar pedido
+        </button>
       </div>
-      <button type="button" onClick={onClear} className="mt-2 min-h-11 w-full rounded-xl border border-line font-bold tracking-wide">
-        REESTABLECER
+      <div className="mt-3">
+        <label htmlFor="status-nota" className="mb-1 block text-sm font-bold">Notas</label>
+        <textarea
+          id="status-nota"
+          value={notaTexto}
+          onChange={(event) => setNotaTexto(event.target.value)}
+          maxLength={500}
+          rows={3}
+          placeholder="Escribí una nota para este pedido (se guarda en la columna F de la hoja)…"
+          className="min-h-20 w-full rounded-xl border border-line bg-paper px-3 py-2 text-sm"
+        />
+        <button type="button" disabled={savingNote} onClick={() => onSaveNote(notaTexto)} className="mt-2 min-h-11 w-full rounded-xl bg-deposito font-bold text-paper disabled:opacity-50">
+          {savingNote ? "Guardando nota…" : "Guardar nota"}
+        </button>
+        <p className="mt-1 text-xs text-muted">La nota se escribe solo en la columna F de esta fila; no toca las demás columnas.</p>
+      </div>
+      <button type="button" onClick={onClear} className="mt-3 min-h-9 w-full text-sm font-bold text-muted">
+        Quitar estado (dejar sin color ni etiquetado)
       </button>
+      <p className="mt-1 text-center text-xs text-muted">Los demás estados se cambian deslizando la tarjeta: a la derecha (azul, verde, rosa) y a la izquierda (etiquetado, naranja, celeste).</p>
     </div>
     </div>
   );

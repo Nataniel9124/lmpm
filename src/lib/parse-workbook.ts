@@ -568,6 +568,15 @@ function col(row: string[], index: number): string {
   return clean(row[index]);
 }
 
+/**
+ * Nota libre de la columna F (índice 5). Si la fila es corta, esa celda
+ * puede ser un marcador @@ (@@COLOR/@@ROW/@@BG): en ese caso no hay nota.
+ */
+export function notaFromCells(cells: string[]): string {
+  const value = clean(cells[5] ?? "");
+  return value.startsWith("@@") ? "" : value;
+}
+
 function skipHeader(rows: string[][], header: string): string[][] {
   if (rows.length === 0) return rows;
   if (norm(rows[0].join(" ")).includes(header)) return rows.slice(1);
@@ -640,6 +649,7 @@ export function parseExport(text: string): Workbook {
       marcaHoja: paint.marcaHoja,
       etiquetadoHoja: paint.etiquetadoHoja,
       resalte: mergeMarks(paint.resalte, extraMark(mueble, catalog)),
+      nota: notaFromCells(row),
       sheetRow,
     });
   }
@@ -701,6 +711,7 @@ export function applyEnvioTail(book: Workbook, rows: FastRow[], replaceWindow: b
     const trans = clean(item.values[2] ?? "");
     const estado = clean(item.values[3] ?? "");
     const venta = clean(item.values[4] ?? "");
+    const nota = notaFromCells(item.values);
     const label = bannerLabel(cliente, mueble);
     const ventaReal = /^\d{6,}$/.test(venta.replace(/\s/g, ""));
     const product = /sku|[A-Za-z]{2,}-\d/i.test(mueble);
@@ -740,6 +751,7 @@ export function applyEnvioTail(book: Workbook, rows: FastRow[], replaceWindow: b
       existing.venta = venta;
       existing.marcaHoja = paint.marcaHoja;
       existing.etiquetadoHoja = paint.etiquetadoHoja;
+      existing.nota = nota;
       if (textChanged) existing.resalte = extraMark(mueble, catalog);
       continue;
     }
@@ -757,6 +769,7 @@ export function applyEnvioTail(book: Workbook, rows: FastRow[], replaceWindow: b
       marcaHoja: paint.marcaHoja,
       etiquetadoHoja: paint.etiquetadoHoja,
       resalte: extraMark(mueble, catalog),
+      nota,
       sheetRow: item.row,
     };
     book.envios.push(created);

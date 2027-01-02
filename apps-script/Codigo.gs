@@ -170,7 +170,7 @@ function isAuthorizedPost_(data) {
 function doGet(e) {
   try {
     if (!isAuthorizedGet_(e)) return unauthorizedResponse_();
-    if (parameter_(e, "ping") === "1") return jsonResponse_({ ok: true, fast: 1, move: 1, lastWriteWins: 1, durableAudit: 1, batchPaint: 1, sheetExport: 1, fingerprint: fastFingerprint_() });
+    if (parameter_(e, "ping") === "1") return jsonResponse_({ ok: true, fast: 1, move: 1, lastWriteWins: 1, durableAudit: 1, batchPaint: 1, sheetExport: 1, nota: 1, fingerprint: fastFingerprint_() });
     if (parameter_(e, "tail") === "1") return jsonResponse_(tail_());
     if (parameter_(e, "events") === "1") return jsonResponse_(changeFeed_(String(parameter_(e, "since") || "")));
     if (parameter_(e, "operation")) return jsonResponse_(operationStatus_(String(parameter_(e, "operation"))));
@@ -199,6 +199,9 @@ function doPost(e) {
       case "paintBatch":
         result = pintarEnviosBatch_(data);
         break;
+      case "nota":
+        result = escribirNota_(data);
+        break;
       default:
         result = pintarEnvio_(data);
         break;
@@ -206,6 +209,47 @@ function doPost(e) {
     return jsonResponse_(result);
   } catch (error) {
     return jsonResponse_({ ok: false, error: String(error) });
+  }
+}
+
+// Nota libre en la columna F de la fila exacta del pedido (punto 6).
+// Escribe SOLO la columna 6; valida la identidad de la fila antes de
+// escribir y nunca toca las columnas vecinas. Protegido con LockService.
+function escribirNota_(data) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+  } catch (error) {
+    return { ok: false, error: "Hay otra sincronización en curso. Probá de nuevo." };
+  }
+  try {
+    var sheet = SpreadsheetApp.getActive().getSheetByName(ENVIO_SHEET_NAME_);
+    if (!sheet) return { ok: false, error: "No está la hoja " + ENVIO_SHEET_NAME_ + "." };
+    var nota = String(data.nota == null ? "" : data.nota).replace(/\s+/g, " ").trim().slice(0, 500);
+    var venta = compact_(data.venta);
+    var cliente = norm_(data.cliente);
+    var mueble = norm_(data.mueble).slice(0, 80);
+    var trans = norm_(data.trans);
+    var requestedRow = Number(data.row) || 0;
+    var last = sheet.getLastRow();
+    var found = -1;
+    if (requestedRow >= 1 && requestedRow <= last) {
+      var known = sheet.getRange(requestedRow, 1, 1, 6).getDisplayValues()[0];
+      if (envioIdentityMatches_(known, data, cliente, mueble, trans, venta)) found = requestedRow;
+    }
+    if (found < 0) {
+      return { ok: false, error: "La fila del pedido cambió. Actualizá la vista y volvé a guardar la nota." };
+    }
+    // Única escritura: columna F (6) de esa fila.
+    sheet.getRange(found, 6).setValue(nota);
+    SpreadsheetApp.flush();
+    marcarCambio();
+    invalidarCache_();
+    return { ok: true, row: found, nota: nota };
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  } finally {
+    try { lock.releaseLock(); } catch (error) {}
   }
 }
 
@@ -311,7 +355,7 @@ function marcarCambio(e) {
   if (sheet.getName() !== ENVIO_SHEET_NAME_) return;
   var height = Math.min(range.getNumRows(), 8);
   var start = range.getRow();
-  var values = sheet.getRange(start, 1, height, 5).getDisplayValues();
+  var values = sheet.getRange(start, 1, height, 6).getDisplayValues();
   var fonts = sheet.getRange(start, 1, height, 2).getFontColors();
   var backs = sheet.getRange(start, 1, height, 2).getBackgrounds();
   var backsAll = sheet.getRange(start, 1, height, 5).getBackgrounds();
@@ -399,7 +443,7 @@ function tail_() {
     var last = sheet.getLastRow();
     var height = Math.min(80, last);
     var start = last - height + 1;
-    var values = sheet.getRange(start, 1, height, 5).getDisplayValues();
+    var values = sheet.getRange(start, 1, height, 6).getDisplayValues();
     var fonts = sheet.getRange(start, 1, height, 2).getFontColors();
     var backs = sheet.getRange(start, 1, height, 2).getBackgrounds();
     var backsAll = sheet.getRange(start, 1, height, 5).getBackgrounds();

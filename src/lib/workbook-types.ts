@@ -21,6 +21,8 @@ export type Envio = {
   marcaHoja: string | null;
   etiquetadoHoja: boolean;
   resalte: string;
+  /** Texto de la columna F de la hoja (nota libre del pedido). */
+  nota?: string;
   statusChangedBy?: string | null;
   statusChangedAt?: number | null;
   taggedChangedBy?: string | null;
