@@ -170,7 +170,7 @@ function isAuthorizedPost_(data) {
 function doGet(e) {
   try {
     if (!isAuthorizedGet_(e)) return unauthorizedResponse_();
-    if (parameter_(e, "ping") === "1") return jsonResponse_({ ok: true, fast: 1, move: 1, lastWriteWins: 1, durableAudit: 1, batchPaint: 1, sheetExport: 1, nota: 1, fingerprint: fastFingerprint_() });
+    if (parameter_(e, "ping") === "1") return jsonResponse_({ ok: true, fast: 1, move: 1, lastWriteWins: 1, durableAudit: 1, batchPaint: 1, sheetExport: 1, nota: 1, armarVuelta: 1, fingerprint: fastFingerprint_() });
     if (parameter_(e, "tail") === "1") return jsonResponse_(tail_());
     if (parameter_(e, "events") === "1") return jsonResponse_(changeFeed_(String(parameter_(e, "since") || "")));
     if (parameter_(e, "operation")) return jsonResponse_(operationStatus_(String(parameter_(e, "operation"))));
@@ -201,6 +201,9 @@ function doPost(e) {
         break;
       case "nota":
         result = escribirNota_(data);
+        break;
+      case "armarVuelta":
+        result = armarVuelta_(data);
         break;
       default:
         result = pintarEnvio_(data);
@@ -266,6 +269,111 @@ function escribirNota_(data) {
     // devuelve pintarEnvio_); sin ella la nota se guardaba pero la app
     // mostraba un error falso de "revisión monotónica".
     return { ok: true, row: found, nota: nota, revision: Number(versionRevision_() || 0) };
+  } catch (error) {
+    return { ok: false, error: String(error) };
+  } finally {
+    try { lock.releaseLock(); } catch (error) {}
+  }
+}
+
+// Armar una vuelta (punto 7): separa las filas tildadas de las no
+// tildadas dentro del grupo actual. Las tildadas quedan primero, luego
+// una fila NUEVA pintada de azul estandar en TODAS las columnas con el
+// titulo ("2da vuelta"/"3ra vuelta"), y debajo las no tildadas (en su
+// orden relativo original, sin tocarlas).
+// Seguridad de datos: las tildadas se MUEVEN con moveRows hacia arriba
+// dentro del grupo (moveRows conserva valores, notas en F, formulas,
+// colores y formatos; las filas intermedias solo se desplazan, nunca
+// se borran ni se sobrescriben). La unica fila nueva es el separador,
+// insertado con insertRowAfter. Antes de mover nada se valida la
+// identidad de CADA fila contra la hoja; si alguna no coincide, no se
+// toca nada. Protegido con LockService. Devuelve las filas finales de
+// cada pedido (nuevo mapa @@ROW) para re-sincronizar la app.
+// Entrada: { titulo, filas: [{row, cliente, mueble, trans, venta, tildada}] }
+function armarVuelta_(data) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+  } catch (error) {
+    return { ok: false, error: "Hay otra sincronización en curso. Probá de nuevo." };
+  }
+  try {
+    var sheet = SpreadsheetApp.getActive().getSheetByName(ENVIO_SHEET_NAME_);
+    if (!sheet) return { ok: false, error: "No está la hoja " + ENVIO_SHEET_NAME_ + "." };
+    var titulo = String(data.titulo || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    if (!titulo) return { ok: false, error: "Falta el título de la vuelta." };
+    var filas = Array.isArray(data.filas) ? data.filas : [];
+    if (!filas.length) return { ok: false, error: "No hay pedidos para separar." };
+    var last = sheet.getLastRow();
+    // 1) Validar identidad de CADA fila pedida contra la hoja actual.
+    var seen = {};
+    var pedidos = [];
+    for (var i = 0; i < filas.length; i++) {
+      var f = filas[i] || {};
+      var rowNum = Number(f.row) || 0;
+      if (!rowNum || rowNum < 1 || rowNum > last) {
+        return { ok: false, error: "Una fila del grupo cambió. Actualizá la vista y probá de nuevo; no se movió nada." };
+      }
+      if (seen[rowNum]) return { ok: false, error: "El grupo trae una fila repetida. Actualizá la vista y probá de nuevo; no se movió nada." };
+      seen[rowNum] = true;
+      var known = sheet.getRange(rowNum, 1, 1, 6).getDisplayValues()[0];
+      var cliente = norm_(f.cliente);
+      var mueble = norm_(f.mueble).slice(0, 80);
+      var trans = norm_(f.trans);
+      var venta = compact_(f.venta);
+      if (!envioIdentityMatches_(known, f, cliente, mueble, trans, venta)) {
+        return { ok: false, error: "Un pedido del grupo cambió de fila. Actualizá la vista y probá de nuevo; no se movió nada." };
+      }
+      pedidos.push({ row: rowNum, tildada: f.tildada === true });
+    }
+    pedidos.sort(function (a, b) { return a.row - b.row; });
+    var tildadas = pedidos.filter(function (p) { return p.tildada; });
+    var noTildadas = pedidos.filter(function (p) { return !p.tildada; });
+    if (!tildadas.length || !noTildadas.length) {
+      return { ok: false, error: "Necesitás pedidos tildados y no tildados para armar la vuelta." };
+    }
+    // 2) Comprimir las tildadas hacia arriba, en orden, desde la primera
+    //    fila del grupo. Cada moveRows desplaza las filas intermedias
+    //    una posicion hacia abajo (sin borrar ninguna): se actualizan
+    //    los numeros de los pedidos corridos.
+    var cursor = pedidos[0].row;
+    for (var t = 0; t < tildadas.length; t++) {
+      var tp = tildadas[t];
+      if (tp.row > cursor) {
+        sheet.moveRows(sheet.getRange(tp.row, 1), cursor);
+        pedidos.forEach(function (p) {
+          if (p.row >= cursor && p.row < tp.row) p.row += 1;
+        });
+        tp.row = cursor;
+      }
+      cursor += 1;
+    }
+    var sepAfter = cursor - 1;
+    // 3) Insertar el separador y pintarlo ENTERO de azul estandar.
+    sheet.insertRowAfter(sepAfter);
+    var sepRow = sepAfter + 1;
+    sheet.getRange(sepRow, 1, 1, 8).setBackground("#3c78d8");
+    sheet.getRange(sepRow, 1).setValue(titulo);
+    SpreadsheetApp.flush();
+    // Las no tildadas que estaban en/debajo del separador bajaron una.
+    noTildadas.forEach(function (p) { if (p.row >= sepRow) p.row += 1; });
+    // 4) Mapa final: leer cada pedido en su fila nueva ya reordenada.
+    var mapa = {};
+    pedidos.forEach(function (p) {
+      var v = sheet.getRange(p.row, 1, 1, 6).getDisplayValues()[0];
+      mapa[p.row] = { cliente: v[0] || "", mueble: v[1] || "", trans: v[2] || "", venta: v[4] || "" };
+    });
+    marcarCambio();
+    invalidarCache_();
+    return {
+      ok: true,
+      titulo: titulo,
+      separadorRow: sepRow,
+      tildadas: tildadas.map(function (p) { return p.row; }),
+      noTildadas: noTildadas.map(function (p) { return p.row; }),
+      mapa: mapa,
+      revision: Number(versionRevision_() || 0),
+    };
   } catch (error) {
     return { ok: false, error: String(error) };
   } finally {

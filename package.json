@@ -17,7 +17,7 @@
     "preview:stop": "node scripts/preview.mjs stop",
     "typecheck": "tsc --noEmit",
     "check:auth": "node scripts/check-auth-invariant.mjs",
-    "test": "node --test 'scripts/**/*.test.mjs' && node --experimental-strip-types --test src/lib/app-data/app-data.test.ts src/lib/app-data/readiness-schedule.test.ts src/lib/auth/gate-identity.test.ts src/lib/auth/sign-in-gate.test.ts src/lib/preview-path-prefix.test.ts src/lib/daily-presence.test.ts src/lib/firebase-sync.test.ts src/lib/paint-sync.test.ts src/lib/sync-queue.test.ts src/lib/parse-workbook.test.ts src/lib/frozen-filter.test.ts src/lib/history-stack.test.ts src/lib/swipe-cycle.test.ts src/lib/notifications.test.ts src/lib/ui-gestures.test.ts src/lib/script-token.test.ts src/lib/allowlist-sync.test.ts",
+    "test": "node --test 'scripts/**/*.test.mjs' && node --experimental-strip-types --test src/lib/app-data/app-data.test.ts src/lib/app-data/readiness-schedule.test.ts src/lib/auth/gate-identity.test.ts src/lib/auth/sign-in-gate.test.ts src/lib/preview-path-prefix.test.ts src/lib/daily-presence.test.ts src/lib/firebase-sync.test.ts src/lib/paint-sync.test.ts src/lib/sync-queue.test.ts src/lib/parse-workbook.test.ts src/lib/frozen-filter.test.ts src/lib/history-stack.test.ts src/lib/swipe-cycle.test.ts src/lib/notifications.test.ts src/lib/ui-gestures.test.ts src/lib/script-token.test.ts src/lib/allowlist-sync.test.ts src/lib/vuelta-label.test.ts",
     "test:firestore-rules": "npx --yes --package=firebase-tools@14.27.0 firebase emulators:exec --only firestore --project demo-lmpm-phase1 --config firebase.json \"node --experimental-strip-types --test tests/firestore-rules.test.mjs\"",
     "lint": "eslint .",
     "format": "prettier --write ."

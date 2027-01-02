@@ -1,7 +1,7 @@
 import { useServerFn } from "@tanstack/react-start";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Check, Redo2, RotateCcw, StickyNote, Undo2, X } from "lucide-react";
-import { fetchEnvioSnapshot, paintEnvioBatch, saveEnvioNota } from "@/lib/workbook.functions";
+import { armarVuelta as armarVueltaFn, fetchEnvioSnapshot, paintEnvioBatch, saveEnvioNota } from "@/lib/workbook.functions";
 import { getAuthorizedGoogleIdToken } from "@/lib/firebase.runtime";
 import { MARKS, envioIdentityKey, envioKey, markById } from "@/lib/marks";
 import { dayStamp, extractSku, furnitureSkuItems, isPieceOrder, mueblesFromMueble, quantityFromMueble, skuCategoryRank, skuCategorySortLabel, skuKey, todaySheetDay, transporteVista, workWeekDays } from "@/lib/parse-workbook";
@@ -12,6 +12,7 @@ import { batchResultSummary, planPendingPaints, type PendingPaintState, type She
 import { matchesFrozenFilter, matchesSummaryFilter } from "@/lib/frozen-filter";
 import { canRedo as stackCanRedo, canUndo as stackCanUndo, createHistoryStack, popRedoStep, popUndoStep, pushHistoryStep, type HistoryStack } from "@/lib/history-stack";
 import { applySwipe, classifySwipe, swipeOffset, type SwipeMemory } from "@/lib/swipe-cycle";
+import { armarVueltaButtonLabel, derivedTransportLabel, nextVueltaNumber, vueltaTitle } from "@/lib/vuelta-label";
 
 const ROTULO_KEY = "pys-rotulado";
 
@@ -141,6 +142,7 @@ export function EnviosBoard({
   const loadEnvioSnapshot = useServerFn(fetchEnvioSnapshot);
   const paintBatch = useServerFn(paintEnvioBatch);
   const saveNota = useServerFn(saveEnvioNota);
+  const armarVuelta = useServerFn(armarVueltaFn);
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const [summaryFilter, setSummaryFilter] = useState("todos");
   const [frozenKeys, setFrozenKeys] = useState<Set<string> | null>(null);
@@ -206,6 +208,9 @@ export function EnviosBoard({
   // vuelva a traer al sincronizar (punto 6).
   const [notasLocales, setNotasLocales] = useState<Record<string, string>>({});
   const [savingNotaKey, setSavingNotaKey] = useState<string | null>(null);
+  // Armar vuelta (punto 7): confirmación rápida + ejecución en Sheets.
+  const [confirmArmar, setConfirmArmar] = useState(false);
+  const [armandoVuelta, setArmandoVuelta] = useState(false);
   const publishQueueRef = useRef(new Map<string, Promise<number | null>>());
   const publishedRevisionRef = useRef(new Map<string, number>());
   const syncPendingPaintActionRef = useRef<() => void>(() => undefined);
@@ -356,6 +361,8 @@ export function EnviosBoard({
     pendingWriteCountRef.current.clear();
     publishedRevisionRef.current.clear();
     publishQueueRef.current.clear();
+    swipeMemoryRef.current.clear();
+    setConfirmArmar(false);
   }, [chosen]);
 
   useEffect(() => {
@@ -531,7 +538,62 @@ export function EnviosBoard({
     setFrozenKeys(new Set(filteredScope.filter((row) => matchesSummaryFilter(row, filter)).map((row) => row.key)));
   }
 
+  async function ejecutarArmarVuelta() {
+    if (!puedeArmarVuelta || armandoVuelta) return;
+    setArmandoVuelta(true);
+    setNotice(null);
+    try {
+      const authToken = await getAuthorizedGoogleIdToken();
+      const result = await armarVuelta({
+        data: {
+          authToken,
+          titulo: proximaVueltaTitulo,
+          filas: grupoActual.map((row) => ({
+            row: row.sheetRow,
+            cliente: row.cliente,
+            mueble: row.mueble,
+            trans: row.trans,
+            venta: row.venta,
+            tildada: rotulos.has(row.key),
+          })),
+        },
+      });
+      if (!result.ok) {
+        setNotice(`No se pudo armar la vuelta: ${result.error}`);
+        return;
+      }
+      setConfirmArmar(false);
+      const destino = derivedTransportLabel(truck || facet, proximaVueltaN);
+      setNotice(`Vuelta armada: ${result.tildadas.length} pedido(s) quedaron y ${result.noTildadas.length} pasaron a “${destino}”. La fila azul ya está en la hoja.`);
+      onRefresh(true);
+      onFacet(destino);
+    } catch (error) {
+      setNotice(error instanceof Error && error.message ? `No se pudo armar la vuelta: ${error.message}` : "No se pudo armar la vuelta. Revisá la conexión e intentá de nuevo.");
+    } finally {
+      setArmandoVuelta(false);
+    }
+  }
+
   const frozenActive = summaryFilter !== "todos" && frozenKeys !== null;
+
+  // Punto 7: próxima vuelta según el filtro de transporte activo. El
+  // botón vive junto al filtro de ordenamiento y solo aparece dentro de
+  // un transporte concreto (no en "Todos").
+  const activeVuelta = useMemo(() => {
+    if (facet === "todos") return "";
+    const row = viewed.find((candidate) => transporteVista(candidate) === facet);
+    return row?.vuelta ?? "";
+  }, [facet, viewed]);
+  const proximaVueltaN = nextVueltaNumber(activeVuelta);
+  const proximaVueltaTitulo = vueltaTitle(proximaVueltaN);
+  const grupoActual = useMemo(() => {
+    if (facet === "todos") return [];
+    return viewed
+      .filter((row) => transporteVista(row) === facet && row.sheetRow > 0 && !isRetiro(row))
+      .sort((a, b) => a.sheetRow - b.sheetRow);
+  }, [facet, viewed]);
+  const tildadosGrupo = grupoActual.filter((row) => rotulos.has(row.key)).length;
+  const puedeArmarVuelta = facet !== "todos" && grupoActual.length >= 2 && tildadosGrupo > 0 && tildadosGrupo < grupoActual.length;
 
   useEffect(() => {
     setCategoryOrder(false);
@@ -1532,7 +1594,31 @@ export function EnviosBoard({
               {categoryOrder ? "Orden por categoría: activo" : "Ordenar por categoría"}
           </button>
         ) : null}
+        {facet !== "todos" ? (
+          <button
+            type="button"
+            disabled={!puedeArmarVuelta || armandoVuelta}
+            onClick={() => puedeArmarVuelta && setConfirmArmar(true)}
+            title={puedeArmarVuelta ? `Separa los pedidos tildados de los no tildados y crea “${proximaVueltaTitulo}”` : "Tildá algunos pedidos (PackMark) y dejá al menos uno sin tildar para armar la vuelta"}
+            className="min-h-11 rounded-xl border border-deposito bg-deposito-soft px-3 font-bold text-deposito disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            {armandoVuelta ? "Armando vuelta…" : armarVueltaButtonLabel(proximaVueltaN)}
+          </button>
+        ) : null}
       </div>
+      {confirmArmar && facet !== "todos" ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-deposito bg-deposito-soft p-3" role="alertdialog" aria-label="Confirmar armado de vuelta">
+          <p className="min-w-56 flex-1 text-sm font-bold">
+            Se van a separar {tildadosGrupo} pedido(s) tildado(s) — quedan en “{facet}” — de {grupoActual.length - tildadosGrupo} no tildado(s), que pasan a “{derivedTransportLabel(truck || facet, proximaVueltaN)}”. En la hoja se inserta la fila azul “{proximaVueltaTitulo}” sin borrar nada.
+          </p>
+          <button type="button" disabled={!puedeArmarVuelta || armandoVuelta} onClick={ejecutarArmarVuelta} className="min-h-11 rounded-xl bg-deposito px-3 font-bold text-paper disabled:cursor-not-allowed disabled:opacity-45">
+            {armandoVuelta ? "Armando…" : "Sí, armar vuelta"}
+          </button>
+          <button type="button" disabled={armandoVuelta} onClick={() => setConfirmArmar(false)} className="min-h-11 rounded-xl border border-line bg-card px-3 font-bold disabled:opacity-45">
+            Cancelar
+          </button>
+        </div>
+      ) : null}
       </div>
 
       {!ready ? <p className="text-sm text-muted">Cargando este día…</p> : null}

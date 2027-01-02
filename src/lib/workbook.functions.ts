@@ -196,3 +196,34 @@ export const saveScriptUrl = createServerFn({ method: "POST" })
     forgetLiveCache();
     return saved;
   });
+
+export const armarVuelta = createServerFn({ method: "POST" })
+  .validator((input: AuthData<{ titulo: string; filas: Array<{ row: number; cliente: string; mueble: string; trans: string; venta: string; tildada: boolean }> }>) => {
+    if (typeof input.titulo !== "string" || !input.titulo.trim() || input.titulo.length > 80) throw new Error("El título de la vuelta no es válido.");
+    if (!Array.isArray(input.filas) || input.filas.length < 2 || input.filas.length > 500) throw new Error("El grupo a separar no es válido.");
+    const seen = new Set<number>();
+    for (const raw of input.filas) {
+      const fila = (raw ?? {}) as Partial<(typeof input.filas)[number]>;
+      if (!Number.isSafeInteger(fila.row) || (fila.row as number) < 1) throw new Error("Una fila del grupo no es válida.");
+      if (seen.has(fila.row as number)) throw new Error("El grupo trae una fila repetida.");
+      seen.add(fila.row as number);
+      if (typeof fila.cliente !== "string" || !fila.cliente.trim()) throw new Error("Una fila del grupo no trae cliente.");
+      if (typeof fila.mueble !== "string" || !fila.mueble.trim()) throw new Error("Una fila del grupo no trae mueble.");
+      fila.trans = typeof fila.trans === "string" && fila.trans.trim() ? fila.trans : "SIN TRANSPORTE";
+      fila.venta = typeof fila.venta === "string" ? fila.venta : "";
+      fila.tildada = fila.tildada === true;
+    }
+    if (!input.filas.some((fila) => fila.tildada) || !input.filas.some((fila) => !fila.tildada)) {
+      throw new Error("Necesitás pedidos tildados y no tildados para armar la vuelta.");
+    }
+    return input;
+  })
+  .handler(async ({ data }) => {
+    await requireAuthorizedGoogleToken(data.authToken);
+    const { authToken: _authToken, titulo, filas } = data;
+    const { armarVueltaEnHoja } = await import("./script-sync.server.ts");
+    const { applyVueltaRemap } = await import("./workbook.server.ts");
+    const result = await armarVueltaEnHoja(titulo, filas);
+    if (result.ok) applyVueltaRemap(result);
+    return result;
+  });

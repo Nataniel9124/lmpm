@@ -203,6 +203,45 @@ export function forgetLiveCache(): void {
   resetScriptCache();
 }
 
+/**
+ * Aplica el nuevo mapa de filas tras armar una vuelta (punto 7): cada
+ * pedido del grupo recibe su fila nueva, las filas posteriores a la
+ * inserción del separador se corren +1, y las no tildadas quedan bajo
+ * la vuelta nueva. Sin caché en memoria no hay nada que remapear: la
+ * próxima lectura ya trae el mapa actualizado.
+ */
+export function applyVueltaRemap(result: {
+  titulo: string;
+  separadorRow: number;
+  mapa: Record<string, { cliente: string; mueble: string; trans: string; venta: string }>;
+}): void {
+  if (!parsedScript || !result.separadorRow) return;
+  const norm = (value: string) => value.replace(/\s+/g, " ").trim().toUpperCase();
+  const newRowOf = new Map<string, number>();
+  for (const [rowText, datos] of Object.entries(result.mapa ?? {})) {
+    const rowNo = Number(rowText);
+    if (!Number.isSafeInteger(rowNo) || rowNo < 1) continue;
+    newRowOf.set(
+      [norm(datos.cliente ?? ""), norm(datos.mueble ?? ""), norm(datos.trans ?? ""), norm(datos.venta ?? "")].join("|"),
+      rowNo,
+    );
+  }
+  for (const envio of parsedScript.book.envios) {
+    const key = [norm(envio.cliente), norm(envio.mueble), norm(envio.trans), norm(envio.venta)].join("|");
+    const newRow = newRowOf.get(key);
+    if (newRow !== undefined) {
+      envio.sheetRow = newRow;
+      if (result.titulo && newRow > result.separadorRow) envio.vuelta = result.titulo;
+    } else if (envio.sheetRow >= result.separadorRow) {
+      // Filas ajenas al grupo que estaban en/después del separador
+      // insertado: bajaron una posición por la inserción.
+      envio.sheetRow += 1;
+    }
+  }
+  parsedScript.book.envios.sort((a, b) => (a.sheetRow || 0) - (b.sheetRow || 0));
+  parsedScript.book.updatedAt = new Date().toISOString();
+}
+
 export async function loadSummary(fresh = false, wait = false): Promise<SummaryResult> {
   const resolved = await resolveBook(fresh, wait);
   return { ...metaOf(resolved.book, resolved), summary: summarize(resolved.book) };
