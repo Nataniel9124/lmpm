@@ -563,6 +563,15 @@ export function EnviosBoard({
         return;
       }
       setConfirmArmar(false);
+      // Los tildes solo sirven para separar la vuelta: una vez armada,
+      // se destilda todo el grupo (persisten los de otros días).
+      const grupoKeys = new Set(grupoActual.map((row) => row.key));
+      setRotulos((current) => {
+        const next = new Set(current);
+        for (const key of grupoKeys) next.delete(key);
+        writeFlags(ROTULO_KEY, next);
+        return next;
+      });
       const destino = derivedTransportLabel(truck || facet, proximaVueltaN);
       setNotice(`Vuelta armada: ${result.tildadas.length} pedido(s) quedaron y ${result.noTildadas.length} pasaron a “${destino}”. La fila azul ya está en la hoja.`);
       onRefresh(true);
