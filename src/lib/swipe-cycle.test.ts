@@ -88,3 +88,23 @@ test("el offset visual tiene tope corto", () => {
   assert.equal(swipeOffset(500), 56);
   assert.equal(swipeOffset(-500), -56);
 });
+
+test("memoria derecha desincronizada (recarga a mitad de ciclo) no se atasca", () => {
+  // Caso real: tras recargar, la sesión cree que el ciclo sigue activo
+  // pero el color visible quedó fuera del ciclo. El swipe debe arrancar
+  // de nuevo en azul en vez de "reiniciar" al mismo color sin cambiar.
+  const stuck: SwipeMemory = { rightActive: true, rightBase: null };
+  const result = applySwipe({ color: "control1", tagged: false }, "right", stuck);
+  assert.equal(result.changed, true);
+  assert.equal(result.state.color, "incompleto");
+  // Y la secuencia nueva sigue ciclando normalmente.
+  const next = applySwipe(result.state, "right", result.memory);
+  assert.equal(next.state.color, "separado");
+});
+
+test("memoria izquierda desincronizada (sin etiquetar visible) vuelve a etiquetar", () => {
+  const stuck: SwipeMemory = { leftActive: true, preOrangeColor: "separado" };
+  const result = applySwipe({ color: "separado", tagged: false }, "left", stuck);
+  assert.equal(result.changed, true);
+  assert.deepEqual(result.state, { color: "separado", tagged: true });
+});

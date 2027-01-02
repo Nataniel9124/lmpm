@@ -37,6 +37,27 @@ export function applySwipe(
 ): SwipeResult {
   if (current.color === "cancelado") return { state: current, memory, changed: false };
 
+  // Autocorrección de la memoria de sesión: si el color actual ya no está
+  // donde el ciclo cree que debería estar (recarga a mitad de secuencia,
+  // cambio hecho desde el modal u otro usuario), la memoria vieja deja el
+  // swipe "atascado" (reinicia al mismo color o no cambia). En ese caso se
+  // descarta la memoria del lado que se está deslizando y se arranca de
+  // nuevo desde el color visible.
+  if (direction === "right" && memory.rightActive) {
+    const inCycle = (RIGHT_CYCLE as readonly string[]).includes(current.color ?? "");
+    if (!inCycle) {
+      const mem: SwipeMemory = { ...memory, rightActive: true, rightBase: current.color };
+      return { state: { color: "incompleto", tagged: current.tagged }, memory: mem, changed: true };
+    }
+  }
+  if (direction === "left" && memory.leftActive) {
+    const consistent = (current.color === "control1" || current.color === "control2" || current.tagged === true);
+    if (!consistent) {
+      const mem: SwipeMemory = { ...memory, leftActive: true, preOrangeColor: undefined };
+      return { state: { color: current.color, tagged: true }, memory: mem, changed: true };
+    }
+  }
+
   if (direction === "right") {
     if (!memory.rightActive) {
       const mem: SwipeMemory = { ...memory, rightActive: true, rightBase: current.color };

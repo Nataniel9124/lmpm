@@ -249,7 +249,19 @@ function readCachedSummary(initial: SummaryResult): SummaryResult["summary"] {
   if (typeof window === "undefined") return initial.summary;
   try {
     const cached = JSON.parse(window.localStorage.getItem(SUMMARY_CACHE_KEY) || "null") as { summary?: SummaryResult["summary"] } | null;
-    return cached?.summary ?? initial.summary;
+    const summary = cached?.summary;
+    // Una caché de una versión anterior puede traer conteos ausentes o no
+    // numéricos: el Tablero crasheaba con "Cannot read properties of
+    // undefined (reading 'toLocaleString')". Solo se acepta la caché si
+    // los cuatro conteos son números finitos; si no, manda el resumen
+    // fresco del servidor.
+    const counts = summary?.counts;
+    const valid = Boolean(summary && counts
+      && Number.isFinite(counts.precios)
+      && Number.isFinite(counts.enviosUltimoDia)
+      && Number.isFinite(counts.armadosPendientes)
+      && Number.isFinite(counts.armados));
+    return valid ? summary! : initial.summary;
   } catch {
     return initial.summary;
   }
@@ -1559,10 +1571,13 @@ function Tablero({
   onOpen: (id: NavId) => void;
   onGuide: () => void;
 }) {
+  // Resguardo: un conteo ausente (caché vieja) muestra 0 en vez de romper
+  // la pantalla con toLocaleString sobre undefined.
+  const safeCount = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
   const featured: { id: NavId; label: string; value: number; hint: string; icon: typeof Truck }[] = [
-    { id: "envios", label: "Envíos de hoy", value: summary.counts.enviosUltimoDia, hint: summary.ultimoDia ? titleDay(summary.ultimoDia) : "Sin fecha de referencia", icon: Truck },
-    { id: "armados", label: "Muebles armados sin entregar", value: summary.counts.armadosPendientes, hint: `${summary.counts.armados.toLocaleString("es-AR")} en la hoja`, icon: Hammer },
-    { id: "precios", label: "Precios cargados", value: summary.counts.precios, hint: "Registros en la lista de precios", icon: Tag },
+    { id: "envios", label: "Envíos de hoy", value: safeCount(summary.counts?.enviosUltimoDia), hint: summary.ultimoDia ? titleDay(summary.ultimoDia) : "Sin fecha de referencia", icon: Truck },
+    { id: "armados", label: "Muebles armados sin entregar", value: safeCount(summary.counts?.armadosPendientes), hint: `${safeCount(summary.counts?.armados).toLocaleString("es-AR")} en la hoja`, icon: Hammer },
+    { id: "precios", label: "Precios cargados", value: safeCount(summary.counts?.precios), hint: "Registros en la lista de precios", icon: Tag },
   ];
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-7">
