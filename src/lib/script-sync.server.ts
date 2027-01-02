@@ -339,7 +339,7 @@ export async function pollScriptVersion(since?: string): Promise<{ changed: bool
   }
 }
 
-export type FastRow = { row: number; values: string[]; mark?: string; name?: string };
+export type FastRow = { row: number; values: string[]; mark?: string; name?: string; bg?: string };
 
 export async function pullFastUpdate(): Promise<
   { kind: "same" } | { kind: "full" } | { kind: "tail"; rows: FastRow[]; events: FastRow[] } | { kind: "skip" }

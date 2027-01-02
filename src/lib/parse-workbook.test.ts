@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { armadoFechaTimestamp, bultosForMueble, furnitureSkuItems, isPieceOrder, mueblesFromMueble, multiplierFromMueble, parseExport, quantityFromMueble, skuCategoryRank, skuCategorySortLabel, todayArmadoDay, todaySheetDay, workWeekArmadoDays, workWeekDays } from "./parse-workbook.ts";
+import { armadoFechaTimestamp, bultosForMueble, extractSku, furnitureSkuItems, isPieceOrder, mueblesFromMueble, multiplierFromMueble, parseExport, quantityFromMueble, skuCategoryRank, skuCategorySortLabel, todayArmadoDay, todaySheetDay, workWeekArmadoDays, workWeekDays } from "./parse-workbook.ts";
 import { applyEnvioTail, canonicalDay, splitDay, transporteVista } from "./parse-workbook.ts";
 import { querySheet } from "./query-workbook.ts";
 
@@ -8,6 +8,47 @@ test("una medida 80x190 no se interpreta como cantidad", () => {
   assert.equal(multiplierFromMueble("COLCHON 80x190"), 1);
   assert.equal(mueblesFromMueble("COLCHON 80x190"), 0);
   assert.equal(quantityFromMueble("COLCHON 80x190"), 0);
+});
+
+test("MO 10312 cuenta siempre 1 bulto en todas sus variantes de escritura", () => {
+  for (const value of [
+    "MO-10312",
+    "MO 10312",
+    "Mo 10312",
+    "MO10312",
+    "MO 10312 - DESPENSERO BLANCO",
+    "SKU MO 10312 - DESPENSERO",
+  ]) {
+    assert.equal(extractSku(value), "MO-10312", value);
+    assert.equal(bultosForMueble(value), 1, value);
+    assert.equal(quantityFromMueble(value), 1, value);
+    assert.equal(mueblesFromMueble(value), 1, value);
+  }
+  assert.equal(quantityFromMueble("2X MO 10312"), 2);
+  assert.equal(quantityFromMueble("2X MO-10312 - DESPENSERO"), 2);
+});
+
+test("la fila azul separadora no es un pedido y agrupa lo que sigue en <Transporte> <Titulo>", () => {
+  const book = parseExport([
+    "--- Sheet: ENVIOS INTERIOR ---",
+    "LUNES 30 DE DICIEMBRE,,ME,,,",
+    "Cliente Uno,SKU MO-101 - MESA,ME,,111111,@@ROW:3",
+    "2da vuelta,,,,,@@BG:#3c78d8,@@ROW:4",
+    "Cliente Dos,SKU MO-102 - ROPERO,ME,,222222,@@ROW:5",
+    "Cliente Tres,MO 10312 - DESPENSERO,ME,,333333,@@ROW:6",
+  ].join("\n"));
+
+  assert.equal(book.envios.length, 3, "la fila azul no debe contar como pedido");
+  const primera = book.envios.find((row) => row.venta === "111111");
+  const segunda = book.envios.find((row) => row.venta === "222222");
+  const tercera = book.envios.find((row) => row.venta === "333333");
+  assert.ok(primera && segunda && tercera);
+  assert.equal(transporteVista(primera), "ME");
+  assert.equal(transporteVista(segunda), "ME · 2da vuelta");
+  assert.equal(transporteVista(tercera), "ME · 2da vuelta");
+  assert.equal(quantityFromMueble(tercera.mueble), 1);
+  const facets = querySheet(book, "envios", "LUNES 30 DE DICIEMBRE").facets?.map((facet) => facet.label);
+  assert.ok(facets?.includes("ME · 2da vuelta"));
 });
 
 test("un SKU de un bulto pedido 2x cuenta dos muebles y dos bultos", () => {

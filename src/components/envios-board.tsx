@@ -9,6 +9,7 @@ import type { Envio, SheetPayload } from "@/lib/workbook-types";
 import { compactContextVisibilityAfterScroll } from "@/lib/ui-gestures";
 import { listenTransportDispatches, liveStateIdForRow, publishTransportDispatch } from "@/lib/firebase-sync";
 import { batchResultSummary, planPendingPaints, type PendingPaintState, type SheetPaintSnapshot } from "@/lib/paint-sync";
+import { matchesFrozenFilter, matchesSummaryFilter } from "@/lib/frozen-filter";
 
 const ROTULO_KEY = "pys-rotulado";
 
@@ -136,6 +137,7 @@ export function EnviosBoard({
   const paintBatch = useServerFn(paintEnvioBatch);
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const [summaryFilter, setSummaryFilter] = useState("todos");
+  const [frozenKeys, setFrozenKeys] = useState<Set<string> | null>(null);
   const [transportOpen, setTransportOpen] = useState(false);
   const [selectedSku, setSelectedSku] = useState("");
   const [rotulos, setRotulos] = useState<Set<string>>(new Set());
@@ -424,14 +426,11 @@ export function EnviosBoard({
   const visibleFiltered = useMemo(
     () => filteredScope.filter((row) => {
       if (facet !== "todos" && transporteVista(row) !== facet) return false;
-      if (summaryFilter === "sin") return row.color === null;
-      if (summaryFilter === "sin-etiquetar") return row.tagged === false;
-      if (summaryFilter === "etiquetados") return row.tagged === true;
-      if (summaryFilter === "varios-bultos") return row.units > 1;
-      if (summaryFilter !== "todos") return row.color === summaryFilter;
-      return true;
+      if (summaryFilter === "todos") return true;
+      if (frozenKeys) return matchesFrozenFilter(row, frozenKeys);
+      return matchesSummaryFilter(row, summaryFilter);
     }),
-    [filteredScope, facet, summaryFilter],
+    [filteredScope, facet, summaryFilter, frozenKeys],
   );
   const selectedRows = selectedSku
     ? repeatedScope.filter((row) => !isPieceOrder(row.mueble) && furnitureSkuItems(row.mueble).some((product) => skuKey(product.sku) === selectedSku))
@@ -501,8 +500,16 @@ export function EnviosBoard({
   }
 
   function toggleSummaryFilter(filter: string) {
-    setSummaryFilter((current) => current === filter ? "todos" : filter);
+    if (summaryFilter === filter) {
+      setSummaryFilter("todos");
+      setFrozenKeys(null);
+      return;
+    }
+    setSummaryFilter(filter);
+    setFrozenKeys(new Set(filteredScope.filter((row) => matchesSummaryFilter(row, filter)).map((row) => row.key)));
   }
+
+  const frozenActive = summaryFilter !== "todos" && frozenKeys !== null;
 
   useEffect(() => {
     setCategoryOrder(false);
@@ -1354,6 +1361,11 @@ export function EnviosBoard({
       </div>
 
       <div role="status" aria-live="polite" className="flex flex-wrap items-stretch gap-2 rounded-xl border border-line bg-card p-2 text-sm">
+        {frozenActive ? (
+          <span className="flex min-h-11 items-center gap-1.5 rounded-lg border border-deposito/40 bg-deposito-soft px-2.5 text-xs font-bold text-deposito" title="La lista está congelada: los pedidos no desaparecen al cambiarles el estado. Tocá el filtro otra vez para refrescarla.">
+            <span aria-hidden="true">❄</span> Vista congelada · tocá el filtro para actualizar
+          </span>
+        ) : null}
         <button type="button" aria-pressed={summaryFilter === "todos"} onClick={() => setSummaryFilter("todos")} className={`flex min-h-11 items-center rounded-lg px-3 font-bold transition-colors ${summaryFilter === "todos" ? "bg-deposito text-paper ring-2 ring-deposito ring-offset-1" : "bg-paper"}`}>
           <strong className="mr-1">{filteredScope.length}</strong> Pedidos
         </button>

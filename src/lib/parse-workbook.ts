@@ -16,6 +16,10 @@ export function skuKey(value: string): string {
 
 export function extractSku(value: string): string {
   const text = clean(value);
+  // MO 10312 se escribe con espacio, guion, sin separador o en cualquier
+  // capitalización (Mo 10312 / MO10312). Sin esto no se reconoce como SKU
+  // y el pedido sumaba 0 bultos en vez de 1.
+  if (/\bMO[\s\-_]*10312\b/i.test(text)) return "MO-10312";
   const match = /\b(?:SKU\s*[:]?\s*)?([A-Za-z]{2,}[-_][A-Za-z0-9]+)\b/i.exec(text);
   if (match?.[1]) return clean(match[1]).replace(/_/g, "-");
   const special = /\b(?:C160BL|OR[-_]?3122|LIBE\s*(?:30|40)\s*(?:BL|N))\b/i.exec(text);
@@ -23,6 +27,7 @@ export function extractSku(value: string): string {
 }
 
 const BULTO_RULES: Array<{ match: RegExp; bultos: number }> = [
+  { match: /\bMO[\s\-_]*10312\b/i, bultos: 1 },
   { match: /\bMA[-_]5601[01]\b/i, bultos: 3 },
   { match: /PLACARD\s+ART\.?\s*24\s+PACK/i, bultos: 2 },
   { match: /PLACARD\s+ART\.?\s*26\s+PACK/i, bultos: 2 },
@@ -43,7 +48,7 @@ export function bultosForMueble(value: string): number {
 
 function productSegments(value: string): string[] {
   const text = clean(value);
-  const skuMatches = [...text.matchAll(/\b(?:SKU\s*[:]?\s*)?([A-Za-z]{2,}[-_][A-Za-z0-9]+)\b/gi)];
+  const skuMatches = [...text.matchAll(/\b(?:SKU\s*[:]?\s*)?(MO[\s\-_]*10312|[A-Za-z]{2,}[-_][A-Za-z0-9]+)\b/gi)];
   if (skuMatches.length < 2) return text ? [text] : [];
   return skuMatches.map((match, index) => {
     const start = index === 0 ? 0 : (match.index ?? 0);
@@ -301,6 +306,31 @@ function sheetPaint(row: string[]): { marcaHoja: string | null; etiquetadoHoja: 
   };
 }
 
+/**
+ * Azul estándar de Google Sheets. Una fila pintada con este fondo es un
+ * separador lógico de vueltas: no es un pedido, no suma bultos y no se
+ * dibuja en la UI; solo agrupa lo que sigue debajo.
+ * Apps Script lo exporta como @@BG:#3c78d8 (fondo de la fila, columnas A-B).
+ */
+export const SEPARATOR_BLUE_HEX = "#3c78d8";
+
+function isSeparatorBlue(hex: string): boolean {
+  const value = hex.trim().toLowerCase();
+  return value === SEPARATOR_BLUE_HEX || value === "#3d85c6";
+}
+
+function separatorTitle(row: string[]): string {
+  const cell = [...row].reverse().find((value) => value.trim().startsWith("@@BG:"));
+  if (!cell) return "";
+  const hex = /@@BG:(#[0-9a-fA-F]{3,8})/.exec(cell)?.[1] ?? "";
+  if (!isSeparatorBlue(hex)) return "";
+  const title = row
+    .filter((value) => !value.trim().startsWith("@@"))
+    .map(clean)
+    .find(Boolean) ?? "";
+  return title;
+}
+
 function isSectionDateSuffix(value: string): boolean {
   const text = norm(value).replace(/\s+/g, " ").trim().replace(/^(?:\(|\[)\s*/, "").replace(/\s*(?:\)|\])$/, "").trim();
   if (/^\d{1,8}$/.test(text)) return true;
@@ -556,6 +586,11 @@ export function parseExport(text: string): Workbook {
     const label = bannerLabel(cliente, mueble);
     const ventaReal = /^\d{6,}$/.test(venta.replace(/\s/g, ""));
     const product = /sku|[A-Za-z]{2,}-\d/i.test(mueble);
+    const blueSeparator = separatorTitle(row);
+    if (blueSeparator && !ventaReal && !product) {
+      vuelta = blueSeparator;
+      continue;
+    }
     if (label && !ventaReal && !product) {
       const split = splitDay(`${label} ${trans}`);
       day = split.base;
@@ -629,7 +664,7 @@ export function parseExport(text: string): Workbook {
   };
 }
 
-export type FastRow = { row: number; values: string[]; mark?: string; name?: string };
+export type FastRow = { row: number; values: string[]; mark?: string; name?: string; bg?: string };
 
 /** Patch shipment rows from a small tail read, without downloading the whole sheet. */
 export function applyEnvioTail(book: Workbook, rows: FastRow[], replaceWindow: boolean): void {
@@ -654,6 +689,13 @@ export function applyEnvioTail(book: Workbook, rows: FastRow[], replaceWindow: b
     const label = bannerLabel(cliente, mueble);
     const ventaReal = /^\d{6,}$/.test(venta.replace(/\s/g, ""));
     const product = /sku|[A-Za-z]{2,}-\d/i.test(mueble);
+    const blueSeparator = item.bg && isSeparatorBlue(item.bg)
+      ? clean([cliente, mueble, trans, estado, venta].find(Boolean) ?? "")
+      : "";
+    if (blueSeparator && !ventaReal && !product) {
+      vuelta = blueSeparator;
+      continue;
+    }
     if (label && !ventaReal && !product) {
       const split = splitDay(`${label} ${trans}`);
       day = split.base;

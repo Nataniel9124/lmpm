@@ -326,6 +326,7 @@ function marcarCambio(e) {
       values: values[i],
       mark: paintHex_(fonts[i][1], backs[i][1]),
       name: paintHex_(fonts[i][0], backs[i][0]),
+      bg: String((backs[i] && backs[i][0]) || "").toLowerCase(),
     });
   }
   while (events.length > 100) events.shift();
@@ -407,6 +408,7 @@ function tail_() {
         values: values[i],
         mark: paintHex_(fonts[i][1], backs[i][1]),
         name: paintHex_(fonts[i][0], backs[i][0]),
+        bg: String((backs[i] && backs[i][0]) || "").toLowerCase(),
       });
     }
   }
@@ -626,6 +628,8 @@ function exportEnvios_(sheet, parts, day) {
     var richIndex = sheetRow - richStart;
     var hint = richIndex >= 0 && richValues[richIndex] ? highlightSpans_(richValues[richIndex][0]) : "";
     if (mark || name || hint) cells.push(csvCell_("@@COLOR:m=" + (mark || "") + ";n=" + (name || "") + (hint ? ";h=" + hint : "")));
+    var rowBg = colorIndex >= 0 && backs[colorIndex] ? String(backs[colorIndex][0] || "").toLowerCase() : "";
+    if (rowBg === "#3c78d8" || rowBg === "#3d85c6") cells.push(csvCell_("@@BG:" + rowBg));
     cells.push(csvCell_("@@ROW:" + sheetRow));
     parts.push(cells.join(","));
   });
