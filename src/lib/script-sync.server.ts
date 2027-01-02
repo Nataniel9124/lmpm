@@ -695,6 +695,89 @@ export async function writeSheetNota(input: SheetNota): Promise<{ ok: true; row?
   return { ok: false, error: posted.ok === false ? posted.error : "La hoja no confirmó la nota." };
 }
 
+export type VueltaFila = {
+  row: number;
+  cliente: string;
+  mueble: string;
+  trans: string;
+  venta: string;
+  tildada: boolean;
+};
+
+export type ArmarVueltaResult =
+  | {
+      ok: true;
+      titulo: string;
+      separadorRow: number;
+      tildadas: number[];
+      noTildadas: number[];
+      mapa: Record<string, { cliente: string; mueble: string; trans: string; venta: string }>;
+      revision: number;
+    }
+  | { ok: false; error: string };
+
+let supportsArmarVuelta: boolean | null = null;
+
+async function ensureArmarVuelta(url: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (supportsArmarVuelta === true) return { ok: true };
+  const ping = await pull(`${url}?ping=1`);
+  if (!ping.ok) return { ok: false, error: "No se pudo revisar el script de la hoja." };
+  try {
+    supportsArmarVuelta = (JSON.parse(ping.text) as { armarVuelta?: number }).armarVuelta === 1;
+  } catch {
+    supportsArmarVuelta = false;
+  }
+  return supportsArmarVuelta
+    ? { ok: true }
+    : { ok: false, error: "La hoja todavía no arma vueltas. En Apps Script: Implementar, Administrar implementaciones, Nueva versión." };
+}
+
+/**
+ * Arma la vuelta en Sheets (acción "armarVuelta"): mueve las filas
+ * tildadas arriba, inserta el separador azul y devuelve el nuevo mapa
+ * de filas. Timeout amplio: reordenar puede tardar más que pintar.
+ */
+export async function armarVueltaEnHoja(titulo: string, filas: VueltaFila[]): Promise<ArmarVueltaResult> {
+  const url = await getScriptUrl();
+  if (!url) return { ok: false, error: "Conectá Apps Script para armar la vuelta en la hoja." };
+  const token = scriptToken();
+  if (!token) return { ok: false, error: missingScriptTokenError() };
+  const ready = await ensureArmarVuelta(url);
+  if (!ready.ok) return ready;
+  try {
+    const first = await fetch(url, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ token, action: "armarVuelta", titulo, filas }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    const location = first.headers.get("location");
+    const response = location ? await fetch(location, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(60_000) }) : first;
+    const text = await response.text();
+    if (text.trim().startsWith("<")) return { ok: false, error: googleMessage("", text) };
+    const start = text.indexOf("{");
+    const end = text.lastIndexOf("}");
+    if (start < 0 || end <= start) return { ok: false, error: "Apps Script no devolvió una respuesta válida al armar la vuelta." };
+    const parsed = JSON.parse(text.slice(start, end + 1)) as Record<string, unknown>;
+    if (parsed.ok !== true) {
+      return { ok: false, error: typeof parsed.error === "string" && parsed.error ? parsed.error : "La hoja no pudo armar la vuelta." };
+    }
+    resetScriptCache();
+    return {
+      ok: true,
+      titulo: String(parsed.titulo ?? titulo),
+      separadorRow: Number(parsed.separadorRow ?? 0),
+      tildadas: Array.isArray(parsed.tildadas) ? parsed.tildadas.map(Number) : [],
+      noTildadas: Array.isArray(parsed.noTildadas) ? parsed.noTildadas.map(Number) : [],
+      mapa: (parsed.mapa ?? {}) as ArmarVueltaResult extends { mapa: infer M } ? M : never,
+      revision: Number(parsed.revision ?? 0),
+    };
+  } catch {
+    return { ok: false, error: "No se pudo confirmar el armado de la vuelta. Revisá la hoja antes de reintentar." };
+  }
+}
+
 export async function paintSheetBatch(inputs: SheetPaint[]): Promise<ScriptBatchResult> {
   if (!inputs.length || inputs.length > 50) return { ok: false, error: "El lote debe incluir entre 1 y 50 pedidos." };
   const url = await getScriptUrl();
