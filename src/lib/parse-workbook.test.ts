@@ -44,6 +44,26 @@ test("MO 10312 cuenta siempre 1 bulto en todas sus variantes de escritura", () =
   assert.equal(quantityFromMueble("2X MO-10312 - DESPENSERO"), 2);
 });
 
+test("la 3ra vuelta (y las siguientes) tambien separan por fila azul y por texto", () => {
+  const book = parseExport([
+    "--- Sheet: ENVIOS INTERIOR ---",
+    "LUNES 30 DE DICIEMBRE,,ME,,,",
+    "Cliente Uno,SKU MO-101 - MESA,ME,,111111,@@ROW:3",
+    "3ra vuelta,,,,,@@BG:#3c78d8,@@ROW:4",
+    "Cliente Dos,SKU MO-102 - ROPERO,ME,,222222,@@ROW:5",
+    "TERCERA VUELTA,,,,,@@ROW:6",
+    "Cliente Tres,SKU MO-103 - PLACARD,ME,,333333,@@ROW:7",
+    "4ta vuelta,,,,,@@ROW:8",
+    "Cliente Cuatro,SKU MO-104 - ROPERO,ME,,444444,@@ROW:9",
+  ].join("\n"));
+
+  assert.equal(book.envios.length, 4, "ningun separador debe contar como pedido");
+  assert.equal(transporteVista(book.envios.find((row) => row.venta === "111111")!), "ME");
+  assert.equal(transporteVista(book.envios.find((row) => row.venta === "222222")!), "ME · 3ra vuelta");
+  assert.equal(transporteVista(book.envios.find((row) => row.venta === "333333")!), "ME · 3ra vuelta");
+  assert.equal(transporteVista(book.envios.find((row) => row.venta === "444444")!), "ME · 4ta vuelta");
+});
+
 test("la fila azul separadora no es un pedido y agrupa lo que sigue en <Transporte> <Titulo>", () => {
   const book = parseExport([
     "--- Sheet: ENVIOS INTERIOR ---",

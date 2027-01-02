@@ -383,7 +383,17 @@ function sectionMark(cliente: string, mueble: string, venta: string, trans = "")
     const numeros: Record<string, string> = { UNO: "1", DOS: "2", TRES: "3", CUATRO: "4", CINCO: "5", SEIS: "6", SIETE: "7", OCHO: "8", NUEVE: "9", DIEZ: "10" };
     return `Viaje ${numeros[viaje[1]] ?? viaje[1]}`;
   }
-  if (/\b2\s*DA\s+VUELTA\b|\bSEGUNDA\s+VUELTA\b/.test(text)) return "2da vuelta";
+  const vueltaMatch = text.match(/\b(\d+)\s*(?:DA|RA|ER|TA|MA)\s+VUELTA\b|\bSEGUNDA\s+VUELTA\b|\bTERCERA\s+VUELTA\b|\bCUARTA\s+VUELTA\b|\bQUINTA\s+VUELTA\b/);
+  if (vueltaMatch) {
+    const ordinales: Record<string, string> = { SEGUNDA: "2da vuelta", TERCERA: "3ra vuelta", CUARTA: "4ta vuelta", QUINTA: "5ta vuelta" };
+    if (vueltaMatch[1]) {
+      const n = Number(vueltaMatch[1]);
+      const sufijo = n === 3 ? "ra" : n === 4 ? "ta" : n === 5 ? "ta" : "da";
+      return `${n}${sufijo} vuelta`;
+    }
+    const palabra = vueltaMatch[0].trim().split(/\s+/)[0] ?? "";
+    return ordinales[palabra] ?? vueltaMatch[0].trim();
+  }
   if (/\bNO\s+ORDENADO\b/.test(text)) return "No ordenado";
   if (title === "ORDENADO") return "Ordenado";
   return "";
@@ -492,7 +502,7 @@ function bannerLabel(cliente: string, mueble: string): string {
   const titleSource = [cliente, mueble].map(clean).filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
   if (pedidoSectionMark(titleSource) || colectaSectionMark(titleSource)) return "";
   const text = norm(`${cliente} ${mueble}`);
-  const internalSection = /\bVIAJE\s*(?:\d+|UNO|DOS|TRES|CUATRO|CINCO|SEIS|SIETE|OCHO|NUEVE|DIEZ)\b|\bNO\s+ORDENADO\b|\bORDENADO\b|\b2\s*DA\s+VUELTA\b|\bSEGUNDA\s+VUELTA\b/;
+  const internalSection = /\bVIAJE\s*(?:\d+|UNO|DOS|TRES|CUATRO|CINCO|SEIS|SIETE|OCHO|NUEVE|DIEZ)\b|\bNO\s+ORDENADO\b|\bORDENADO\b|\b\d+\s*(?:DA|RA|ER|TA|MA)\s+VUELTA\b|\b(?:SEGUNDA|TERCERA|CUARTA|QUINTA)\s+VUELTA\b/;
   if (!isDayLabel(cliente) && !isDayLabel(mueble) && internalSection.test(text)) return "";
   const weekOnly = /^(LUNES|MARTES|MIERCOLES|JUEVES|VIERNES|SABADO|DOMINGO)$/;
   if (weekOnly.test(dayText(cliente)) && mueble) return `${cliente} ${mueble}`;
