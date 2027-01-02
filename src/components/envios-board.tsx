@@ -1891,7 +1891,7 @@ function transportClasses(label: string, active: boolean) {
   let classes = "border border-line bg-card text-ink";
   if (normalized === "TODOS") classes = active ? "bg-ink text-paper" : "border border-ink bg-card text-ink";
   else if (normalized.startsWith("ZIPPIN")) classes = "border border-transport-zippin bg-transport-zippin text-ink";
-  else if (normalized === "ME") classes = "border border-transport-me bg-transport-me text-ink";
+  else if (normalized === "ME" || normalized.startsWith("ME ·") || normalized.startsWith("ME ")) classes = "border border-transport-me bg-transport-me text-ink";
   else if (normalized.startsWith("LEANDRO")) classes = "border border-transport-leandro bg-transport-leandro text-ink";
   else if (normalized.startsWith("NEEZ")) classes = "border border-transport-neez bg-transport-neez text-ink";
   else if (normalized.startsWith("HERNAN")) classes = "border border-transport-hernan bg-transport-hernan text-ink";
