@@ -172,6 +172,20 @@ export const updateArmado = createServerFn({ method: "POST" })
     return updateArmadoRow(update);
   });
 
+export const saveEnvioNota = createServerFn({ method: "POST" })
+  .validator((input: AuthData<{ row?: number; cliente: string; mueble: string; trans: string; venta: string; nota: string }>) => {
+    if (typeof input.nota !== "string" || input.nota.length > 500) throw new Error("La nota supera el máximo permitido.");
+    if (typeof input.cliente !== "string" || !input.cliente.trim()) throw new Error("La nota requiere el cliente del pedido.");
+    if (typeof input.mueble !== "string" || !input.mueble.trim()) throw new Error("La nota requiere el mueble del pedido.");
+    return input;
+  })
+  .handler(async ({ data }) => {
+    await requireAuthorizedGoogleToken(data.authToken);
+    const { authToken: _authToken, ...nota } = data;
+    const { writeSheetNota } = await import("./script-sync.server.ts");
+    return writeSheetNota(nota);
+  });
+
 export const saveScriptUrl = createServerFn({ method: "POST" })
   .validator((input: AuthData<{ url: string }>) => input)
   .handler(async ({ data }) => {

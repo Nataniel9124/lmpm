@@ -648,6 +648,53 @@ export async function paintSheetRow(input: SheetPaint): Promise<ScriptResult> {
   return posted;
 }
 
+export type SheetNota = {
+  row?: number;
+  cliente: string;
+  mueble: string;
+  trans: string;
+  venta: string;
+  nota: string;
+};
+
+let supportsNota: boolean | null = null;
+
+async function ensureNota(url: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (supportsNota === true) return { ok: true };
+  const ping = await pull(`${url}?ping=1`);
+  if (!ping.ok) return { ok: false, error: "No se pudo revisar el script de la hoja." };
+  try {
+    supportsNota = (JSON.parse(ping.text) as { nota?: number }).nota === 1;
+  } catch {
+    supportsNota = false;
+  }
+  return supportsNota
+    ? { ok: true }
+    : { ok: false, error: "La hoja todavía no guarda notas. En Apps Script: Implementar, Administrar implementaciones, Nueva versión." };
+}
+
+/** Escribe la nota libre en la columna F de la fila exacta (acción "nota"). */
+export async function writeSheetNota(input: SheetNota): Promise<{ ok: true; row?: number; nota?: string } | { ok: false; error: string }> {
+  const url = await getScriptUrl();
+  if (!url) return { ok: false, error: "Conectá Apps Script para guardar la nota en la hoja." };
+  const ready = await ensureNota(url);
+  if (!ready.ok) return ready;
+  const posted = await postScript(url, JSON.stringify({
+    action: "nota",
+    row: input.row,
+    cliente: input.cliente,
+    mueble: input.mueble,
+    trans: input.trans,
+    venta: input.venta,
+    nota: input.nota.replace(/\s+/g, " ").trim().slice(0, 500),
+  }));
+  if (posted.ok) {
+    resetScriptCache();
+    return { ok: true, row: posted.row, nota: input.nota.replace(/\s+/g, " ").trim().slice(0, 500) };
+  }
+  return { ok: false, error: posted.ok === false ? posted.error : "La hoja no confirmó la nota." };
+}
+
 export async function paintSheetBatch(inputs: SheetPaint[]): Promise<ScriptBatchResult> {
   if (!inputs.length || inputs.length > 50) return { ok: false, error: "El lote debe incluir entre 1 y 50 pedidos." };
   const url = await getScriptUrl();
