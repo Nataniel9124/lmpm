@@ -240,12 +240,32 @@ function escribirNota_(data) {
     if (found < 0) {
       return { ok: false, error: "La fila del pedido cambió. Actualizá la vista y volvé a guardar la nota." };
     }
-    // Única escritura: columna F (6) de esa fila.
+    // Escritura de datos: solo la columna F (6) de esa fila.
     sheet.getRange(found, 6).setValue(nota);
+    // Marca visual en el Excel: la fila entera (columnas 1 a 8) se pinta
+    // de verde fluor para distinguir los pedidos con nota de punta a
+    // punta. Es un hex distinto del verde de estado "separado" (#00ff00)
+    // para que la lectura de estados nunca lo confunda con un estado; el
+    // color de la letra (donde vive el estado) no se toca. Al borrar la
+    // nota solo se limpian las celdas que tengan ese verde fluor.
+    var NOTA_BG = "#39ff14";
+    if (nota) {
+      sheet.getRange(found, 1, 1, 8).setBackground(NOTA_BG);
+    } else {
+      var backs = sheet.getRange(found, 1, 1, 8).getBackgrounds()[0];
+      for (var c = 0; c < backs.length; c++) {
+        if (String(backs[c] || "").toLowerCase() === NOTA_BG) {
+          sheet.getRange(found, c + 1).setBackground("#ffffff");
+        }
+      }
+    }
     SpreadsheetApp.flush();
     marcarCambio();
     invalidarCache_();
-    return { ok: true, row: found, nota: nota };
+    // revision: el servidor la exige en toda respuesta ok (misma que
+    // devuelve pintarEnvio_); sin ella la nota se guardaba pero la app
+    // mostraba un error falso de "revisión monotónica".
+    return { ok: true, row: found, nota: nota, revision: Number(versionRevision_() || 0) };
   } catch (error) {
     return { ok: false, error: String(error) };
   } finally {
