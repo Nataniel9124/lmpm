@@ -314,6 +314,7 @@ function marcarCambio(e) {
   var values = sheet.getRange(start, 1, height, 5).getDisplayValues();
   var fonts = sheet.getRange(start, 1, height, 2).getFontColors();
   var backs = sheet.getRange(start, 1, height, 2).getBackgrounds();
+  var backsAll = sheet.getRange(start, 1, height, 5).getBackgrounds();
   var days = dayLabelsUntil_(sheet, start + height - 1);
   var events = readEvents_();
   for (var i = 0; i < values.length; i++) {
@@ -326,7 +327,7 @@ function marcarCambio(e) {
       values: values[i],
       mark: paintHex_(fonts[i][1], backs[i][1]),
       name: paintHex_(fonts[i][0], backs[i][0]),
-      bg: String((backs[i] && backs[i][0]) || "").toLowerCase(),
+      bg: rowSeparatorBg_(backsAll[i]),
     });
   }
   while (events.length > 100) events.shift();
@@ -401,6 +402,7 @@ function tail_() {
     var values = sheet.getRange(start, 1, height, 5).getDisplayValues();
     var fonts = sheet.getRange(start, 1, height, 2).getFontColors();
     var backs = sheet.getRange(start, 1, height, 2).getBackgrounds();
+    var backsAll = sheet.getRange(start, 1, height, 5).getBackgrounds();
     for (var i = 0; i < values.length; i++) {
       if (!values[i].some(function (cell) { return String(cell).trim(); })) continue;
       rows.push({
@@ -408,7 +410,7 @@ function tail_() {
         values: values[i],
         mark: paintHex_(fonts[i][1], backs[i][1]),
         name: paintHex_(fonts[i][0], backs[i][0]),
-        bg: String((backs[i] && backs[i][0]) || "").toLowerCase(),
+        bg: rowSeparatorBg_(backsAll[i]),
       });
     }
   }
@@ -599,13 +601,18 @@ function exportEnvios_(sheet, parts, day) {
   var colorRows = colorEnd >= colorFrom ? colorEnd - colorFrom + 1 : 0;
   var fonts = [];
   var backs = [];
+  var backsAll = [];
   if (colorRows > 0) {
     try {
       fonts = sheet.getRange(colorFrom, 1, colorRows, 2).getFontColors();
       backs = sheet.getRange(colorFrom, 1, colorRows, 2).getBackgrounds();
+      // Fondo de la fila completa (hasta 8 columnas) solo para detectar el
+      // separador azul: debe estar pintada entera, no solo la columna A.
+      backsAll = sheet.getRange(colorFrom, 1, colorRows, 8).getBackgrounds();
     } catch (error) {
       fonts = [];
       backs = [];
+      backsAll = [];
     }
   }
   var richStart = Math.max(readStart, fullHeight - 159);
@@ -628,8 +635,8 @@ function exportEnvios_(sheet, parts, day) {
     var richIndex = sheetRow - richStart;
     var hint = richIndex >= 0 && richValues[richIndex] ? highlightSpans_(richValues[richIndex][0]) : "";
     if (mark || name || hint) cells.push(csvCell_("@@COLOR:m=" + (mark || "") + ";n=" + (name || "") + (hint ? ";h=" + hint : "")));
-    var rowBg = colorIndex >= 0 && backs[colorIndex] ? String(backs[colorIndex][0] || "").toLowerCase() : "";
-    if (rowBg === "#3c78d8" || rowBg === "#3d85c6") cells.push(csvCell_("@@BG:" + rowBg));
+    var rowBg = colorIndex >= 0 && backsAll[colorIndex] ? rowSeparatorBg_(backsAll[colorIndex]) : "";
+    if (rowBg) cells.push(csvCell_("@@BG:" + rowBg));
     cells.push(csvCell_("@@ROW:" + sheetRow));
     parts.push(cells.join(","));
   });
@@ -915,6 +922,20 @@ function isStatus_(hex) {
 function keptColor_(value) {
   var hex = String(value || "").trim().toLowerCase();
   if (!hex || hex === "#000000" || hex === "#ffffff" || hex === "#fff" || hex === "#000") return "";
+  return hex;
+}
+
+
+function rowSeparatorBg_(backsRow) {
+  // Separador de vuelta: la fila ENTERA pintada de azul estandar (todas las
+  // columnas leidas), no solo la celda A. Devuelve el hex si se cumple.
+  if (!backsRow || !backsRow.length) return "";
+  var hex = "";
+  for (var c = 0; c < backsRow.length; c++) {
+    var v = String(backsRow[c] || "").toLowerCase();
+    if (v !== "#3c78d8" && v !== "#3d85c6") return "";
+    hex = v;
+  }
   return hex;
 }
 
